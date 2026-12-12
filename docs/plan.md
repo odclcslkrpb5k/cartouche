@@ -1,0 +1,776 @@
+# Cartouche: implementation plan
+
+Status: draft 3, 2026-12-12.
+- The M0 spike is done (docs/perf-baseline.md) and the stack is confirmed.
+- Draft 2 was red-teamed by three reviewers, each briefed separately: performance, display and
+  design, and build, rules and process. §13 lists what changed and why.
+- Owner decisions still open are in §11.
+
+A small, fast image viewer for Linux. Viewing only: no editing, no saving, no metadata panes.
+
+**Target host:**
+- Xubuntu 26.04.1, **X11**, xfwm4 4.20 with its compositor;
+- 1920×1080 at 60 Hz and 96 dpi;
+- i7-8650U (4 cores, 8 threads, powersave governor, turbo).
+
+The X server offers Composite, MIT-SHM (including shared pixmaps), Present, SYNC and RECORD.
+
+**What xfwm4 advertises:**
+- `_NET_WM_SYNC_REQUEST`, `_NET_REQUEST_FRAME_EXTENTS`, `_NET_WM_WINDOW_OPACITY`,
+  `_NET_WM_BYPASS_COMPOSITOR`, `_NET_WM_USER_TIME`, `_NET_STARTUP_ID` and `_NET_WORKAREA`;
+- **not** `_NET_WM_FRAME_DRAWN`.
+
+Its settings include `unredirect_overlays=true` and `placement_mode=mouse`.
+
+A *cartouche* is the oval frame that encloses a name in Egyptian hieroglyphs, and the ornamental
+frame round a title on a map: a frame around the thing that matters.
+
+## 1. Goals and budgets
+
+In priority order:
+
+1. **Opening speed:** the shortest time from `exec` to the first frame on screen with the image
+   drawn correctly.
+2. **No flicker, no jank:** nothing reaches the screen until the image data, size,
+   orientation, colour and scaling are final. That means no blank window, no background flash,
+   no low-resolution preview replaced by a sharp one, no resize after the window appears, and
+   no torn or half-drawn frame.
+3. **Minimal UI:** the window holds the image and nothing else. State goes in the window title.
+
+Goal 2 limits how goal 1 is met. A progressive "show something, then refine" approach is ruled
+out by design (§4.3), not by tuning.
+
+Budgets are medians and p90s from `exec` to visible, measured on an idle host with n ≥ 30. They
+are reports, not gates (§6). M0 values came from a loaded host.
+
+| Case | M0 | Budget, median / p90 |
+|---|---|---|
+| Floor: pre-decoded image | 70 ms (xfwm4 owns ~65) | — |
+| 1080p PNG | 103 ms | ≤ 80 / 95 ms |
+| 12 MP baseline JPEG, 4:2:0, with ICC | 198 ms (on a 4:4:4 fixture) | ≤ 130 / 150 ms |
+| 16 MP real-photo progressive JPEG | not measured end to end | ≤ 300 / 350 ms |
+
+**Gated work counters** are deterministic, so they gate. This is the Engineer control; wall
+clock is Protect.
+- X round trips before `map_window`: at most a committed number.
+- Frames presented before the first correct frame: 0.
+- Window geometry changes after map at open: 0.
+- Pixels decoded before the first frame: at most the scaled-decode size.
+- `frame_ready − wm_ready`, the counterpart of Galley's `loader_wait_us`: always reported, so
+  it's always known which side is on the critical path.
+
+## 2. Stack
+
+**Rust, no GUI toolkit, X11 directly through `x11rb`.** Confirmed by M0: 70 ms median to the
+image on screen, against GTK 4's best of 221 ms, with zero flicker frames in either
+(docs/perf-baseline.md).
+
+Why, measured against the goals and the ladder:
+
+- **No toolkit (Eliminate).** On this host GTK 4's floor is 221–274 ms. It loads 111 shared
+  libraries; the x11rb binary loads 3. Removing the toolkit removes its startup cost and every
+  repaint path we don't own.
+- **`x11rb` speaks the X protocol in pure Rust (Substitute).** No Xlib, no `dlopen`.
+- **Pure-Rust decoders (Substitute) narrow the memory-safety bug class, but don't remove it.**
+  zune-jpeg, fast_image_resize, tiny-skia and moxcms use SIMD `unsafe` internally. Containment
+  is in §7 ("Panics and containment"), and it is weaker than "a panic is caught".
+- **X11 only** (owner, 2026-12-12). A Wayland backend would replace only `display`.
+
+Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependencies.md`
+(TC-3, TC-7):
+
+| Need | Crate | Note |
+|---|---|---|
+| X11 protocol | `x11rb` | `shm`, `present`, `sync`, `randr`; no `allow-unsafe-code`. The probe also needs `composite`, `damage` and `record`, but the probe is outside the workspace (§3) |
+| Shared-memory segment | `rustix` (`memfd`, `mmap`) | the one `unsafe` exception (§7) |
+| JPEG (baseline and progressive) | `jpeg-decoder` with DCT scaling | M0b: fewer instructions than zune on every file, progressive too; zune only for idle full-resolution decodes if it proves faster there |
+| PNG and APNG | `png` | |
+| GIF | `gif` | |
+| WebP | `image-webp` | |
+| TIFF | `tiff` | |
+| BMP, ICO, TGA, QOI, PNM | per-format crates or `image` codecs | |
+| SVG | `resvg` / `usvg` | rendered at the target size; fonts loaded only if the SVG has text |
+| Colour | `moxcms` | at the target size only (§4.3) |
+| Resampling | `fast_image_resize` | 3-channel, sRGB space for the first frame (§4.3) |
+| Errors | `thiserror` | |
+
+Rust **1.99.1** is pinned, the version the Rust appendix was checked on, as in Jackstay.
+
+## 3. Repository layout
+
+```
+Cargo.toml              workspace; [workspace.lints]; every member [lints] workspace = true
+rust-toolchain.toml     1.99.1
+deny.toml, clippy.toml
+Dockerfile              build image (§8)
+check, dev              the gate; run anything in the pinned container
+crates/
+  format/               Format trait, Source, PixelFormat, ImageInfo, Metadata blobs, Limits
+  metadata/             one parser for EXIF, ICC and XMP blobs from any container (§5)
+  format-jpeg/ ...      one crate per format family (§5)
+  formats/              the registry: the only crate that names every format crate
+  pipeline/             sniff → probe → plan → decode → resample → colour → orient+write; no X
+  display/              the x11rb adapter
+  app/                  main, the state machine, keys, folder navigation, caches
+  cp3/                  release-profile fixtures for CP-3 (§7)
+  lint-canary/          one deliberate violation per lint, outside default-members (§7)
+probe/                  test-only X client (§6): outside the workspace, with its own lockfile
+fuzz/                   cargo-fuzz: outside the workspace, with its own lockfile
+tools/                  gate steps, prove-checks, bench-startup, fixtures generator
+docs/                   plan, dependencies, perf-baseline
+```
+
+### Crate boundaries
+
+- **`display` is the only workspace crate that uses x11rb.** This is an Eliminate fix, enforced
+  by cargo-deny `wrappers` plus a `confined` grep for re-exports (as Galley does). The probe is
+  outside the workspace, so feature unification can't change the app's x11rb features. The
+  release is built with `-p app`, and the gate asserts its resolved feature set.
+- **Each `format-*` crate depends only on `format`, `metadata` and its decoder crate.**
+- **Adding a format is drop-in (owner's requirement):** one crate, one registry line and a
+  fixtures directory. Each check below can fail, and each is planted in `prove-checks` (TS-5):
+  - `unused_crate_dependencies` is denied on `formats`;
+  - a test compares the `format-*` members in `cargo metadata` with the registry's runtime list,
+    in both directions (TS-6);
+  - per-format fixture-count floors;
+  - the per-format no-panic attribute block is checked by the gate (§7).
+- **One fuzz target walks the registry**, with a seed corpus per format. That eliminates "a
+  format without a fuzz target" as a check anyone needs.
+
+### The spikes
+
+`spikes/` is excluded from the root workspace. It is deleted at the start of M1, behind a git
+tag `m0-spike` (Eliminate). The production probe is written fresh against §6, not grown from the
+spike's. Until then the exemption is a recorded deviation in CLAUDE.md.
+
+## 4. Architecture
+
+### 4.1 Startup path
+
+```
+main thread                                  worker thread
+-----------                                  -------------
+parse argv
+spawn worker(path) ------------------------> open, read head, sniff, probe → ImageInfo
+connect to X; ONE pipelined batch:              (dimensions, orientation, ICC/EXIF blobs)
+  atoms, _NET_SUPPORTED, _NET_WM_CM_Sn owner,
+  _NET_CURRENT_DESKTOP, _NET_WORKAREA,
+  RandR monitors, QueryPointer
+wait ImageInfo  <---------------------------
+monitor = RandR monitor under the pointer
+box = workarea(current desktop) ∩ monitor − frame extents
+  (asked with _NET_REQUEST_FRAME_EXTENTS only if
+   supported; otherwise last-known or estimated)
+size = fit(image, box), clamped to a minimum client size
+create SHM pixmap of that size (ShmCreatePixmap)
+send target + segment ---------------------> scaled decode → resample → ICC → orient, written
+create window: final size, background None,      straight into the segment as BGRX (the layout
+  position hints centred on that monitor,        derived from the visual's masks and byte order)
+  _NET_WM_USER_TIME, _NET_STARTUP_ID,
+  _NET_WM_BYPASS_COMPOSITOR = 2
+if compositor: opacity 0, map now
+wait frame done <---------------------------
+set background_pixmap = SHM pixmap; ClearArea (one small request: no Expose wait, no upload)
+if compositor: remove opacity; else: map now (the server paints correct pixels at map)
+after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST;
+  fetch the keymap; list the folder; start idle work (§4.5)
+```
+
+- **The window is created at its final size and never resized at open.** It is centred on the
+  monitor under the pointer with PPosition and PWinGravity, so the window manager has nothing to
+  correct. A minimum client size (for example 320×240, with grey margins) keeps the window
+  manager's minimum frame width from growing the window after map.
+- **With a compositor (`_NET_WM_CM_Sn` has an owner):** map at once with
+  `_NET_WM_WINDOW_OPACITY` 0, so the window manager's ~65 ms of framing overlaps the decode.
+  Remove the opacity after the first draw. **The opacity guard is required on xfwm4.** M0b
+  showed xfwm4 drawing the frame and title bar of an undrawn window up to 126 ms before its
+  content, and opacity 0 hides the frame too (perf-baseline, M0b). Compositors that fade
+  windows in are a known residual (§12).
+- **Without a compositor:** the frame is set as the window's `background_pixmap` before map, so
+  the server paints correct pixels during the map itself. This is the measured `bgpixmap`
+  variant: a 69.6 ms floor with the best tail, p90 79 ms. M0b confirmed it with compositing
+  off: mapping at once showed the frame around a see-through client for up to 150 ms, while
+  `background_pixmap` before map showed both together. It costs about 25 ms on 12 MP, the lost
+  overlap. It's a Substitute fix: correctness comes from the server, not from timing.
+- **Drawing is `background_pixmap` plus `ClearArea`, not a client upload on Expose.** The worker
+  writes into a shared pixmap, so the draw is one small request whenever the window manager's
+  server grab ends. M0 measured `put_image` waiting behind the grab (PNG: rendered at 61 ms,
+  drawn at 91–96 ms). Fallback when MIT-SHM is missing or attaching fails (ssh, VNC, a container
+  with its own IPC namespace): `put_image` into a pixmap with BIG-REQUESTS.
+- **The sync counter is advertised at window creation.** M0b: xfwm4 sends no sync request at
+  map, and visible time didn't change.
+- **The frame-extents request is kept:** it costs 0.8–1.0 ms. A wrong estimate made the window
+  manager resize the window after map. The fallback estimate, used only when the window manager
+  doesn't support the request, errs small.
+- **Visuals and pixel layout.** The pixel layout comes from the visual's masks and
+  `image_byte_order`. Depth 24 and 32 TrueColor are supported. Depth 30 and 16 (VNC) are
+  supported or refused with a clear error, decided in M2.
+- **Nothing in the viewer draws text.** No fontconfig, no D-Bus, no locale or keymap work before
+  the first frame.
+
+### 4.2 Frames, buffers and presentation
+
+- **`Frame` is the only thing that reaches the screen.** Only `pipeline::render` can build one,
+  and it carries the geometry and view state it was rendered for. `display::present` refuses a
+  frame of the wrong size. This check is **necessary, not sufficient:** the "current size" is the
+  last ConfigureNotify, and the server may already be at another size. It is paired with the
+  rules below. Repainting from the retained pixmap on Expose isn't a "present" and is never
+  refused.
+- **Buffers.** At least two SHM pixmaps. One is reused only after its `ShmCompletion` or
+  `PresentIdleNotify`, and the `Frame` type owns the buffer state, so writing into a segment the
+  server or compositor is still reading can't happen (Engineer). An abandoned decode (§7) owns
+  its buffer for life.
+- **After the first frame,** later presents use `PresentPixmap` with a target MSC: animation is
+  scheduled on absolute deadlines, and the compositor never samples a half-written pixmap.
+- **Gravity.** `bit_gravity = Center` while resizing. During a resize the background is the
+  margin grey, so newly exposed areas are grey, never garbage.
+- **Resize.** Basic `_NET_WM_SYNC_REQUEST` (counter, 64-bit value from the ClientMessage, set
+  after the frame for exactly that ConfigureNotify is drawn) only paces xfwm4's interactive
+  resize. It doesn't make the compositor hold the old frame, because xfwm4 has no
+  `_NET_WM_FRAME_DRAWN`. The counter is also set when no ConfigureNotify follows, so the window
+  manager never waits out its timeout. How a resize looks is an owner decision (§11).
+- **Fullscreen is pre-staged.** The target size is known from RandR, so:
+  1. render that frame;
+  2. set it as `background_pixmap` with ForgetGravity;
+  3. send `_NET_WM_STATE_FULLSCREEN`.
+
+  The server repaints the resized window with the right pixels inside the resize itself.
+  `_NET_WM_BYPASS_COMPOSITOR = 2` keeps xfwm4 from unredirecting the fullscreen window
+  (`unredirect_overlays=true`), so it stays composited and tear-free. Leaving fullscreen is the
+  mirror image.
+- **Next/previous keeps the window's size.** A new image is fitted inside the current window.
+  The size floor for a tiny first image is an owner decision (§11).
+
+### 4.3 Decode, scale and colour
+
+**Order, chosen on M0 and red-team numbers:** scaled decode → resample → ICC to sRGB at the
+target size → orientation folded into the final BGRX write into the SHM segment.
+
+- **Colour at the target size:** moxcms takes 61–72 ms at full resolution and 1.5–2.3 ms at the
+  target. A known sRGB profile is skipped.
+- **Resampling** is 3-channel (RGB) and in sRGB space, with alpha premultiplied where present.
+  Linear light took 88–94 ms against 22–24 ms. The same space is used for every later re-render,
+  so an image never changes look between the first frame and a zoom or resize. JPEG's DCT
+  downscaling is in gamma space too, and that's documented, not hidden. Lanczos overshoot is
+  clamped.
+- **Filter:** Lanczos3 for reductions. M2 chooses between it and Box by a quality reference test
+  and time (Box saves 6–10 ms).
+- **JPEG decoder:** `jpeg-decoder` with DCT scaling, the largest of 1/8, 1/4, 1/2 or 1/1 at or
+  above the target, for baseline and progressive alike. By instruction count it beat zune-jpeg
+  on every file (M0b). The size hint is in **stored** (pre-orientation) axes, or orientations 5–8
+  pick the wrong scale; a property test covers it.
+- **Entropy decoding is the wall.** About 70% of a scaled baseline decode is Huffman, and about
+  half of a progressive one is AC refinement. libjpeg-turbo needs 1.5–1.9 times fewer
+  instructions. Closing that gap means writing our own entropy decoder (a lookahead-table bit
+  reader and AC refinement), a milestone-sized Substitute fix. That's an owner decision (§11).
+- **No progressive display, and no embedded previews.** The camera's MPF or EXIF preview is
+  dropped. It is stale after edits, export pipelines strip it, and showing it then the real image
+  would break goal 2.
+- **Bit depth:** 16-bit and float sources are resampled at full precision and quantised to 8 bits
+  once, at the end (dithering decided in M3).
+- **Alpha** is composited over the margin grey after resampling.
+- **The monitor is assumed sRGB in v1.** `_ICC_PROFILE` on the root is absent on this host.
+  Reading it later costs one property read.
+
+### 4.4 Correctness of what is shown
+
+- **Orientation** comes from the shared metadata module, wherever the container keeps it (§5).
+  The size used to plan the window is the oriented size.
+- **Every rule has a pixel test** against a reference made by an independent decoder (§9).
+
+### 4.5 Viewing features (v1)
+
+| Feature | Keys and mouse | Notes |
+|---|---|---|
+| Fit to window | `0`, `F`, `KP_0` | **fit never upscales** |
+| Actual size (1:1) | `1`, `KP_1` | centred on the pointer if over the image |
+| Zoom | `plus`/`KP_Add`, `minus`/`KP_Subtract`, Ctrl+wheel | about the pointer; smooth below 300%, nearest-neighbour from 300% |
+| Pan | drag, arrows when zoomed | copies from a pre-rendered pixmap at that zoom |
+| Next / previous | Right/Left (not zoomed), Page Down/Up, wheel (debounced) | |
+| First / last | Home / End | |
+| Fullscreen | `F11`, double-click without movement | pre-staged (§4.2) |
+| Animation pause / play | Space | |
+| Animation frame step | `period` / `comma` by keysym, from any level | backwards replays from a checkpoint (§5) |
+| Close the window, immediately | `q`, `w`, Ctrl+Q, Ctrl+W (owner, 2026-12-12) | no confirmation, no teardown work first |
+| Leave fullscreen | Escape | Escape doesn't close the window |
+| Flip horizontally | `m` (owner) | a view transform, not an edit: the file is never touched |
+| Flip vertically | `v` (owner) | as above; `v` and Ctrl+V are distinct by modifier |
+| Copy image | Ctrl+C (owner) | §4.8, M8 |
+| Paste image | Ctrl+V (owner) | §4.8, M8 |
+
+- **After the first frame, in idle time:**
+  - decode at full resolution with zune into a mip pyramid, within the memory budget;
+  - zoom renders only the viewport, from the nearest level at or above the target;
+  - pan copies from a pixmap pre-rendered at that zoom, so nothing is resampled during a drag;
+  - the first frame's DCT scale covers the monitor whenever that costs the same, so fullscreen
+    needs no re-decode.
+- **When a re-render is slow,** for example the first zoom on a large progressive JPEG, the old
+  frame stays and the title shows work in progress. No intermediate frame is shown.
+- **Memory budget,** in bytes, with a counter gate:
+  - a rendered frame is up to 7.7 MB;
+  - a 24 MP RGBA source is 96 MB, plus 33% for the pyramid;
+  - neighbours are prefetched at display size only;
+  - animation frames are cached at display size within a cap.
+
+  Over budget, the full-resolution decode is skipped and zoom decodes on demand.
+- **Folder navigation:**
+  - The folder is listed after the first frame. Sort is natural and case-folded over `OsStr`
+    bytes, so non-UTF-8 names work.
+  - Navigation uses the symlink's own directory, not the target's. Hidden files are excluded
+    unless the argument is one. Several argv entries form the navigation set.
+  - The folder is sniffed in the background after the first frame. `12/48` appears in the title
+    only once the count is known.
+  - A file deleted between listing and open is skipped and noted. The folder is listed again on
+    wrap-around.
+- **Keyboard without xkbcommon.** ICCCM keysym selection covers Shift, Lock, NumLock with the
+  keypad, and group/Mode_switch. Under a non-Latin group, group 1 is the fallback for letters.
+  The table is refreshed on MappingNotify. Keys are bound by keysym, so `.`/`,` work on any
+  layout.
+
+### 4.6 Minimal UI: no text in the window
+
+- **The window title carries state:** `name.jpg — 4032×3024 — 37%`, `— 12/48`,
+  `— paused 3/17`.
+  - It's updated on pause and step, never per animation frame, since each update repaints the
+    decorations.
+  - `_NET_WM_NAME` is UTF-8. `WM_NAME` gets a lossy Latin-1 copy (ICCCM `STRING`).
+  - Names are sanitised: control characters and bidi overrides such as U+202E are replaced, so
+    a file name can't spoof the title.
+- **Errors** go in the title. stderr gets the error's kind and code, not the path (DP-3). Where
+  no title is visible (fullscreen, or window managers that draw no decorations), the window shows
+  an embedded "broken image" glyph: a compiled-in bitmap, no font. Whether to do this is an owner
+  decision (§11). When `probe` fails, the window opens at a fixed 640×480.
+- No menus, toolbars, dialogs or config file in v1. `--help` lists the keys.
+
+- **Flips** are applied after EXIF orientation, as part of the same folded write (§4.3), so a
+  flip is a re-present from the cached screen raster, with no decode. They reset when the image
+  changes. The title shows `— flipped H`, `— flipped V` or both.
+
+### 4.8 Desktop integration (M8; owner, 2026-12-12)
+
+- **Drag and drop in (XDND).** The window advertises `XdndAware` (version 5) and accepts
+  `text/uri-list`. A drop runs the normal open process on the first `file://` URI:
+  percent-decoded to bytes, never assumed UTF-8, with non-local URIs refused with a title
+  message. Left/Right then step through that file's folder exactly as for a file given on the
+  command line. Dropping several files makes them the navigation set, as several argv entries
+  do. A drop runs the same "present only final frames" path, so the old image stays until the
+  new one is ready.
+- **Which files Left/Right visit, and how non-images are filtered out.** The folder is listed
+  after the first frame and sorted by name: natural order (`img2` before `img10`), case-folded,
+  over the raw `OsStr` bytes. A file is kept only if the format registry recognises its
+  **content**, its magic bytes, never its extension (§5). TGA, which has no magic, is the one
+  exception: kept only with a `.tga` extension and a fully valid header. The sniff reads at most
+  the first 4 KiB of each regular file, in the background after the first frame, so it never
+  delays opening. Until a neighbour has been sniffed, Left/Right sniff on demand, so
+  navigation is correct before the background pass finishes. A file that sniffs as an image but
+  then fails to decode is shown as an error in the title, and Left/Right go on past it.
+  Directories, sockets, FIFOs and unreadable files are skipped without being opened.
+- **Ctrl+C copies the displayed image at full resolution.**
+  - Cartouche takes the `CLIPBOARD` selection and offers `image/png` (plus `TARGETS`).
+  - The PNG is encoded **on request**, from a full-resolution decode with EXIF orientation and
+    any flips applied, so that what is pasted looks like what is shown. Encoding happens on a
+    worker thread, and the copy itself costs one `SetSelectionOwner`.
+  - Large images are sent with the INCR protocol.
+  - On close, if Cartouche still owns the clipboard, it hands the data to the clipboard manager
+    (`CLIPBOARD_MANAGER` / `SAVE_TARGETS`, as Jackstay implements), so a copy outlives the
+    window. Without a clipboard manager, the copy dies with the window. That is the X11 model,
+    and it's documented.
+  - Colour: the copy is sRGB-converted pixels with no ICC profile attached. Copying the original
+    file's bytes is a possible later option.
+- **Ctrl+V pastes an image from the clipboard.**
+  - Cartouche asks the `CLIPBOARD` owner for `TARGETS` and picks the best image target it can
+    decode: `image/png` first, then any other `image/*` the registry knows.
+  - The data is received into memory (INCR for large transfers, with `Limits` applied to the
+    declared and received size), then shown through the normal pipeline from a memory `Source`.
+  - The title reads `<clipboard> — 1920×1080 — 100%`. Left/Right do nothing for a pasted image,
+    since there's no folder.
+  - If the clipboard holds no image, the current image stays and the title says so briefly.
+- **`--from-clipboard`** runs the paste path at startup instead of opening a file. The selection
+  round trips to the owner happen while the window manager frames the window, and the same
+  first-frame rules apply. With no image on the clipboard, the window shows the error state
+  (§4.6), and the process exits non-zero after the window is closed.
+- **The clipboard is outside data (BD-1):** size-capped, parsed through the registry like any
+  file, with a deadline on a clipboard owner that never answers.
+
+### 4.7 Threads
+
+- **Main thread:** X events and the state machine. It never blocks on a file or a decode.
+- **Decode workers:** a small pool, with the current image first, then neighbours, then idle
+  full-resolution work. Workers hold no locks shared with the main thread and communicate only
+  through channels. This is an Eliminate fix: a poisoned lock can't turn one decoder panic into
+  a viewer exit. Results are tagged with a generation counter, and stale ones are dropped.
+- **Containment** is in §7.
+
+## 5. Formats (v1)
+
+JPEG, PNG and APNG, GIF, WebP (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI, PNM, and
+SVG and SVGZ. Not in v1: AVIF, HEIC and JPEG XL. AVIF and HEIC need C libraries, so they would
+go in a helper process. JPEG XL has `jxl-oxide`.
+
+### The interface (draft 3)
+
+```rust
+pub trait Format: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn mime_types(&self) -> &'static [&'static str];
+    fn magic(&self) -> Magic;               // Strong(bytes) | Weak(bytes) | Content(fn) | None
+    fn probe(&self, src: &mut dyn Source, limits: &Limits) -> Result<ImageInfo, FormatError>;
+    fn decode(&self, src: &mut dyn Source, info: &ImageInfo, hint: StoredSizeHint,
+              limits: &Limits) -> Result<Decoded, FormatError>;
+}
+pub struct ImageInfo {
+    stored: Size,               // before orientation
+    pixel: PixelFormat,         // Gray/GrayA/Rgb/Rgba × U8/U16/F32, Cmyk, Ycck (+ Adobe inversion)
+    alpha: AlphaState,          // None, Straight, Premultiplied
+    meta: MetadataBlobs,        // raw EXIF, ICC (reassembled), XMP, PNG gAMA/cHRM/sRGB
+    frames: FrameCount,         // Known(n) | Unknown (GIF) | Still
+    pages: Vec<PageInfo>,       // TIFF IFDs, ICO entries: the policy picks one
+}
+```
+
+- **`Source` is seekable,** not a 64 KiB head. WebP's EXIF chunk comes after the image data, and
+  JPEG ICC profiles span several APP2 segments.
+- **`metadata` parses the blobs once,** for every container. It handles orientation from EXIF,
+  with XMP as the fallback, and a per-format policy for which applies. A profile whose colour
+  space doesn't match the pixels is ignored. EXIF `R03` (Adobe RGB, no ICC) is honoured.
+- **Pages:** TIFF picks the full-resolution IFD (NewSubfileType 0, not the reduced-resolution
+  subfile). ICO and CUR pick the best entry at or above the target, PNG-in-ICO included.
+- **Animation:**
+  - Covers loop count, GIF disposal including restore-previous (a saved canvas), APNG blend and
+    dispose ops, the APNG default image that isn't part of the animation, and GIF frames larger
+    than the logical screen.
+  - Frames are composed in full before they're cached. Delays of ≤ 10 ms are clamped to 100 ms,
+    as browsers do; a 20 ms delay stays 20 ms. A test checks this against browser behaviour.
+  - Frames are scheduled on absolute deadlines.
+  - GIF and APNG have no keyframes, so stepping backwards uses composed checkpoints every N
+    frames, within the cache budget, or replays from frame 0.
+- **Sniffing:** the registry is ordered by magic strength. SVG is content-sniffed within the
+  first 4 KiB (BOM, XML declaration and comments allowed), and SVGZ is gzip plus that check. TGA,
+  which has no magic, is accepted only when the extension says `.tga` and the full header
+  validates. A format without magic is exempt from "refuses every other format's fixtures".
+- **Limits** cap dimensions, pixels and bytes. `probe` refuses before any allocation. A counting
+  allocator in tests and the fuzz target asserts peak allocation stays within `Limits`, because
+  third-party decoders don't all honour the limits they're given.
+
+## 6. Measurement
+
+### First frame (report)
+
+- **`tools/bench-startup`:**
+  - an idle host, n ≥ 30 interleaved in ABBA order, with medians, p90 and a bootstrap 95%
+    confidence interval on differences;
+  - it records the CPU governor, frequency and thermal state, and refuses to run under load
+    unless forced.
+- **Two timers:** the app's own timeline, with no probe running, and the on-screen root-grab
+  probe, which is host-only. The pair is the overhead control.
+- **Cold cache:** `posix_fadvise(DONTNEED)` on the binary and the file.
+- **Fixtures:** generated fixtures whose properties the generator checks (4:2:0 or 4:2:2,
+  progressive, orientation, ICC), plus a small corpus with recorded licences:
+  - a camera original with MPF;
+  - an export with an Adobe RGB profile;
+  - a mozjpeg progressive web image.
+
+  None of them carries personal EXIF data (DP-1).
+- **The phone-video calibration** of compositing to photon, done once, is Administer, and it's
+  deliberate: xfwm4 offers no frame-timing feedback.
+- **Instruction counts** would make decode gateable. They need `perf_event_paranoid` lowered on
+  the host, which is the owner's decision (§11).
+
+### The flicker gate: three independent layers
+
+The probe must not share the app's assumptions. The red team showed that a probe that takes the
+app's own first frame as "correct", or that copies xfwm4's damage rule, proves nothing.
+
+1. **Protocol oracle (gated, deterministic; Substitute).** Under Xvfb in Docker, the X RECORD
+   extension logs the app's requests on the server side. The gate asserts:
+   - before the one full-frame present for the window there is no `background_pixel`,
+     `ClearArea`, `PolyFillRectangle` or partial image write to it;
+   - no `ConfigureWindow` after map;
+   - with a compositor present, opacity 0 is set before map and removed only after the present;
+   - without one, `background_pixmap` is set before map.
+
+   It doesn't depend on the app's own counters.
+2. **Pixel probe under Xvfb (gated, N runs; Engineer).** The probe acts as the compositing
+   manager in a **strict** policy: a window is shown from map, opacity is honoured, and every
+   Damage and map is snapshotted. Snapshots are compared with **reference renders made by
+   ImageMagick, Pillow or rsvg-convert**, not with the app's own output. The title bar is
+   watched too: a frame visible before its content counts as flicker (M0b). Scenarios: open,
+   resize, fullscreen, next and previous, zoom and animation.
+3. **On-screen root-grab probe on the real host (report).** This is the M0 tool, rewritten,
+   against real xfwm4. It runs before each milestone closes.
+
+- **Plants** are source patches applied to a copy of the tree, never runtime flags in the release
+  build. They are: a background pixel; a frame drawn in two halves with a delay; wrong size then
+  resize; wrong orientation; the opacity guard removed; and an upload before the background is
+  set. Each must fail layer 1 or 2 for its stated reason.
+- **M1 starts with a spike of xfwm4 and Composite under Xvfb in the image** (without D-Bus, with
+  `docker run --init`), before the gate depends on it.
+
+## 7. Paranoid Rust rules
+
+The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/beefb80a995aa0b6212da4c91a5b10dd1cfc9ea2/appendices/rust.md)
+applies in full.
+
+### Lints (Galley's set, plus what this project needs)
+
+- **`[workspace.lints]`, with `[lints] workspace = true` in every member,** which the gate checks.
+- **rust:**
+  - `unknown_lints = { level = "deny", priority = -100 }`;
+  - `rust_2018_idioms` at priority -1;
+  - `unsafe_code = "deny"`. Not `forbid`: an `allow` under `forbid` is error E0453;
+  - `unused_must_use`, `missing_debug_implementations`, `unreachable_pub`.
+- **clippy:**
+  - `pedantic` at priority -1;
+  - `allow_attributes` and `allow_attributes_without_reason`: exceptions are
+    `#[expect(lint, reason = "…")]` only (LN-8);
+  - `panic_in_result_fn`, `unwrap_in_result`, `as_conversions` (pixel and geometry casts are
+    BD-2 coercions), `wildcard_enum_match_arm`, `let_underscore_must_use`, `map_err_ignore`;
+  - `dbg_macro`, `print_stdout` and `print_stderr`, with stderr reached through one sanctioned
+    function (`disallowed_methods`, DP-3).
+
+  `clippy.toml` carries the test-only allowances.
+- **The no-panic block** (`indexing_slicing`, `arithmetic_side_effects`, `unwrap_used`,
+  `expect_used`, `panic`, `string_slice`, `unreachable`, `todo`, `unimplemented`) goes at the top
+  of `pipeline`, `metadata` and every `format-*` crate. The gate requires that exact block in each
+  of them, with a plant.
+- **The lint canary** proves each lint fires and each group's priority holds (CP-3). The gate
+  greps clippy's output for `^warning`, because `-D warnings` misses clippy's configuration
+  warnings.
+- **Profiles:** `overflow-checks = true` in the root `[profile.release]`. The gate fails on
+  "profiles for the non root package will be ignored". Benchmarks use the shipping profile (M0
+  didn't).
+
+### Unsafe
+
+- **Our tree:** one `#[expect(unsafe_code, reason)]`, on the SHM mapping function in `display`.
+  The gate fails on any `unsafe` elsewhere and on any second expectation. The plant is an
+  `unsafe` call to an `unsafe fn`, not an empty block.
+- **Dependencies:**
+  - A gate step lists every locked crate whose source contains `unsafe` and compares the list
+    with `docs/dependencies.md`, so a new entry fails until it's reviewed.
+  - Likewise for crates with a `build.rs` or proc macros (TC-4).
+  - Every requirement is an exact `=` pin (TC-3), checked by the gate.
+
+### Panics and containment
+
+What catching panics does **not** contain: allocation failure (abort), stack overflow (SIGSEGV;
+deeply nested SVG, TIFF IFD chains), a panic in `Drop` during unwinding (exit 134), SIGBUS from
+memory-mapped fonts, and endless loops. So:
+
+- `panic = "unwind"`. Decodes run inside `catch_unwind` at the worker boundary: one image fails
+  (ER-5). This is Protect.
+- A decode past its deadline is abandoned. It keeps its buffer, the abandoned threads are counted
+  and capped, and the viewer exits with an error past the cap.
+- **M2 measures a decode helper process:** `posix_spawn` of the binary itself, with `RLIMIT_AS`
+  and kill on deadline, results in shared memory. It is the only control that contains aborts,
+  stack overflow and endless loops. It is adopted if its startup cost fits the §1 budgets
+  (Substitute). This is decided on numbers, not "if it proves real".
+- **The panic hook** prints the location and our own messages, never a foreign panic's payload
+  (ER-5, DP-3).
+- **CP-3:** `crates/cp3` is a release-profile binary that drives `pipeline`'s real worker
+  boundary. It asserts:
+  - a decoder panic is caught and the process exits 0;
+  - an overflow panics, which proves `overflow-checks`;
+  - a double panic exits 134, recorded as residual.
+
+### Boundaries (BD-1)
+
+The command line, the file system, every image file and every X reply are outside data. Image
+headers are parsed into `ImageInfo` once, and refused over `Limits` before allocation.
+
+## 8. Build environment and gate
+
+- **Docker (TC-9)**, as in Galley:
+  - pinned base image, pinned rustup, prebuilt cargo-deny, nextest and cargo-mutants with
+    sha256s;
+  - `xvfb`, `xfwm4`, ImageMagick, Pillow, `librsvg2-bin` for reference renders, `shellcheck`;
+  - `docker run --init`, the host UID, `CARGO_TARGET_DIR` inside the tree (TS-8).
+- **The gate, `./check`:**
+  1. clean tree;
+  2. fmt, for the workspace, `probe/` and `fuzz/`;
+  3. clippy `--locked`, plus the `^warning` grep and the lint canary;
+  4. structural checks: `[lints]` opt-in, the no-panic blocks, the `unsafe` and `#[expect]`
+     counts, `confined`, the registry checks, exact pins, the list of dependencies with unsafe
+     or build scripts, hidden characters (CD-7), and shellcheck over `check`, `dev`, `tools/*`
+     and `install.sh` (SH-14);
+  5. nextest, with per-binary test-count floors above 0, failing on ignored tests (TS-10);
+  6. cargo-deny (licences, advisories, bans, wrappers) on the workspace, `probe/` and `fuzz/`,
+     with deny's graph compared against `cargo tree` (the dev-dependency licence gap). Advisory
+     waivers carry an expiry date of at most 90 days and are refused when they match no finding
+     (TC-10);
+  7. release build with `-p app`, the feature-set assertion, `crates/cp3`, the third-party
+     notices kept current, and `test-install`;
+  8. Xvfb: the protocol oracle and pixel probe on every fixture and scenario, with screenshots;
+  9. the tree is still clean;
+  10. a stamp file.
+- `tools/prove-checks` plants a bug per control and asserts the gate fails at that step.
+- **Not in the gate:** cargo-mutants (on `pipeline`, the adapters, `display`'s geometry and
+  buffer state, and `app`'s state machine; `missed.txt` and `timeout.txt` read, not the exit
+  status), fuzzing on a pinned nightly (`cargo fetch --locked`, `-max_len` above the largest
+  limit, `-max_total_time=0` refused, `-timeout` set), and wall-clock benchmarks. Mutants and N
+  minutes of fuzzing per target are in each milestone's definition of done.
+- **Releases and install,** as in Galley:
+  - `install.sh` into `~/.local`, a release named by commit, SHA256SUMS, an Ubuntu 26.04 check;
+  - a desktop file whose MIME list the gate checks against the registry;
+  - making Cartouche the default viewer is printed as a suggestion, never done.
+
+## 9. Testing
+
+- **Conformance, gated, for every registered format:**
+  - fixtures match reference pixels **from an independent decoder** (libjpeg-turbo, ImageMagick,
+    rsvg-convert), within a tolerance;
+  - truncation at every 1/16 of the file errors and never panics;
+  - zero and huge dimensions are refused at `probe`;
+  - `probe` agrees with `decode`;
+  - sniffing behaves as §5 says;
+  - every orientation in every container that carries one.
+- **Property tests (TS-16), on stable, in the gate:** every format's `probe`/`decode` on mutated
+  inputs, the size planner (exact target, aspect within half a pixel, stored-axis hint), and the
+  colour pipeline order.
+- **Fuzzing:** one registry-walking target, each corpus replayed as a test that asserts how many
+  inputs decoded (TS-6), with peak allocation asserted.
+- **Display, through §6's layers 1 and 2:** open, resize, fullscreen, next and previous, zoom,
+  pan, animation pause and step, errors, no compositor, and a small first image.
+
+## 10. Milestones
+
+**Definition of done for every milestone:**
+- the gate is green;
+- three independent reviews (correctness, performance against §1, flicker against §4.2);
+- planted bugs caught;
+- mutants and fuzz minutes as in §8;
+- the host probe run;
+- `perf-baseline.md` updated;
+- screenshots compared.
+
+- **M0: spike and decision.** *Done 2026-12-12:* x11rb chosen.
+- **M0b: measurements the red team asked for.** *Done 2026-12-12, except item 5,* on a loaded
+  host (perf-baseline, M0b): opacity guard required, two-path startup confirmed with
+  compositing off, extents request kept, sync counter harmless, jpeg-decoder for all JPEGs.
+  Item 6 became an owner decision (§11). The items:
+  1. the app timeline with the probe off, against with it on;
+  2. SHM pixmap plus `background_pixmap` plus `ClearArea`, against upload on Expose, on PNG and
+     12 MP;
+  3. the cost of `_NET_REQUEST_FRAME_EXTENTS` and of advertising the sync counter before map;
+  4. compositing off (needs the owner's go-ahead: it changes the desktop);
+  5. a re-baseline on corrected fixtures and a real corpus, idle host, n ≥ 30, the shipping
+     profile, with ICC and the §4.3 order;
+  6. an entropy-decoder spike against djpeg at 1/4;
+  7. zune against jpeg-decoder on real progressive files.
+- **M1: scaffold and gate.** Delete `spikes/` behind a tag. Workspace, lints, canary, Dockerfile,
+  `./check`, `prove-checks`, cargo-deny, structural checks, CP-3. The xfwm4/Composite/RECORD
+  spike under Xvfb, then the protocol oracle and pixel probe in the gate.
+- **M2: open one image.** `format`, `metadata`, the registry, JPEG and PNG with conformance and
+  fuzzing. The pipeline in §4.3's order. The §4.1 startup path, both compositor paths, SHM
+  buffers. The helper-process measurement and decision.
+- **M3: the remaining still formats,** each proving the drop-in rule.
+- **M4: window behaviour.** Resize per the owner's decision, pre-staged fullscreen, zoom and pan
+  with the pyramid, title state, keyboard.
+- **M5: folder navigation** with prefetch and the memory budget.
+- **M6: animation:** composition, checkpoints, deadlines, pause and step.
+- **M7: ship.** Desktop file, install, releases, README, third-party notices.
+- **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager
+  handoff), Ctrl+V paste, `--from-clipboard`. The probe's scenarios cover a drop and a paste
+  with no flicker, and protocol tests run against a fake XDND source and a fake selection owner
+  under Xvfb.
+
+## 11. Decisions from the owner
+
+Answered 2026-12-12:
+
+- X11 only.
+- Formats: JPEG, PNG, GIF, WebP, SVG, TIFF, BMP and others, with modular, drop-in format support.
+- Features: next/previous, zoom and pan, fullscreen, animation with pause, play and single-frame
+  step.
+- No toolkit (x11rb), confirmed by M0.
+- Spike, then red team.
+
+Answered 2026-12-12, after the red team:
+
+- **Licence:** MIT, as in Galley.
+- **Hooks:** Galley-style. A pre-push hook refuses a push whose tree has no gate stamp, and
+  fail-closed Claude Code hooks refuse bypasses and unbounded waits.
+- **Interactive resize:** each drag step is rendered from the cached screen-sized raster with the
+  final filter. It sharpens only when the window grows past that raster.
+- **Host settings for M0b:** xfwm4's compositing may be turned off briefly, then restored.
+  `perf_event_paranoid` will be lowered by the owner, so decode can be gated on instruction
+  counts.
+
+Added 2026-12-12 (requirements for later milestones):
+
+- Drag and drop in, then Left/Right through that folder sorted by name; Ctrl+C copies the image
+  at full resolution; Ctrl+V pastes a clipboard image, titled `<clipboard>`; `--from-clipboard`
+  does the same at startup. All in M8, §4.8.
+- `q`, `w`, Ctrl+Q and Ctrl+W close the window immediately. `m` flips horizontally, `v`
+  vertically. In M4, §4.5.
+
+Open:
+
+1. **A size floor when a tiny first image sets the window size,** kept for next/previous:
+   proposal, at least 50% of the work area. (Blocks M2.)
+2. **Error display where no title is visible:** an embedded "broken image" glyph (a bitmap, no
+   font), or leave fullscreen on error? (Blocks M2.)
+3. **An on-screen playback control for animations,** or keys plus the title only? (Blocks M6.)
+
+4. **Our own JPEG entropy decoder** (a lookahead Huffman reader and progressive AC refinement)
+   to close libjpeg-turbo's 1.5–1.9 times instruction gap, as its own milestone after M2? Or
+   ship with `jpeg-decoder` and revisit? Expected gain for a 12 MP photo: about 30–50 ms of its
+   roughly 100 ms decode.
+
+## 12. Known risks
+
+- **The window manager owns about 65 of the floor's 70 ms.** A control with compositing off is
+  in M0b.
+- **Huffman decoding** bounds large baseline JPEGs. Real photos have no restart markers, so cores
+  don't help. Speculative parallel Huffman decoding (2–3 times on 4 cores in the literature) is a
+  researched, complex option.
+- **Real progressive files** cost about 4 times their baseline equivalents (16 MP: about 215 ms
+  in libjpeg-turbo, 293 ms in zune-jpeg). Scaling barely helps, and the first AC scans can only
+  run in parallel up to about 1.4 times.
+- **Compositors that fade windows in** (picom, for example) show partial-opacity frames on map,
+  whatever we do. Recorded as a residual; it isn't on the target host.
+- **Containment** doesn't cover abort, stack overflow or endless loops until the helper process
+  is adopted (§7).
+- **Owning X11** means owning keymaps, visuals, multi-monitor placement, focus-stealing
+  prevention and startup notification. Each is in §4.
+- **Accessibility** is near nothing without a toolkit. The title carries the state.
+
+## 13. Changes from draft 2 (red team)
+
+P = performance reviewer, D = display and design reviewer, B = build and process reviewer.
+
+| Finding | Change | Rung |
+|---|---|---|
+| Without a compositor, the area shows garbage during the decode (D) | Detect `_NET_WM_CM_Sn`; `background_pixmap` before map | Substitute |
+| Sync request doesn't hold the old frame in xfwm4; fullscreen is unredirected (D) | Rewrote §4.2; pre-staged fullscreen; `BYPASS_COMPOSITOR=2`; resize is an owner decision | Engineer |
+| The present check is client-side, with a race against server state (D) | Recast as necessary, not sufficient; repaint on Expose never refused | Engineer |
+| Writing into a segment still being read tears (D) | Two or more SHM pixmaps, reused after completion; the type owns buffer state | Engineer |
+| Sizing: one desktop's workarea, multi-head, minimum frame size, focus stealing (D) | Current desktop ∩ RandR monitor, position hints, minimum size, user time and startup id | Engineer |
+| Visual and byte order assumed (D) | Derived from the visual's masks and byte order | Engineer |
+| Format trait too thin: metadata, pixel formats, animation, pages, stored-axis hint (D) | §5 rewritten; shared `metadata` crate | Engineer |
+| Sniffing fails for SVG and TGA; folder count unknowable (D) | Magic strength, content sniff, TGA rule, background sniff | Engineer |
+| Wrong animation delay clamp (D) | ≤ 10 ms → 100 ms, absolute deadlines, title not per frame | Engineer |
+| Title: Latin-1, spoofing, invisible in fullscreen (D) | Sanitise, Latin-1 copy, glyph (owner) | Engineer |
+| Keyboard and folder edge cases (D) | ICCCM selection, MappingNotify, debounce, `OsStr` sort | Engineer |
+| 4:4:4 fixtures; real photo's ICC skipped (P) | `gen.sh` refuses non-4:2:0; real corpus; re-baseline in M0b | Engineer |
+| Slow pipeline order (P) | Resample, then ICC at target size, then orientation folded into the write | Eliminate |
+| libjpeg-turbo gap measured at the wrong point (P) | Corrected; entropy-decoder spike | Substitute |
+| MPF previews break goal 2 and correctness (P) | Dropped; decoder chosen by SOF type | Eliminate |
+| Upload waits on the WM's grab and on Expose (P) | Worker renders into a shared pixmap; `background_pixmap` + `ClearArea` | Eliminate |
+| WM round trips before map unmeasured (P) | One pipelined batch; a counter gate; sync advertised after the first frame | Engineer |
+| Budgets lax or on the wrong fixture; median only (P) | Rebased with p90; `frame_ready − wm_ready` | Engineer |
+| Method can't resolve the budgets (P) | Idle host, n ≥ 30, ABBA, probe-off control, cold cache | Engineer |
+| Zoom, 1:1 and fullscreen latency; no memory budget (P) | Idle full decode into a pyramid, viewport rendering, pan from pixmap, budget counter | Engineer |
+| RGB→BGRA expansion, 4-channel resize, separate orientation pass (P) | 3-channel resize, one BGRX write into SHM | Eliminate |
+| `forbid` plus `allow` doesn't compile (B) | `deny` plus a single `#[expect]`, counted | Engineer |
+| Containment over-claimed (B) | Rewrote §7; no shared locks; capped abandons; helper process measured in M2; CP-3 binary | Engineer / Substitute |
+| The probe gate isn't independent, deterministic or proven in Docker (B, D) | Three layers: RECORD oracle, strict pixel probe against independent references, host probe; source-patch plants; Xvfb spike in M1 | Substitute / Engineer |
+| The probe breaks the x11rb boundary; feature unification (B) | Probe outside the workspace; `-p app`; feature assertion | Engineer |
+| Lint set short of Galley's; no canary (B) | §7 lint list, canary, `^warning` grep, required no-panic blocks | Engineer |
+| Dependency `unsafe` and build scripts unchecked (B) | List checks against `docs/dependencies.md`; exact pins | Engineer |
+| No licence, no notices, fixture licences, self-referential references (B) | Owner decision; notices gated; independent reference decoders | Engineer / Administer |
+| Drop-in checks unspecified (B) | `unused_crate_dependencies`, metadata comparison, floors, registry fuzz target | Engineer / Eliminate |
+| Missing gate steps (B) | Hidden characters, shellcheck, test-install, fuzz crate checks, expiring waivers | Engineer |
+| Wall-clock gate; M0 measured without `overflow-checks` (B) | Counters gate; re-measure on the shipping profile | Engineer |
+| Spike lineage (B) | Excluded now; deleted at M1 behind a tag | Eliminate |
+| Rust 1.99.0 against the appendix's 1.99.1 (B) | 1.99.1 | Administer |

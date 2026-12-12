@@ -1,0 +1,8 @@
+/target/
+/.cache/
+# Agent notes are local durable context, never committed
+/docs/claude-notes.md
+/spikes/fixtures/*
+!/spikes/fixtures/gen.sh
+/spikes/target/
+/spikes/gtk/target/

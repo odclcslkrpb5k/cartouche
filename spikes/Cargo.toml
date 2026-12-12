@@ -1,0 +1,12 @@
+# Spike workspace (docs/plan.md §10, M0). Throwaway measurement code: not held to the standard.
+[workspace]
+resolver = "3"
+members = ["x11", "probe", "decode"]
+exclude = ["gtk"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"
+overflow-checks = true  # the shipping profile (plan §7)

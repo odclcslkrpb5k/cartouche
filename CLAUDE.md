@@ -1,0 +1,36 @@
+# Cartouche — agent instructions
+
+A fast, flicker-free image viewer for Linux (X11). Rust, no GUI toolkit (x11rb).
+The plan is [`docs/plan.md`](docs/plan.md). Durable agent context goes in `docs/claude-notes.md`
+(gitignored); read it at the start of every session once it exists.
+
+## Goals, in order
+
+1. Opening speed: exec to first on-screen frame with the image correct.
+2. No flicker or jank: present only complete, correctly sized, correctly oriented frames.
+3. Minimal UI: the window is the image; state goes in the title.
+
+## House standard
+
+[Paranoid TypeScript](https://github.com/odclcslkrpb5k/paranoid-typescript), core plus the
+[Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/beefb80a995aa0b6212da4c91a5b10dd1cfc9ea2/appendices/rust.md).
+Last read at `beefb80a995aa0b6212da4c91a5b10dd1cfc9ea2`. The standard is maintained elsewhere;
+send it proposals, never edit it.
+
+Every fix, control and action item names its rung on the Hierarchy of Defect Controls
+(Eliminate, Substitute, Engineer, Administer, Protect).
+
+## Deviations (RP-6)
+
+- **RP-3:** the notes file `docs/claude-notes.md` is gitignored, as in Quoin and Chandler. Context
+  that matters to others goes in docs/plan.md or commit messages.
+- **RP-7:** a Cargo workspace under `crates/`, not `src/`, as in Galley and Jackstay.
+- **`spikes/`** is M0 measurement code, exempt from the standard and excluded from the workspace.
+  It is deleted at the start of M1 behind the tag `m0-spike` (plan §3).
+- **Phone-video calibration** of compositing to photon is Administer, chosen deliberately: xfwm4
+  gives no frame-timing feedback (plan §6).
+- **No CI (TC-5, TC-10's daily advisory run):** owner's choice, 2026-12-12. The gate runs
+  locally, and a pre-push hook refuses a push without a gate stamp for that tree (Galley-style).
+  Advisories are checked at every gate run, not daily.
+
+Licence: MIT.

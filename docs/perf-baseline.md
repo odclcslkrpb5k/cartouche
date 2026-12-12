@@ -1,0 +1,268 @@
+# Performance baseline
+
+Numbers from the M0 spike (`spikes/`). Each milestone appends a section. A median more than 20%
+worse than the previous milestone's is flagged.
+
+Host: Xubuntu 26.04.1, X11, xfwm4 4.20 with its compositor, 1920×1080 at 60 Hz, Intel i7-8650U
+(4 cores, 8 threads, AVX2), 31 GB RAM, load average 1.8–2.1 during every run (other work was
+running). The disk cache was warm.
+
+## M0 (2026-12-12): spike
+
+### Method
+
+- **`spike-probe`** spawns the viewer with `--t0` (`CLOCK_MONOTONIC` taken just before spawn),
+  so process creation is counted. It covers the screen with a magenta backdrop window, raised
+  before each run. It watches the root window for the new top-level window. It then grabs nine
+  2-row strips across the client area from the root window as fast as it can, about every
+  0.3–0.5 ms. Under xfwm4's compositor the root window holds what is on screen.
+- **Each grab is atomic.** The nine `GetImage` requests are sent inside `GrabServer`. Without
+  that, the compositor repainted between strips, and the probe saw half-old, half-new captures
+  that were artefacts of the probe itself.
+- **Classification:**
+  - *backdrop*: at least 98% magenta, meaning the window isn't visible yet;
+  - *final*: at most 0.5% of pixels differ by more than 8 per channel from the reference grab;
+  - *other*: anything else, which counts as flicker.
+
+  The reference is the last visible grab at least 30 ms before the window closes, so the closing
+  transition is never taken as final. `--expect` also compares the final frame with the source
+  pixels.
+- **"Visible"** is the first grab that matches the final frame. The compositor presents on the
+  next vblank, so add up to 16.7 ms of scanout. Configurations are interleaved run by run.
+- **Control (`--no-grab`):** with the probe not grabbing, the X11 viewers' timings moved by
+  about 1 ms. GTK's draw moved by about 15 ms, since it makes more X traffic, and GTK still
+  loses by more than 150 ms.
+
+### Validating the probe
+
+| Plant | Result |
+|---|---|
+| `naive`: white `background_pixel`, draws only after Expose | white frames caught in 2 of 7 runs. It flickers only when xfwm4 composites before the draw lands, so a probe run against a plant needs many runs, or a deterministic plant such as drawing 200 ms late |
+| `--expect` on every X11 variant | final frame pixel-exact (match 1.0000) |
+
+### S1 and S2: floor, a pre-decoded 1280×853 image (n=15, interleaved)
+
+| Configuration | Visible: min / median / p90 / max (ms) | WM maps frame (median) | Flicker frames |
+|---|---|---|---|
+| x11rb, image set as `background_pixmap` before map | 43.1 / **69.6** / 79.4 / 79.9 | 38.6 | 0 |
+| x11rb, `background None`, CopyArea on Expose | 66.1 / **72.3** / 99.0 / 107.3 | 36.3 | 0 |
+| x11rb, `_NET_WM_WINDOW_OPACITY` 0 until drawn | 67.6 / **84.2** / 98.0 / 110.3 | 38.3 | 0 |
+| GTK 4.22, Cairo renderer, plain `gtk::init` | 195.9 / **221.5** / 236.9 / 252.7 | 140.9 | 0 |
+| GTK 4.22, GL renderer (default) | 252.5 / **274.2** / 289.5 / 323.6 | 146.0 | 0 |
+
+- **Decision rule (plan §10) met:** x11rb is 152 ms faster than GTK's fastest setup, and no
+  frame was seen before the content.
+- GTK's final frame differed from the source in 7.4% of pixels (`expect_match` 0.9257), so it
+  isn't drawing 1:1. Every x11rb variant is pixel-exact.
+- **Where the x11rb floor goes:**
+  - `exec` to `main`: 1.0–1.2 ms;
+  - X connection and atoms: 0.5 ms;
+  - header and window created: 3.5 ms;
+  - `map_window` sent at about 4–5 ms;
+  - with the image already in a server pixmap, drawn by about 6 ms;
+  - **xfwm4 then takes about 35–40 ms to reparent and map the frame, and about 65 ms before the
+    first Expose arrives and the window is composited.**
+
+  So the floor is the window manager's. The viewer's own share is about 6 ms.
+- **GTK's binary loads 111 shared libraries; x11rb's loads 3** (libc, libm, libgcc_s). GTK's
+  `gtk::init` finished at 80–100 ms, and its frame was mapped at about 140 ms.
+
+### The important behaviour: xfwm4 doesn't show a window until it is drawn into
+
+A window with `background None` that's mapped at about 5 ms but drawn only at about 175 ms
+(after a 12 MP decode) was **never shown empty**. In 8 runs every grab before 178 ms showed the
+backdrop, and the first visible frame was the final image. xfwm4's compositor waits for the
+first damage on a newly mapped window. The `naive` plant flickers because the server's
+background fill counts as that damage. Consequences:
+
+- Mapping at once and drawing whenever the frame is ready is safe on this host. The window
+  manager's 65 ms overlaps the decode.
+- `_NET_WM_WINDOW_OPACITY` 0 until the first draw costs nothing measurable here (12 MP: 197.8 ms
+  against 197.7 ms). It is kept as protection against compositors that show undamaged windows.
+  That's an Engineer fix aimed at other hosts. It isn't needed for xfwm4.
+
+### S4: decode and scale (single thread, `spike-decode`, median of 7, target fits 1916×1008)
+
+| Fixture | zune-jpeg + Lanczos3 | jpeg-decoder full + Lanczos3 | jpeg-decoder **scaled** + Lanczos3 | libjpeg-turbo `djpeg` (incl. process) full / 1/2 / 1/4 |
+|---|---|---|---|---|
+| 12 MP baseline (4000×3000, 5.0 MB) | 215 (decode 149, resize 68) | 226 | **128** (at 1/2: 102 + 22) | 132 / 92 / 75 |
+| 12 MP, EXIF orientation 6 | 178 | 225 | **111** (at 1/2) | — |
+| 24 MP baseline (6000×4000, 5.7 MB) | 334 (207 + 114) | 396 | **178** (at 1/2: 137 + 38) | 182 / 109 / 87 |
+| 24 MP progressive (8.0 MB) | 881 (752 + 119) | 930 | **766** (720 + 42) | 599 / 514 / 474 |
+| Real photo, 3278×5120 (4.5 MB) | 248 (150 + 88) | 305 | **89** (at 1/4: 84 + 5) | 129 / 78 / 59 |
+| PNG 1920×1080, 8-bit (`png` crate) | 35 (21 + 11) | | | |
+| PNG 1920×1080, 16-bit | 65 (53 + 12) | | | |
+| PNG 1280×853, no resize | 11 | | | |
+
+- **Scaled DCT decode is the biggest lever for baseline JPEGs:** about 1.7–2.8 times faster
+  end to end. `jpeg-decoder` picks the largest of 1/8, 1/4, 1/2 or 1/1 that is at least the
+  target size.
+- **Progressive JPEG is the slowest case** at 0.75–0.93 s. Scaling saves only the inverse DCT,
+  and every coefficient scan must still be decoded. libjpeg-turbo is about 1.4 times faster here.
+- **Pure Rust is within about 1.1–1.4 times of libjpeg-turbo.** Substituting C would not change
+  the picture.
+- **Filters:** Box and Bilinear save 5–25 ms over Lanczos3 after a full decode, and almost nothing
+  after a scaled decode.
+- **Rotating for EXIF orientation** costs 3–6 ms with the spike's per-pixel loop.
+- **Parallelism didn't help.** `jpeg-decoder`'s `rayon` feature was slower (12 MP scaled: 156 ms
+  against 128 ms), because entropy decoding is serial. `fast_image_resize`'s `rayon` feature
+  changed little. None of the 8 real JPEGs checked has restart markers (DRI), so the decode
+  can't be split across cores.
+- **The synthetic fixtures are plasma plus noise,** so they carry high entropy. The real photo
+  gains far more from scaling (1/4) than the synthetic ones (1/2). The synthetic numbers are
+  pessimistic for Huffman decoding.
+
+### End to end: decode to visible (n=8, interleaved, probe on)
+
+| Fixture | Strategy | Visible median (min–p90) | Decode | Resize | Rendered → drawn | Flicker |
+|---|---|---|---|---|---|---|
+| 12 MP JPEG | map at once, opacity 0 until drawn | **198** (186–214) | 132 | 33 | 15 | 0 |
+| 12 MP JPEG | map at once, draw on Expose | 198 (178–224) | 139 | 33 | 13 | 0 |
+| 12 MP JPEG | decode first, background pixmap, then map | 206 (167–213) | 107 | 25 | — | 0 |
+| Real photo 3278×5120 | map at once, opacity | **154** (125–169) | 109 | 14 | 13 | 0 |
+| PNG 1080p | map at once, opacity | **103** (96–116) | 28 | 26 | 27 | 0 |
+| PNG 1080p | map at once, Expose | 101 (92–121) | 30 | 23 | 34 | 0 |
+
+- **Decode runs 20–30% slower when it overlaps the window manager's work** (12 MP: 132–139 ms
+  against 107 ms when nothing else is happening). The CPU is shared with xfwm4, the X server and
+  the probe.
+- **Uploading the frame before the window manager has finished managing the window stalls,**
+  because xfwm4 holds the server grab. For PNG 1080p, rendered at 61 ms and drawn at 91–96 ms.
+  `put_image` over the socket costs about 3–6 ms on its own. MIT-SHM isn't measured yet.
+- **The compositor shows the frame 8–12 ms after the draw.**
+
+### Open measurements
+
+- MIT-SHM against `put_image`, uploading into a pixmap while the window manager manages the
+  window.
+- A control with xfwm4's compositor off, to separate framing latency from compositing latency.
+  It wasn't run because it changes the owner's desktop.
+- The first launch after login (cold page cache).
+- 24 MP baseline and progressive end to end, and multi-page TIFF, SVG with text, and animated
+  GIF/WebP decode costs.
+
+## M0 red-team corrections (2026-12-12)
+
+Three reviews, each briefed separately, checked M0: performance, display and design, and
+process. Their changes to the plan are in plan §13. Corrections to the numbers above:
+
+- **Two fixtures were 4:4:4, not 4:2:0.** ImageMagick turns chroma subsampling off at quality 90
+  or above unless told otherwise, and `gen.sh` only told it for `photo-24mp.jpg`. Cameras write
+  4:2:0 (or 4:2:2), so the 12 MP and 24 MP progressive rows above are pessimistic. `gen.sh` now
+  sets 4:2:0 explicitly and refuses any JPEG fixture that isn't 4:2:0 (Engineer). Re-run on the
+  corrected fixtures (load 3–4.5, `spike-decode`, n=9):
+
+  | Fixture (4:2:0) | zune + Lanczos3 | jpeg-decoder scaled + Lanczos3 | jpeg-decoder scaled + Box |
+  |---|---|---|---|
+  | 12 MP baseline | 173 (decode 108, resize 61) | **100** (74 + 24) | 94 |
+  | 24 MP progressive | 632 (510 + 122) | 587 (553 + 32) | 577 |
+
+- **Real progressive files cost far less than the synthetic noise.** The performance reviewer
+  converted the owner's real photo to progressive losslessly with jpegtran (same coefficients).
+  At load 2.2–6.9 it measured: libjpeg-turbo 215 ms, zune-jpeg 293 ms, jpeg-decoder 325–381 ms,
+  against 45–87 ms for the baseline file. At 1/8 scale jpeg-decoder was within 15% of its full
+  decode.
+- **The libjpeg-turbo comparison was taken at the wrong point.** At the scaled operating point
+  on the real photo, `djpeg` took 45 ms at 1/8 and 58 ms at 1/4, against jpeg-decoder's 80 and
+  87.5 ms: a gap of 1.5–1.8 times, not 1.1–1.4. Huffman decoding is about 92% of a scaled
+  decode.
+- **jpeg-decoder without `rayon` is not single-threaded.** It starts a thread per component for
+  the inverse DCT on outputs over 128×128. So "rayon was slower" compared rayon against std
+  threads.
+- **The real photo carries an Adobe RGB ICC profile.** Its 154 ms end to end skipped the colour
+  conversion it needs. moxcms costs 61–72 ms at full resolution and 1.5–2.3 ms at the target
+  size, so the conversion goes after the resample.
+- **Linear-light Lanczos is slow:** 3000×2000 to 1512×1008 took 88–94 ms, against 22–24 ms in
+  sRGB space.
+- **The upload stall is confirmed as the window manager's server grab.** In every end-to-end
+  configuration the upload's round trip completes at the same time as the first Expose
+  (PNG 1080p: uploaded 90.4 ms, Expose 90.4 ms, after rendering at 63 ms). For the 12 MP image,
+  rendered at about 170 ms, after the grab, `put_image` of 5.4 MB plus a round trip still took
+  15 ms. That is the case for MIT-SHM.
+- **Host noise is large.** The same binary on the real photo at 1/4 took 87.5, 107.6, then
+  211.5 ms as load rose from 2.2 to 6.9. The CPU governor is powersave with turbo on (a 15 W
+  U-series part). n=8 can't resolve a 14% budget. Later baselines use an idle host, n of at
+  least 30, ABBA order, and record the governor and thermal state.
+
+## M0b (2026-12-12): measurements the red team asked for
+
+The host was **not** idle: a Firefox tab used about half a core throughout, and load ran 3.8–8.
+Every absolute time here is inflated, xfwm4's own framing most of all: it mapped the frame at
+70–93 ms, against 36–40 ms in M0. The *structural* results (which variant shows what, counts,
+instruction counts) don't depend on load. The idle re-baseline (n ≥ 30) is still to do.
+
+### Probe change: the title bar is watched too
+
+The probe now also grabs a 1-row strip through the title bar, inside the same server grab.
+`deco_lead` is how long the frame was visible before the correct content.
+
+**This overturns an M0 conclusion.** M0 said xfwm4 doesn't show a window until it is damaged.
+In fact, with compositing on, xfwm4 shows the **frame and title bar** of a `background None`
+window while the client area still shows what was underneath. The M0 probe looked only at the
+client area, so it classified that as "not visible yet":
+
+| Variant (compositing on) | `deco_lead` max | Flicker in the client area |
+|---|---|---|
+| `expose` (map at once, no opacity), PNG 1080p | 28 ms | 0 |
+| `expose`, 12 MP | **126 ms** | 0 |
+| `shmbg` (map at once, opacity 0 until drawn), PNG and 12 MP | **0** | 0 |
+| `shmbg-premap` (background pixmap set before map) | 0 | 0 |
+
+So `_NET_WM_WINDOW_OPACITY` 0 until the first draw is **required** on xfwm4, not just
+protection for other compositors. It hides the frame as well as the client.
+
+### Compositing off (xfwm4 `use_compositing=false`, restored after; n=8)
+
+| Variant | Visible median (ms) | `deco_lead` max |
+|---|---|---|
+| floor, `shmbg-premap` | **56.9** | 0 |
+| floor, `shmbg` (opacity is ignored without a compositor) | 71.1 | 0 (the frame arrives instantly) |
+| PNG 1080p, `shmbg` | 119.7 | **72.7** |
+| PNG 1080p, `shmbg-premap` | 146.9 | 0 |
+| 12 MP, `shmbg` | 187.0 | **150.2** |
+| 12 MP, `shmbg-premap` | 211.9 | 0 |
+
+Without a compositor, mapping at once shows the window frame around a see-through client for up
+to 150 ms. Setting the background pixmap before map shows frame and image together. It costs the
+overlap with the window manager's framing (about 25 ms on 12 MP). This confirms plan §4.1's
+two-path design. Compositing itself adds about 13 ms to the floor (57 against 70 ms).
+
+### Startup costs (compositing on, timeline medians)
+
+- `_NET_REQUEST_FRAME_EXTENTS` round trip: **0.8–1.0 ms.** Skipping it with a hard-coded
+  estimate (1, 1, 28, 1) gave a window the window manager then resized (`geom_changes=1`), and
+  the probe lost the frame. Keep the request. A fallback estimate, used only when the window
+  manager doesn't support it, must err small.
+- Creating the SHM segment and pixmap (memfd, mmap, attach, `ShmCreatePixmap`): **0.1–0.2 ms.**
+- Advertising `_NET_WM_SYNC_REQUEST` and its counter before map: **xfwm4 sent no sync request
+  at map** (0 in 10 runs), and visible time was within noise. It may be advertised at creation.
+- **SHM does not escape xfwm4's management grab.** A `ClearArea` sent while xfwm4 is managing
+  the window still waits for it. Visible time is about max(drawn, window manager ready) plus one
+  compositor frame. What SHM removes is the 5–15 ms upload (12 MP: rendered → drawn 6.6 ms with
+  SHM, against 11.5 ms with `put_image`).
+
+### Decoder choice, by instruction count (`perf stat`, all threads, per decode)
+
+| File | zune-jpeg full + resize | jpeg-decoder scaled + resize | libjpeg-turbo `djpeg` 1/4 |
+|---|---|---|---|
+| 12 MP (4:2:0) | 756 M | **719 M** | 370 M |
+| Real photo 3278×5120 | 928 M | **643 M** | 440 M |
+| Real photo, progressive (jpegtran) | 2.12 G | **1.67 G** | 1.05 G |
+| 24 MP progressive (synthetic) | 3.20 G | **2.97 G** | — |
+
+- **jpeg-decoder scaled wins on every file, progressive included,** so the red team's "zune for
+  progressive" isn't borne out here. Choosing the decoder by SOF type is dropped.
+- **libjpeg-turbo uses 1.5–1.9 times fewer instructions.** That's the headroom for a better
+  entropy decoder.
+- **Profile of jpeg-decoder:**
+  - baseline: about 70% Huffman (`decode_internal` with the block decode inlined, plus
+    `HuffmanDecoder::decode` and `read_bits`);
+  - progressive: about 49% in AC refinement (`refine_non_zeroes`).
+
+### Pipeline v2 (plan §4.3 order) on the real photo with an Adobe RGB profile
+
+Wall clock at load about 8, so read the ratios, not the totals:
+- ICC to sRGB at the target size: **2.1–2.8 ms**;
+- 3-channel resize: 3.5–4.9 ms;
+- the oriented BGRX write: about 1 ms for 645×1008, and 10–12 ms for an orientation-6 image of
+  1344×1008, because the spike's per-pixel loop isn't tiled (a target for M2).
