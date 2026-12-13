@@ -19,7 +19,7 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `image-webp` | `=0.2.5`, no default features | WebP decoding, lossy, lossless and animated (`crates/format-webp`); `#![forbid(unsafe_code)]`; image-rs project. Measured: lossy output identical to libwebp 1.5's |
 | `tiff` | `=0.11.3`, `deflate` and `lzw` only | TIFF decoding (`crates/format-tiff`); image-rs project. JPEG compression (it would add zune-jpeg, a second JPEG decoder), fax, WebP and zstd are off |
 | `half` | `=2.4.1`, `std` | a dependency of `tiff`, pinned by us: from 2.5 it pulls in `zerocopy` and its proc macro, which tiff does not need |
-| `resvg` | `=0.51.0`, no default features | SVG: `usvg` parses, `tiny-skia` rasterises (`crates/format-svg`); the linebender project. Off: text (about 25 more crates: font parsing, shaping, fontconfig, two proc macros; pending the owner), raster images (zune-jpeg and second copies of our decoders), svgz (we inflate with a cap), memory-mapped fonts |
+| `resvg` | `=0.51.0`, `text`, `system-fonts`, `memmap-fonts` | SVG: `usvg` parses, `tiny-skia` rasterises, harfrust shapes text with system fonts found by fontdb (`crates/format-svg`). Text added by the owner's decision, 2026-12-13 (about 25 crates). Off: raster images (zune-jpeg and second copies of our decoders), svgz (we inflate with a cap) |
 | `flate2` | `=1.1.11`, `rust_backend` | already shipped through png; used directly to inflate SVGZ with a size cap (usvg's own inflate has none) |
 
 They pull in `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
@@ -101,6 +101,33 @@ Reviewed 2026-12-12 (M1b):
 - `log`: the global logger's static and a racy level setter we never call; nothing is logged
   (no logger is installed).
 - `simplecss`: its one match is the text "No unsafe." in its documentation.
+- `fontdb`: memory-maps font files (its two `unsafe` blocks are the `mmap`s). A font file
+  truncated while mapped would be a SIGBUS in the decode helper, which fails that one SVG, not
+  the viewer. Mapped because reading 659 fonts whole took 350-780 ms against 43-170 ms mapped
+  (measured on the owner's desktop, 2026-12-13). Reviewed 2026-12-13 (M3, SVG text).
+- `memmap2`: the `mmap` wrapper fontdb uses; its `unsafe` is the system call and the slice over
+  the mapping.
+- `libc`: raw C library bindings, used here only through memmap2's `mmap`.
+- `harfrust`: `#![forbid(unsafe_code)]` in the library; the matches are function names
+  (`rb_flag_unsafe`) and a comment.
+- `font-types`: `unsafe impl` of bytemuck's marker traits for big-endian scalar wrappers, and
+  one pointer cast over table data whose length its reader checked.
+- `foldhash`: a fast hasher; unaligned reads in its hash loop.
+- `base64`: `#![forbid(unsafe_code)]` is quoted in its documentation; the matches are in
+  feature-gated code and docs.
+- `once_cell`: lazy cells; its `unsafe` is the cell implementation. Ubiquitous.
+- `slotmap`: a slot-map container; its `unsafe` is the storage. Used by usvg's text layout.
+- `stable_deref_trait`: `unsafe impl` of its marker trait for std's owning pointers.
+- `synstructure`: build-time only, a helper for derive macros (yoke-derive); emits code that
+  implements marker traits.
+- `tinyvec`: `#![forbid(unsafe_code)]`; the matches are in documentation.
+- `unicode-bidi`: one `unsafe` block converting a validated level.
+- `yoke`: self-referential borrowing over owned data; its `unsafe` is the lifetime erasure the
+  crate exists to encapsulate. Used by the font crates for shared tables.
+- `yoke-derive`: build-time only, the derive for yoke's traits; emits `unsafe impl`s whose
+  safety the macro checks.
+- `bytemuck_derive`: build-time only, bytemuck's derives; emits `unsafe impl`s after checking
+  the type's layout.
 <!-- reviewed-unsafe: end -->
 
 ### Reviewed: crates with build scripts or proc macros
@@ -118,6 +145,13 @@ Reviewed 2026-12-12 (M1b):
   author, and very widely used.
 - `document-features`: a proc macro that formats fast_image_resize's feature list into its docs;
   it runs at compile time only.
+- `bytemuck_derive`: a proc macro (bytemuck's derives, for font-types); reads only the type it
+  derives for. Reviewed 2026-12-13 (M3, SVG text).
+- `yoke-derive`: a proc macro (yoke's derive, for the font crates); reads only its input.
+- `zerofrom-derive`: a proc macro (zerofrom's derive, for yoke); reads only its input.
+- `libc`: a build script that runs `rustc --version` and reads cargo's target variables to set
+  `cfg` flags; nothing else.
+- `slotmap`: a build script that checks the compiler version (`version_check`) to set one `cfg`.
 <!-- reviewed-build: end -->
 
 ## Test tooling (never shipped)

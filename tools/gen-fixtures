@@ -433,7 +433,12 @@ def svg_fixtures():
     w.add("transparent.svg", transparent, rsvg(transparent), max_diff=12, mean_milli=100)
     w.add("compressed.svgz", gzip.compress(opaque, mtime=0), rsvg(opaque), max_diff=36, mean_milli=300)
     w.add("viewbox-only.svg", viewbox, rsvg(viewbox))
-    # Text is not drawn yet (pending the owner): this one must show with a note in the title.
+    text = (f"<svg {ns} width='64' height='48'><rect width='64' height='48' fill='#ffffff'/>"
+            "<text x='4' y='34' font-size='28' font-family='DejaVu Sans' fill='#000000'>Ab</text></svg>").encode()
+    # Text (owner, 2026-12-13), DejaVu Sans in both renderers: measured max 47, mean 0.582, 240
+    # dark pixels against librsvg's 242 (the same glyphs, placed alike; edges differ).
+    w.add("text.svg", text, rsvg(text), max_diff=56, mean_milli=700)
+    # Text drawn with the system's fonts (owner, 2026-12-13): checked end to end in the app.
     with open(os.path.join(ROOT, "edge", "with-text.svg"), "wb") as f:
         f.write((f"<svg {ns} width='64' height='48'><rect width='64' height='48' fill='#ffffff'/>"
                  "<text x='4' y='30' font-size='20'>Hi</text></svg>").encode())

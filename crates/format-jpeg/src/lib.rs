@@ -93,7 +93,7 @@ impl Format for Jpeg {
             .and_then(cartouche_metadata::exif_orientation)
             .or_else(|| decoder.xmp_data().and_then(cartouche_metadata::xmp_orientation))
             .unwrap_or(Orientation::Identity);
-        Ok(ImageInfo { stored, orientation, icc: decoder.icc_profile(), note: None })
+        Ok(ImageInfo { stored, orientation, icc: decoder.icc_profile() })
     }
 
     fn decode(

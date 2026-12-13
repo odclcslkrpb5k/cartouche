@@ -94,7 +94,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | WebP | `image-webp` | |
 | TIFF | `tiff` (`deflate`, `lzw`) | M3: uncompressed, PackBits, LZW, Deflate; strips and tiles; 8 and 16 bits; the full-resolution page. Refused by name: JPEG compression (it would add zune-jpeg, a second JPEG decoder), palette (tiff 0.11 refuses it), YCbCr, Lab, floating point. `half` is pinned to 2.4.1 to keep zerocopy out |
 | BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
-| SVG and SVGZ | `resvg` / `usvg` (no default features) | rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is not drawn yet**: an SVG with text shows without it and the title says "text not shown" (resvg's text support adds about 25 crates; the owner decides). Embedded raster images are not drawn (they would bring second copies of every decoder) |
+| SVG and SVGZ | `resvg` / `usvg` (`text`, `system-fonts`, `memmap-fonts`) | rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). Embedded raster images are not drawn (they would bring second copies of every decoder) |
 | Colour | `moxcms` | at the target size only (§4.3) |
 | Resampling | `fast_image_resize` | 3-channel, sRGB space for the first frame (§4.3) |
 | Errors | `thiserror` | |
@@ -825,13 +825,14 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   where a new process runs 3–4 times slower from before `main` (CPU clocking on an idle
   `powersave` machine, not the viewer).
 - **M3: the remaining still formats,** each proving the drop-in rule.
-  **Status (2026-12-13): done but for one owner decision.** GIF, WebP and TIFF through
+  **Status (2026-12-13): done.** GIF, WebP and TIFF through
   image-rs crates; BMP, ICO/CUR, TGA, QOI and PNM through our own decoders; SVG and SVGZ
   through resvg. Every format: conformance fixtures against independent encoders and
   renderers (most decode exactly; lossy WebP matches libwebp bit for bit; SVG against librsvg
   within measured anti-aliasing tolerances), fuzz seeds and fuzzing (a real JPEG bug found and
-  fixed), a peak-memory ceiling, and plants. Open: whether SVG text is drawn (its dependency
-  cost, §2), and palette TIFF, which tiff 0.11 refuses.
+  fixed), a peak-memory ceiling, and plants. SVG text is drawn (owner, 2026-12-13). Open:
+  palette TIFF, which tiff 0.11 refuses; and a desktop measurement of opening an SVG with text
+  (the font scan's share once it overlaps the map).
 - **M4: window behaviour.** Tiling with `t` (§4.5). Resize per the owner's decision, pre-staged fullscreen, zoom and pan
   with the pyramid, title state, keyboard.
 - **M5: folder navigation** with prefetch and the memory budget.

@@ -3,3 +3,4 @@ opaque.svg 1 64 48 36 300
 transparent.svg 1 64 48 12 100
 compressed.svgz 1 64 48 36 300
 viewbox-only.svg 1 64 48 0 0
+text.svg 1 64 48 56 700

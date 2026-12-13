@@ -70,12 +70,7 @@ impl Format for Png {
             .as_deref()
             .and_then(cartouche_metadata::exif_orientation)
             .unwrap_or(Orientation::Identity);
-        Ok(ImageInfo {
-            stored,
-            orientation,
-            icc: info.icc_profile.as_deref().map(<[u8]>::to_vec),
-            note: None,
-        })
+        Ok(ImageInfo { stored, orientation, icc: info.icc_profile.as_deref().map(<[u8]>::to_vec) })
     }
 
     fn decode(

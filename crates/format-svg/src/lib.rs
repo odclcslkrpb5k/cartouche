@@ -4,11 +4,12 @@
 //! the intrinsic size the probe reported (fit never upscales). An intrinsic size beyond the
 //! limits is scaled down to fit them, not refused: an SVG can always be drawn smaller.
 //!
-//! SVGZ is inflated here, with a cap, before usvg sees it (usvg's own inflate has none). Not
-//! drawn yet: text (resvg's text support would add about 25 crates; pending the owner's
-//! decision, an SVG with text shows without it and the title says so) and embedded raster
-//! images (they would bring a second copy of every raster decoder). External files are never
-//! read. Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
+//! SVGZ is inflated here, with a cap, before usvg sees it (usvg's own inflate has none). Text is
+//! drawn with the system's fonts (owner, 2026-12-13), loaded once per helper process and only
+//! when an SVG's text needs a font, in `decode`: the probe parses without fonts, since the
+//! size never depends on them, so the font scan overlaps the window manager's map. Not drawn:
+//! embedded raster images (they would bring a second copy of every raster decoder). External
+//! files are never read. Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
@@ -115,18 +116,83 @@ fn looks_like_svg(head: &[u8]) -> bool {
     root_is_svg(window)
 }
 
-/// Whether the SVG has text that will not be drawn: a `text` element, with any prefix (`<text`
-/// or `:text`, then a space, `>` or `/`). A mention inside a comment counts too: the note may
-/// then say more than is true, never less.
+/// The system's fonts, scanned once per process (memory-mapped: only their headers are read).
+/// Measured on the owner's desktop (659 fonts, 2026-12-13): 43-170 ms warm to cold, against
+/// 350-780 ms reading every file whole; so the scan starts on a thread as soon as the probe sees
+/// text, and runs while the window manager maps the window.
+static FONTS: std::sync::LazyLock<std::sync::Arc<usvg::fontdb::Database>> =
+    std::sync::LazyLock::new(|| {
+        let mut db = usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        installed_generics(&mut db);
+        std::sync::Arc::new(db)
+    });
+
+/// The resolver over [`FONTS`]; it waits for the scan if it is still running.
+static SYSTEM_FONTS: std::sync::LazyLock<usvg::FontdbResolver> =
+    std::sync::LazyLock::new(|| usvg::FontdbResolver::new(|| std::sync::Arc::clone(&*FONTS)));
+
+/// Whether the SVG may have text: a `text` element, with any prefix (`<text` or `:text`, then a
+/// space, `>` or `/`). Only decides whether to start the font scan early; a false positive
+/// (the word in a comment) costs a scan, never a wrong image.
 fn has_text(svg: &[u8]) -> bool {
     svg.windows(6).any(|w| {
         matches!(w, [b'<' | b':', b't', b'e', b'x', b't', end] if end.is_ascii_whitespace() || *end == b'>' || *end == b'/')
     })
 }
 
-fn parse(svg: &[u8]) -> Result<usvg::Tree, FormatError> {
+/// Generic families (`sans-serif`, `serif`, `monospace`) mapped to installed fonts. fontdb takes
+/// the first name in fontconfig's preference list even when that font is not installed, which
+/// left generic text undrawn (M3: zero glyphs with `DejaVu` installed). Its choice stays if
+/// installed; otherwise the first installed of the usual Linux preferences; otherwise any.
+fn installed_generics(db: &mut usvg::fontdb::Database) {
+    use usvg::fontdb::Family;
+    type Set = fn(&mut usvg::fontdb::Database, String);
+    let installed = |db: &usvg::fontdb::Database, name: &str| {
+        db.faces().any(|f| f.families.iter().any(|(family, _)| family.eq_ignore_ascii_case(name)))
+    };
+    let any = db.faces().find_map(|f| f.families.first().map(|(name, _)| name.clone()));
+    let generics: [(Family<'_>, &[&str], Set); 3] = [
+        (
+            Family::SansSerif,
+            &["DejaVu Sans", "Noto Sans", "Liberation Sans", "Cantarell", "Arial", "FreeSans"],
+            usvg::fontdb::Database::set_sans_serif_family::<String>,
+        ),
+        (
+            Family::Serif,
+            &["DejaVu Serif", "Noto Serif", "Liberation Serif", "Times New Roman", "FreeSerif"],
+            usvg::fontdb::Database::set_serif_family::<String>,
+        ),
+        (
+            Family::Monospace,
+            &["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Courier New", "FreeMono"],
+            usvg::fontdb::Database::set_monospace_family::<String>,
+        ),
+    ];
+    for (generic, preferred, set) in generics {
+        let current = db.family_name(&generic).to_owned();
+        if installed(db, &current) {
+            continue;
+        }
+        let choice = preferred
+            .iter()
+            .find(|name| installed(db, name))
+            .map(|name| (*name).to_owned())
+            .or_else(|| any.clone());
+        if let Some(name) = choice {
+            set(db, name);
+        }
+    }
+}
+
+/// Parses `svg`, with the system's fonts for its text if `fonts`, or none (sizes only).
+fn parse(svg: &[u8], fonts: bool) -> Result<usvg::Tree, FormatError> {
     let options = usvg::Options::default();
-    usvg::Tree::from_data(svg, &options, &usvg::Resolvers::default())
+    let mut resolvers = usvg::Resolvers::default();
+    if fonts {
+        resolvers.font = &*SYSTEM_FONTS;
+    }
+    usvg::Tree::from_data(svg, &options, &resolvers)
         .map_err(|_e| FormatError::Corrupt("not a valid SVG"))
 }
 
@@ -173,11 +239,14 @@ impl Format for Svg {
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
         let svg = text(data, MAX_INFLATED)?;
-        let tree = parse(&svg)?;
+        let tree = parse(&svg, false)?;
+        if has_text(&svg) {
+            // Detached: the scan's result is a static, and decode waits for it if needed.
+            drop(std::thread::spawn(|| std::sync::LazyLock::force(&FONTS)));
+        }
         let stored = intrinsic(&tree, limits)?;
         limits.check(stored)?;
-        let note = has_text(&svg).then_some("text not shown");
-        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None, note })
+        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None })
     }
 
     fn decode(
@@ -188,7 +257,7 @@ impl Format for Svg {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         let svg = text(data, MAX_INFLATED)?;
-        let tree = parse(&svg)?;
+        let tree = parse(&svg, true)?;
         // Drawn at the hint, within the intrinsic size; the aspect comes from the hint, which
         // the planner made from the intrinsic size.
         let size = Size::new(
@@ -216,7 +285,7 @@ impl Format for Svg {
 
 #[cfg(test)]
 mod tests {
-    use super::{Svg, has_text, looks_like_svg, root_is_svg};
+    use super::{Svg, looks_like_svg, root_is_svg};
     use cartouche_format::{Channels, Format, Limits, Size};
 
     const RED_SQUARE: &[u8] =
@@ -235,7 +304,6 @@ mod tests {
     fn rendered_at_the_hint_never_above_the_intrinsic_size() {
         let info = Svg.probe(RED_SQUARE, Limits::default()).unwrap();
         assert_eq!(info.stored, Size::new(40, 20).unwrap());
-        assert_eq!(info.note, None);
         let half =
             Svg.decode(RED_SQUARE, &info, Size::new(20, 10).unwrap(), Limits::default()).unwrap();
         assert_eq!((half.size, half.channels), (Size::new(20, 10).unwrap(), Channels::Rgba));
@@ -289,11 +357,13 @@ mod tests {
     }
 
     #[test]
-    fn text_is_noted_and_svgz_inflates() {
-        let with_text = b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><text x='1' y='5'>Hi</text></svg>";
-        assert!(has_text(with_text));
-        assert!(!has_text(RED_SQUARE));
-        assert_eq!(Svg.probe(with_text, Limits::default()).unwrap().note, Some("text not shown"));
+    fn text_is_drawn_and_svgz_inflates() {
+        // A black "W" on white, large: drawn, some pixels come out dark.
+        let with_text = b"<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><rect width='60' height='60' fill='white'/><text x='5' y='50' font-size='50' font-family='sans-serif'>W</text></svg>";
+        let info = Svg.probe(with_text, Limits::default()).unwrap();
+        let r = Svg.decode(with_text, &info, info.stored, Limits::default()).unwrap();
+        let dark = r.pixels.as_chunks::<4>().0.iter().filter(|p| p[0] < 64).count();
+        assert!(dark > 100, "only {dark} dark pixels: was the text drawn?");
         let mut gz = Vec::new();
         {
             use std::io::Write as _;

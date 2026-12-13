@@ -185,12 +185,10 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
             let raster =
                 format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
             micros[0] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
-            // What of the file is not drawn (an SVG's text), for the title.
-            note = info.note.map(str::to_owned);
             // The underlay is only resolved (an image only read) when something shows through.
             let under = if raster.channels == Channels::Rgba {
                 let (under, why) = underlay(&params.transparency);
-                note = [note.take(), why].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
+                note = why;
                 under
             } else {
                 Underlay::Checker
@@ -233,7 +231,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn what_a_format_cannot_draw_reaches_the_title_as_a_note() {
+    fn an_svgs_text_is_drawn_through_the_whole_decode() {
         use super::{JobParams, Source, load, render};
         use crate::config::Transparency;
         use cartouche_display::FrameMemory;
@@ -252,8 +250,10 @@ mod tests {
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
         let outcome = render(&loaded, &params, &mut frame);
-        assert_eq!(outcome.failed, None);
-        assert_eq!(outcome.note.as_deref(), Some("text not shown"));
+        assert_eq!((outcome.failed, outcome.note), (None, None));
+        // White ground, black text: some pixels are dark.
+        let dark = frame.bytes_mut().as_chunks::<4>().0.iter().filter(|p| p[1] < 64).count();
+        assert!(dark > 20, "only {dark} dark pixels: was the text drawn?");
     }
 
     #[test]

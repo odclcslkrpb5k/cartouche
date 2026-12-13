@@ -382,12 +382,7 @@ impl Format for Bmp {
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
         let (dib, _offset) = file_dib(data)?;
         limits.check(dib.size)?;
-        Ok(ImageInfo {
-            stored: dib.size,
-            orientation: Orientation::Identity,
-            icc: None,
-            note: None,
-        })
+        Ok(ImageInfo { stored: dib.size, orientation: Orientation::Identity, icc: None })
     }
 
     fn decode(

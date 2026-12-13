@@ -81,7 +81,7 @@ impl Format for Webp {
             .and_then(cartouche_metadata::exif_orientation)
             .unwrap_or(Orientation::Identity);
         let icc = d.icc_profile().ok().flatten();
-        Ok(ImageInfo { stored, orientation, icc, note: None })
+        Ok(ImageInfo { stored, orientation, icc })
     }
 
     fn decode(

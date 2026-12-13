@@ -4,8 +4,8 @@
 use cartouche_format::{Limits, Size};
 use std::path::Path;
 
-/// The seed corpus is the conformance fixtures (84 files); all of them must still decode.
-const DECODED_FLOOR: usize = 84;
+/// The seed corpus is the conformance fixtures (85 files); all of them must still decode.
+const DECODED_FLOOR: usize = 85;
 
 #[test]
 fn the_corpus_replays_and_decodes() {

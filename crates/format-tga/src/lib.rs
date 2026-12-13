@@ -225,7 +225,7 @@ impl Format for Tga {
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
         let h = header(data)?;
         limits.check(h.size)?;
-        Ok(ImageInfo { stored: h.size, orientation: Orientation::Identity, icc: None, note: None })
+        Ok(ImageInfo { stored: h.size, orientation: Orientation::Identity, icc: None })
     }
 
     fn decode(

@@ -57,10 +57,11 @@ gif = { version = "=0.14.2", default-features = false, features = ["std"] }
 image-webp = { version = "=0.2.5", default-features = false }
 tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
 # tiff accepts 2.4.1; from 2.5, half needs zerocopy and its proc macro (docs/dependencies.md).
-# SVG (docs/plan.md §5): no text (decision pending with the owner: it would add ~25 crates), no
-# raster images (they would bring zune-jpeg and second copies of our decoders), no svgz (we
-# inflate SVGZ ourselves, with a cap).
-resvg = { version = "=0.51.0", default-features = false }
+# SVG (docs/plan.md §5): text with system fonts (owner, 2026-12-13), memory-mapped (a scan of
+# 659 fonts took 350-780 ms reading them whole, 43-170 ms mapped), scanned only for an SVG with
+# text; no raster images (they would bring zune-jpeg
+# and second copies of our decoders), no svgz (we inflate SVGZ ourselves, with a cap).
+resvg = { version = "=0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 # Already shipped through png; used directly to inflate SVGZ with a size cap.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 half = { version = "=2.4.1", default-features = false, features = ["std"] }
