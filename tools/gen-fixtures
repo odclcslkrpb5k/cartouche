@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Conformance fixtures and their references (docs/plan.md §9), written by independent code:
+Pillow (libpng, libjpeg-turbo) encodes each file and decodes the reference, so the conformance
+suite never compares our decoders with themselves. Run in the build container, then commit:
+
+    ./dev tools/gen-fixtures
+
+Writes crates/formats/tests/fixtures/<format>/: each fixture, its reference as a PAM (P7, RGB or
+RGB_ALPHA, stored axes, full size unless the name says a scale), and expect.txt, one line a
+fixture: name orientation width height max-difference mean-difference-in-thousandths.
+"""
+import io
+import os
+import struct
+import subprocess
+import sys
+
+from PIL import Image
+
+ROOT = os.path.join(os.path.dirname(__file__), "..", "crates", "formats", "tests", "fixtures")
+
+
+def pattern(w: int, h: int, alpha: bool = False) -> Image.Image:
+    """The test pattern of crates/pipeline/src/pattern.rs, so references are easy to reason
+    about: red and green ramps and a 16-pixel blue checkerboard (alpha ramps along x)."""
+    img = Image.new("RGBA" if alpha else "RGB", (w, h))
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            r = 0 if w <= 1 else x * 255 // (w - 1)
+            g = 0 if h <= 1 else y * 255 // (h - 1)
+            b = 255 if ((x // 16) ^ (y // 16)) & 1 else 0
+            px[x, y] = (r, g, b, 255 - (x * 255 // max(1, w - 1))) if alpha else (r, g, b)
+    return img
+
+
+def pam(img: Image.Image) -> bytes:
+    mode = "RGB_ALPHA" if img.mode == "RGBA" else "RGB"
+    depth = 4 if img.mode == "RGBA" else 3
+    head = f"P7\nWIDTH {img.width}\nHEIGHT {img.height}\nDEPTH {depth}\nMAXVAL 255\nTUPLTYPE {mode}\nENDHDR\n"
+    return head.encode() + img.tobytes()
+
+
+def exif_orientation(value: int) -> bytes:
+    """APP1's EXIF payload: the "Exif\\0\\0" marker, then a minimal little-endian TIFF with IFD0
+    holding only the orientation tag. Pillow writes these bytes verbatim, so the marker must be
+    here (without it the orientation fixtures carried no orientation the decoder could see)."""
+    return b"Exif\0\0II*\0" + struct.pack("<IH", 8, 1) + struct.pack("<HHIHH", 0x0112, 3, 1, value, 0) + struct.pack("<I", 0)
+
+
+def with_app1_xmp(jpeg: bytes, orientation: int) -> bytes:
+    xmp = (b"http://ns.adobe.com/xap/1.0/\0"
+           b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description tiff:Orientation="%d"/>'
+           b"</rdf:RDF></x:xmpmeta>" % orientation)
+    segment = b"\xff\xe1" + struct.pack(">H", len(xmp) + 2) + xmp
+    return jpeg[:2] + segment + jpeg[2:]
+
+
+class Writer:
+    def __init__(self, fmt: str):
+        self.dir = os.path.join(ROOT, fmt)
+        os.makedirs(self.dir, exist_ok=True)
+        self.lines = []
+
+    def add(self, name, data, reference, orientation=1, max_diff=0, mean_milli=0):
+        with open(os.path.join(self.dir, name), "wb") as f:
+            f.write(data)
+        stem = name.rsplit(".", 1)[0]
+        with open(os.path.join(self.dir, stem + ".pam"), "wb") as f:
+            f.write(pam(reference))
+        self.lines.append(f"{name} {orientation} {reference.width} {reference.height} {max_diff} {mean_milli}")
+
+    def finish(self):
+        with open(os.path.join(self.dir, "expect.txt"), "w") as f:
+            f.write("# name orientation reference-width reference-height max-diff mean-diff-x1000\n")
+            f.write("\n".join(self.lines) + "\n")
+
+
+def encode(img: Image.Image, fmt: str, **kw) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, fmt, **kw)
+    return buf.getvalue()
+
+
+def decoded(data: bytes, mode: str) -> Image.Image:
+    return Image.open(io.BytesIO(data)).convert(mode)
+
+
+def png_fixtures():
+    w = Writer("png")
+    base = pattern(64, 48)
+    w.add("rgb8.png", encode(base, "PNG"), base)
+    rgba = pattern(64, 48, alpha=True)
+    w.add("rgba8.png", encode(rgba, "PNG"), rgba)
+    grey = base.convert("L")
+    w.add("grey8.png", encode(grey, "PNG"), grey.convert("RGB"))
+    la = rgba.convert("LA")
+    w.add("grey-alpha.png", encode(la, "PNG"), la.convert("RGBA"))
+    pal = base.quantize(16)
+    w.add("palette.png", encode(pal, "PNG"), pal.convert("RGB"))
+    deep = Image.frombytes("I;16B", base.size, b"".join(struct.pack(">H", v * 257) for v in grey.tobytes()))
+    w.add("grey16.png", encode(deep, "PNG"), grey.convert("RGB"))
+    # Pillow cannot write Adam7 interlacing; ImageMagick can.
+    adam7 = subprocess.run(["magick", "png:-", "-interlace", "PNG", "png:-"], input=encode(base, "PNG"),
+                           capture_output=True, check=True).stdout
+    w.add("interlaced.png", adam7, base)
+    odd = pattern(65, 47)
+    w.add("odd-size.png", encode(odd, "PNG"), odd)
+    ex = Image.Exif()
+    ex[0x0112] = 6
+    w.add("exif6.png", encode(base, "PNG", exif=ex.tobytes()), base, orientation=6)
+    w.finish()
+
+
+def jpeg_fixtures():
+    w = Writer("jpeg")
+    base = pattern(64, 48)
+    # jpeg-decoder against libjpeg-turbo, measured 2026-12-12 on these fixtures: at most 3 levels
+    # in any channel, mean 0.106 at worst. The tolerance (4, 0.2) sits just above that; the first
+    # guess (8, 1.5) would have let a real regression through.
+    j420 = encode(base, "JPEG", quality=92, subsampling=2)
+    w.add("baseline-420.jpg", j420, decoded(j420, "RGB"), max_diff=4, mean_milli=200)
+    j444 = encode(base, "JPEG", quality=92, subsampling=0)
+    w.add("baseline-444.jpg", j444, decoded(j444, "RGB"), max_diff=4, mean_milli=200)
+    prog = encode(base, "JPEG", quality=92, subsampling=2, progressive=True)
+    w.add("progressive.jpg", prog, decoded(prog, "RGB"), max_diff=4, mean_milli=200)
+    grey = encode(base.convert("L"), "JPEG", quality=92)
+    w.add("grey.jpg", grey, decoded(grey, "RGB"), max_diff=4, mean_milli=200)
+    odd = encode(pattern(65, 47), "JPEG", quality=92, subsampling=2)
+    w.add("odd-size.jpg", odd, decoded(odd, "RGB"), max_diff=4, mean_milli=200)
+    rst = encode(base, "JPEG", quality=92, subsampling=2, restart_marker_blocks=1)
+    w.add("restart.jpg", rst, decoded(rst, "RGB"), max_diff=4, mean_milli=200)
+    for o in range(1, 9):
+        data = encode(base, "JPEG", quality=92, subsampling=2, exif=exif_orientation(o))
+        w.add(f"orient{o}.jpg", data, decoded(data, "RGB"), orientation=o, max_diff=4, mean_milli=200)
+    xmp = with_app1_xmp(j420, 8)
+    w.add("xmp-orient8.jpg", xmp, decoded(xmp, "RGB"), orientation=8, max_diff=4, mean_milli=200)
+    # A reduced decode against a box downscale of libjpeg-turbo's full decode. DCT scaling is an
+    # approximation, and two correct decoders differ: measured 2026-12-12, jpeg-decoder at 1/2 was
+    # max 37 / mean 5.17 from this reference, libjpeg-turbo's own 1/2 (draft mode) max 50 / mean
+    # 5.42, and the two max 86 / mean 10.4 from each other (chroma at the checker edges). A 1-pixel
+    # shift or swapped channels would push the mean far past the tolerance below.
+    big = pattern(256, 192)
+    data = encode(big, "JPEG", quality=92, subsampling=2)
+    w.add("half@128x96.jpg", data, decoded(data, "RGB").reduce(2), max_diff=40, mean_milli=6000)
+    w.finish()
+
+
+def s15(v: float) -> bytes:
+    return struct.pack(">i", round(v * 65536))
+
+
+def icc_adobe_like() -> bytes:
+    """A minimal ICC v2 display profile built here, byte by byte, so no licensed profile file is
+    involved: Adobe RGB (1998) primaries adapted to D50, and a pure 2.2 gamma (u8Fixed8 563/256,
+    as Adobe's own profile). lcms2 (through Pillow) and moxcms both read it."""
+    def tag_xyz(x, y, z):
+        return b"XYZ \0\0\0\0" + s15(x) + s15(y) + s15(z)
+    def tag_text(t):
+        return b"text\0\0\0\0" + t + b"\0"
+    def tag_desc(t):
+        return (b"desc\0\0\0\0" + struct.pack(">I", len(t) + 1) + t + b"\0"
+                + b"\0" * 8 + b"\0\0" + b"\0" + b"\0" * 67)
+    curve = b"curv\0\0\0\0" + struct.pack(">IH", 1, 563) + b"\0\0"
+    tags = [
+        (b"desc", tag_desc(b"Cartouche test: Adobe RGB primaries, gamma 2.2")),
+        (b"cprt", tag_text(b"No copyright; a generated test fixture")),
+        (b"wtpt", tag_xyz(0.9642, 1.0, 0.8249)),
+        (b"rXYZ", tag_xyz(0.60974, 0.31111, 0.01947)),
+        (b"gXYZ", tag_xyz(0.20528, 0.62567, 0.06087)),
+        (b"bXYZ", tag_xyz(0.14919, 0.06322, 0.74457)),
+        (b"rTRC", curve), (b"gTRC", curve), (b"bTRC", curve),
+    ]
+    table_len = 4 + 12 * len(tags)
+    offset = 128 + table_len
+    table, body = b"", b""
+    for sig, data in tags:
+        while (offset + len(body)) % 4:
+            body += b"\0"
+        table += sig + struct.pack(">II", offset + len(body), len(data))
+        body += data
+    total = 128 + table_len + len(body)
+    header = (struct.pack(">I", total) + b"lcms" + struct.pack(">I", 0x02100000) + b"mntrRGB XYZ "
+              + b"\0" * 12 + b"acsp" + b"\0" * 4 + b"\0" * 4 + b"\0" * 8 + b"\0" * 8 + b"\0" * 4
+              + s15(0.9642) + s15(1.0) + s15(0.8249) + b"\0" * 4 + b"\0" * 16 + b"\0" * 28)
+    assert len(header) == 128
+    return header + struct.pack(">I", len(tags)) + table + body
+
+
+def colour_fixtures():
+    """A PNG carrying the profile above; the reference is its pixels converted to sRGB by lcms2
+    (Pillow's ImageCms), relative colorimetric, written as the frame the viewer must show."""
+    from PIL import ImageCms
+    w = Writer("colour")
+    profile = icc_adobe_like()
+    base = pattern(64, 48)
+    data = encode(base, "PNG", icc_profile=profile)
+    src = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+    ref = ImageCms.profileToProfile(base, src, srgb, renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+    # moxcms against lcms2, measured 2026-12-12: max 1, mean 0.016.
+    w.add("adobe-like.png", data, ref, max_diff=2, mean_milli=100)
+    w.finish()
+
+
+if __name__ == "__main__":
+    png_fixtures()
+    jpeg_fixtures()
+    colour_fixtures()
+    print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

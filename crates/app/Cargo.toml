@@ -10,7 +10,9 @@ license.workspace = true
 [dependencies]
 cartouche-display.workspace = true
 cartouche-format.workspace = true
+cartouche-formats.workspace = true
 cartouche-pipeline.workspace = true
+rustix = { workspace = true, features = ["time"] }
 
 [lints]
 workspace = true

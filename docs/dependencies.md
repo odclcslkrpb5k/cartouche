@@ -10,9 +10,16 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | Crate | Pin | Why |
 |---|---|---|
 | `x11rb` | `=0.14.0`, no default features, `shm` | the X protocol in pure Rust, with no Xlib and no `dlopen` (plan §2); only `crates/display` uses it |
-| `rustix` | `=1.1.6` (`std`, `fs`, `mm`, `event`) | the memfd, `mmap` and `poll` behind the shared frame and the extents wait (`crates/display`) |
+| `rustix` | `=1.1.6` (`std`, `fs`, `mm`, `event`, `time`) | the memfd, `mmap` and `poll` behind the shared frame and the extents wait (`crates/display`); the monotonic clock for the measurement timeline (`crates/app`) |
+| `png` | `=0.18.1`, no default features | PNG decoding (`crates/format-png`); `#![forbid(unsafe_code)]` |
+| `jpeg-decoder` | `=0.3.2`, no default features (no rayon) | JPEG with DCT-scaled decoding (`crates/format-jpeg`); M0b chose it over zune-jpeg by instruction count |
+| `fast_image_resize` | `=6.2.0`, `std` only | Lanczos3 resampling with premultiplied alpha (`crates/pipeline`) |
+| `moxcms` | `=0.9.3`, default features | ICC profile to sRGB at the target size (`crates/pipeline`) |
 
-They pull in `x11rb-protocol`, `gethostname`, `bitflags` and `linux-raw-sys`.
+They pull in `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
+`miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `thiserror` and
+`document-features` (fast_image_resize's errors and docs); `pxfm` and `num-traits` (moxcms's
+maths).
 
 ### Reviewed: crates containing `unsafe`
 
@@ -30,6 +37,32 @@ Reviewed 2026-12-12 (M1b):
   the `bytemuck` feature is on, and it is off here.
 - `gethostname`: its `unsafe` is in the `cfg(windows)` branch. On Unix it calls rustix's safe
   `uname`. x11rb uses it for X authority lookup.
+- `fast_image_resize`: SIMD resampling kernels (SSE4.1, AVX2) behind runtime CPU detection;
+  `unsafe` is intrinsics and unchecked row access inside the kernels, in 112 files. This is the
+  largest unsafe surface we ship. Kept because resampling is on the critical path of every
+  image (M0: 5-30 ms with SIMD). Its inputs are buffers whose sizes we check (`Raster::new`),
+  and the conformance and orientation tests exercise it.
+- `moxcms`: SIMD (AVX, SSE) transform paths, in 40 files. With its default features off it
+  forbids `unsafe`, but measured 2026-12-12 a 1080p frame then took 22.4 ms against 7.4 ms, on
+  every image with a profile, and `pxfm` and `fast_image_resize` would keep their `unsafe`
+  anyway. So the defaults stay: a marginal safety gain at a real cost to goal 1. Its input is a
+  parsed profile and a buffer of known size.
+- `pxfm`: moxcms's maths functions; `unsafe` is runtime-dispatched FMA intrinsics (its
+  `forbid(unsafe_code)` is commented out upstream).
+- `jpeg-decoder`: `#![deny(unsafe_code)]` with local exceptions for SIMD IDCT and colour
+  conversion paths. Fuzzed through our adapter (M2, plan §9).
+- `crc32fast`: `#![deny(unsafe_code)]`, with exceptions for its SIMD (PCLMULQDQ) CRC. PNG's
+  chunk CRCs.
+- `simd-adler32`: SIMD Adler-32 for zlib streams.
+- `flate2`: `unsafe` in its C-backend bindings, which aren't built here (the `rust_backend`,
+  miniz_oxide, is used).
+- `miniz_oxide`: `#![forbid(unsafe_code)]`; the matches are in comments or tests.
+- `adler2`: `#![forbid(unsafe_code)]`; the match is in a comment.
+- `num-traits`: one `unsafe` in a float-bit helper.
+- `proc-macro2`: compile-time only (proc-macro support); its `unsafe` runs in the compiler.
+- `syn`: compile-time only (the parser proc macros use).
+- `unicode-ident`: compile-time only (identifier tables for syn).
+- `thiserror-impl`: compile-time only (thiserror's derive).
 <!-- reviewed-unsafe: end -->
 
 ### Reviewed: crates with build scripts or proc macros
@@ -37,6 +70,16 @@ Reviewed 2026-12-12 (M1b):
 <!-- reviewed-build: begin -->
 - `rustix`: `build.rs` reads the target cfg and selects the backend (`linux_raw` with inline
   assembly here). It runs no external programs and touches no network.
+- `crc32fast`: `build.rs` probes the compiler version for feature gates. No network, no
+  external programs.
+- `num-traits`: `build.rs` probes the compiler for `i128` support (autocfg).
+- `proc-macro2`: `build.rs` probes the compiler's proc-macro API version.
+- `quote`: `build.rs` probes the compiler's proc-macro API version.
+- `thiserror`: `build.rs` probes the compiler for nightly backtrace support.
+- `thiserror-impl`: a proc macro (thiserror's derive), run at compile time. By syn and serde's
+  author, and very widely used.
+- `document-features`: a proc macro that formats fast_image_resize's feature list into its docs;
+  it runs at compile time only.
 <!-- reviewed-build: end -->
 
 ## Test tooling (never shipped)

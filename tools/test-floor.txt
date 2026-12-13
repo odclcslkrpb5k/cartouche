@@ -1,9 +1,16 @@
 # Minimum non-ignored tests per test binary (tools/check-test-floor). Raise when tests are added;
 # lowering one is a decision recorded in the commit message.
+cartouche::bin/cartouche 9
 cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 7
-cartouche-format 10
+cartouche-format 13
 cartouche-format::orientation_props 1
-cartouche-pipeline 12
+cartouche-format-jpeg 2
+cartouche-format-png 2
+cartouche-formats 2
+cartouche-formats::conformance 6
+cartouche-metadata 3
+cartouche-metadata::no_panic 2
+cartouche-pipeline 16
+cartouche-pipeline::colour 1
 cartouche-pipeline::fit_props 2
-cartouche::bin/cartouche 4

@@ -279,21 +279,7 @@ impl Display {
             &aux,
         )?;
         let a = self.atoms;
-        let latin1: Vec<u8> = title.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
-        self.conn.change_property8(
-            PropMode::REPLACE,
-            window,
-            AtomEnum::WM_NAME,
-            AtomEnum::STRING,
-            &latin1,
-        )?;
-        self.conn.change_property8(
-            PropMode::REPLACE,
-            window,
-            a._NET_WM_NAME,
-            a.UTF8_STRING,
-            title.as_bytes(),
-        )?;
+        self.set_title(window, title)?;
         self.conn.change_property8(
             PropMode::REPLACE,
             window,
@@ -489,6 +475,46 @@ impl Display {
         }
         self.conn.flush()?;
         shown.presented = Some(frame);
+        Ok(())
+    }
+
+    /// Sets a pending window's final title, once the plan is known (before it is mapped).
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn rename_pending(&mut self, pending: &Pending, title: &str) -> Result<(), DisplayError> {
+        self.set_title(pending.window, title)
+    }
+
+    /// Changes a shown window's title (an error found after the window exists, docs/plan.md
+    /// §4.6).
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn retitle(&mut self, shown: &Shown, title: &str) -> Result<(), DisplayError> {
+        self.set_title(shown.window, title)?;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    fn set_title(&mut self, window: u32, title: &str) -> Result<(), DisplayError> {
+        let a = self.atoms;
+        // ICCCM's WM_NAME is Latin-1 (STRING); _NET_WM_NAME carries the UTF-8 original.
+        let latin1: Vec<u8> = title.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
+        self.conn.change_property8(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            &latin1,
+        )?;
+        self.conn.change_property8(
+            PropMode::REPLACE,
+            window,
+            a._NET_WM_NAME,
+            a.UTF8_STRING,
+            title.as_bytes(),
+        )?;
         Ok(())
     }
 

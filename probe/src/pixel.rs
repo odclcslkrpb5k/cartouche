@@ -72,14 +72,49 @@ pub struct Run {
     pub violations: Vec<String>,
 }
 
+/// What the visible client area must be.
+#[derive(Debug, Clone, Copy)]
+pub enum Expect<'a> {
+    /// Exactly this image, from the first visible capture on (a generated pattern).
+    Exact(&'a Rgb),
+    /// A decoded image: every visible capture equal to the final one (nothing intermediate is
+    /// ever shown), and the final one within `max_mean_milli`/1000 mean difference per channel of
+    /// an independent reference (another decoder and resampler cannot match to the bit).
+    Close { reference: &'a Rgb, max_mean_milli: u64 },
+}
+
+impl Expect<'_> {
+    fn reference(self) -> &'static str {
+        match self {
+            Self::Exact(_) => "the reference",
+            Self::Close { .. } => "the final frame",
+        }
+    }
+}
+
+/// Mean absolute difference per channel, in thousandths; `None` if the sizes differ.
+fn mean_milli(a: &Rgb, b: &Rgb) -> Option<u64> {
+    if (a.width, a.height) != (b.width, b.height) || a.pixels.is_empty() {
+        return None;
+    }
+    let total: u64 = a
+        .pixels
+        .iter()
+        .zip(&b.pixels)
+        .map(|(x, y)| x.iter().zip(y).map(|(p, q)| u64::from(p.abs_diff(*q))).sum::<u64>())
+        .sum();
+    Some(total * 1000 / (a.pixels.len() as u64 * 3))
+}
+
 /// Watches one start of the viewer.
 ///
 /// # Errors
 /// The server lacks Composite or Damage, the window never appears, or the connection fails.
+#[expect(clippy::too_many_lines, reason = "one observation loop, read top to bottom")]
 pub fn watch(
     spawn: impl FnOnce() -> std::io::Result<Child>,
     compositor: bool,
-    reference: &Rgb,
+    expect: Expect<'_>,
     settle: Duration,
 ) -> Result<Run, String> {
     let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
@@ -120,32 +155,26 @@ pub fn watch(
     conn.damage_create(dmg, target, damage::ReportLevel::NON_EMPTY).map_err(s)?;
     conn.sync().map_err(s)?;
 
-    let capture = |run: &mut Run, why: &str| -> Result<(), String> {
+    // Every visible capture, with when and why it was taken; judged at the end.
+    let mut seen: Vec<(Rgb, String)> = Vec::new();
+    let capture = |run: &mut Run, seen: &mut Vec<(Rgb, String)>, why: &str| -> Result<(), String> {
         run.captures += 1;
         if compositor && hidden(&conn, client, opacity)? {
             return Ok(());
         }
         run.visible += 1;
         let Some(img) = grab(&conn, compositor, frame, client)? else { return Ok(()) };
-        if img == *reference {
-            run.reached_reference = true;
-        } else if run.violations.len() < 8 {
-            let differ = differing(&img, reference);
-            run.violations.push(format!(
-                "{why} at {} ms: the visible client area ({}x{}) differs from the reference ({}x{}) in {differ} pixels",
-                start.elapsed().as_millis(),
-                img.width,
-                img.height,
-                reference.width,
-                reference.height,
-            ));
-        } else {
-            run.violations.push(format!("{why}: differs"));
-        }
+        run.reached_reference |= match expect {
+            Expect::Exact(reference) => img == *reference,
+            Expect::Close { reference, max_mean_milli } => {
+                mean_milli(&img, reference).is_some_and(|m| m <= max_mean_milli)
+            }
+        };
+        seen.push((img, format!("{why} at {} ms", start.elapsed().as_millis())));
         Ok(())
     };
     // Strict: the window counts as shown from its map.
-    capture(&mut run, "map")?;
+    capture(&mut run, &mut seen, "map")?;
     let mut reached_at: Option<Instant> = None;
     loop {
         if run.reached_reference && reached_at.is_none() {
@@ -162,18 +191,43 @@ pub fn watch(
         match event {
             Event::DamageNotify(_) => {
                 conn.damage_subtract(dmg, x11rb::NONE, x11rb::NONE).map_err(s)?;
-                capture(&mut run, "damage")?;
+                capture(&mut run, &mut seen, "damage")?;
             }
             Event::PropertyNotify(p) if p.window == client && p.atom == opacity => {
-                capture(&mut run, "opacity change")?;
+                capture(&mut run, &mut seen, "opacity change")?;
             }
             _ => {}
         }
     }
     child.kill().map_err(s)?;
     child.wait().map_err(s)?;
+    // The standard every visible capture is held to: the reference, or the final frame.
+    let standard = match expect {
+        Expect::Exact(reference) => Some(reference.clone()),
+        Expect::Close { .. } => seen.last().map(|(img, _)| img.clone()),
+    };
+    if let Some(standard) = standard {
+        for (img, when) in &seen {
+            if *img != standard && run.violations.len() < 8 {
+                run.violations.push(format!(
+                    "{when}: the visible client area ({}x{}) differs from {} ({}x{}) in {} pixels",
+                    img.width,
+                    img.height,
+                    expect.reference(),
+                    standard.width,
+                    standard.height,
+                    differing(img, &standard),
+                ));
+            }
+        }
+    }
     if !run.reached_reference {
-        run.violations.push("the reference image was never shown".into());
+        let detail = match (expect, seen.last()) {
+            (Expect::Close { reference, .. }, Some((last, _))) => mean_milli(last, reference)
+                .map_or(" (sizes differ)".to_owned(), |m| format!(" (mean difference {m}/1000)")),
+            _ => String::new(),
+        };
+        run.violations.push(format!("the reference image was never shown{detail}"));
     }
     Ok(run)
 }

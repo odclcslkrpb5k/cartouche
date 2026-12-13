@@ -1,0 +1,16 @@
+[package]
+name = "cartouche-format-jpeg"
+description = "JPEG for Cartouche, decoded at the smallest DCT scale that covers the target (docs/plan.md §4.3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+cartouche-metadata.workspace = true
+jpeg-decoder.workspace = true
+
+[lints]
+workspace = true

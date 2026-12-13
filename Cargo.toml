@@ -7,6 +7,10 @@ default-members = [
     "crates/cp3",
     "crates/display",
     "crates/format",
+    "crates/format-jpeg",
+    "crates/format-png",
+    "crates/formats",
+    "crates/metadata",
     "crates/pipeline",
 ]
 
@@ -22,8 +26,18 @@ publish = false
 [workspace.dependencies]
 cartouche-display = { path = "crates/display" }
 cartouche-format = { path = "crates/format" }
+cartouche-format-png = { path = "crates/format-png" }
+cartouche-format-jpeg = { path = "crates/format-jpeg" }
+cartouche-formats = { path = "crates/formats" }
+cartouche-metadata = { path = "crates/metadata" }
 cartouche-pipeline = { path = "crates/pipeline" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+# Decoders (docs/plan.md §2, §5): pure Rust.
+png = { version = "=0.18.1", default-features = false }
+jpeg-decoder = { version = "=0.3.2", default-features = false }
+# Resampling (SIMD, unsafe inside: reviewed in docs/dependencies.md) and colour management.
+fast_image_resize = { version = "=6.2.0", default-features = false, features = ["std"] }
+moxcms = { version = "=0.9.3" }
 # The X protocol in pure Rust: no Xlib, no dlopen (docs/plan.md §2). Only crates/display.
 x11rb = { version = "=0.14.0", default-features = false, features = ["shm"] }
 # crates/display: memfd and mmap for the shared frame; crates/cp3: the non-dumpable abort.

@@ -54,6 +54,41 @@ dbus-run-session -- bash -c '
       fi
     done
   done
+  # A decoded photo: 3200x1600, shown at exactly 1/2 by the DCT scale with no resampling, so the
+  # decode takes long enough (tens of ms) for the hidden window to be watched. Every visible
+  # capture must equal the final frame; the final frame must be close to a box downscale of
+  # libjpeg-turbo'"'"'s full decode (Pillow), an independent decoder.
+  photo=$out/photo.jpg
+  if [[ ! -s $photo ]]; then
+    magick -size 800x400 -seed 11 plasma:fractal -blur 0x1 -resize 3200x1600! -seed 5 \
+      -attenuate 0.2 +noise Gaussian -quality 90 -sampling-factor 2x2 "$photo"
+  fi
+  # The planned image size, from one run of the viewer (its timeline reports the plan); then the
+  # reference at that size, resized by Pillow (Lanczos) from libjpeg-turbo'"'"'s full decode.
+  CARTOUCHE_TIMELINE_T0=1 "$app" "$photo" >"$out/photo-plan.txt" &
+  planner=$!
+  tools/wait-for 10 grep -q "^timeline" "$out/photo-plan.txt" || { printf "xtest: no plan\n"; exit 1; }
+  kill "$planner"
+  image=$(grep -o "image=[0-9]*x[0-9]*" "$out/photo-plan.txt" | cut -d= -f2)
+  python3 -I -c "
+import sys; from PIL import Image
+w, h = (int(v) for v in sys.argv[3].split(\"x\"))
+Image.open(sys.argv[1]).convert(\"RGB\").resize((w, h), Image.Resampling.LANCZOS).save(sys.argv[2])
+" "$photo" "$out/photo-ref.ppm" "$image"
+  for path in "--compositor" ""; do
+    label=photo${path:+ (compositor)}
+    # shellcheck disable=SC2086
+    if ! "$probe" oracle $path -- "$app" "$photo"; then
+      printf "xtest: FAILED oracle: %s\n" "$label"; fail=1
+    fi
+    # shellcheck disable=SC2086
+    # 400: measured 2026-12-12 at mean 273/1000 (fast_image_resize against Pillow, both Lanczos3,
+    # different decoders). To measure again, run the probe with --close 0: it reports the mean.
+    if ! "$probe" pixel $path --expect "$out/photo-ref.ppm" --close 400 \
+        --runs "$runs" -- "$app" "$photo"; then
+      printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+    fi
+  done
   exit "$fail"
 ' xtest "$out" "$runs" "$app" "$probe"
 printf 'xtest: every scenario passed\n'

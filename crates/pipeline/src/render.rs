@@ -1,0 +1,260 @@
+//! A decoded raster to a finished frame (docs/plan.md §4.3), in the order M0b's measurements
+//! chose: resample to the target in stored axes, convert colour to sRGB at that size (2-3 ms
+//! there, 61-72 ms at full size), then one write that folds in the orientation, composites alpha
+//! over the background and places the image centred in the frame.
+
+use crate::{Plan, pattern::FrameSizeMismatch, pattern::frame_len, stored_target};
+use cartouche_format::{Channels, Orientation, PixelLayout, Raster, Size};
+use fast_image_resize::images::{Image, ImageRef};
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderError {
+    Frame(FrameSizeMismatch),
+    /// The resampler refused its input (a mismatched buffer: a bug, not the file's fault).
+    Resample,
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Frame(e) => e.fmt(f),
+            Self::Resample => f.write_str("the resampler refused the decoded image"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
+/// What a render did, for the timeline and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rendered {
+    /// The size resampled to, in stored axes.
+    pub resampled: Size,
+    /// Whether an embedded colour profile was applied.
+    pub colour_managed: bool,
+}
+
+/// Renders `raster` (stored axes) for `plan`, shown with `orientation` (the file's, composed with
+/// the view's), on `background`, into `frame`.
+///
+/// # Errors
+/// [`RenderError::Frame`] if `frame` is not the plan's size; [`RenderError::Resample`] on a
+/// raster whose buffer does not match its size.
+pub fn render_image(
+    raster: &Raster,
+    icc: Option<&[u8]>,
+    orientation: Orientation,
+    plan: Plan,
+    layout: PixelLayout,
+    background: [u8; 3],
+    frame: &mut [u8],
+) -> Result<Rendered, RenderError> {
+    let expected = frame_len(plan).unwrap_or(usize::MAX);
+    if frame.len() != expected {
+        return Err(RenderError::Frame(FrameSizeMismatch { expected, actual: frame.len() }));
+    }
+    let target = stored_target(plan.image, orientation);
+    let mut pixels = resample(raster, target)?;
+    let colour_managed = icc.is_some_and(|profile| to_srgb(profile, raster.channels, &mut pixels));
+    write(&pixels, raster.channels, target, orientation, plan, layout, background, frame);
+    Ok(Rendered { resampled: target, colour_managed })
+}
+
+fn resample(raster: &Raster, target: Size) -> Result<Vec<u8>, RenderError> {
+    if raster.size == target {
+        return Ok(raster.pixels.clone());
+    }
+    let kind = match raster.channels {
+        Channels::Rgb => PixelType::U8x3,
+        Channels::Rgba => PixelType::U8x4,
+    };
+    let src = ImageRef::new(raster.size.width(), raster.size.height(), &raster.pixels, kind)
+        .map_err(|_e| RenderError::Resample)?;
+    let mut dst = Image::new(target.width(), target.height(), kind);
+    // Lanczos3 for reductions; alpha is premultiplied for the filter and divided out after
+    // (fast_image_resize's default for 4-channel images), so edges get no dark fringe.
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    Resizer::new().resize(&src, &mut dst, &options).map_err(|_e| RenderError::Resample)?;
+    Ok(dst.into_vec())
+}
+
+/// Converts `pixels` from `profile` to sRGB in place; false (pixels untouched) if the profile does
+/// not parse or does not describe RGB: a mismatched profile is ignored (docs/plan.md §5).
+fn to_srgb(profile: &[u8], channels: Channels, pixels: &mut Vec<u8>) -> bool {
+    let Ok(source) = moxcms::ColorProfile::new_from_slice(profile) else { return false };
+    let layout = match channels {
+        Channels::Rgb => moxcms::Layout::Rgb,
+        Channels::Rgba => moxcms::Layout::Rgba,
+    };
+    let srgb = moxcms::ColorProfile::new_srgb();
+    let Ok(transform) =
+        source.create_transform_8bit(layout, &srgb, layout, moxcms::TransformOptions::default())
+    else {
+        return false;
+    };
+    let mut out = vec![0u8; pixels.len()];
+    if transform.transform(pixels, &mut out).is_err() {
+        return false;
+    }
+    *pixels = out;
+    true
+}
+
+/// `colour` over `background` at `alpha`, rounded.
+fn over(colour: u8, background: u8, alpha: u8) -> u8 {
+    let (c, b, a) = (u16::from(colour), u16::from(background), u16::from(alpha));
+    let mixed = c.saturating_mul(a).saturating_add(b.saturating_mul(255u16.saturating_sub(a)));
+    u8::try_from(mixed.saturating_add(127) / 255).unwrap_or(u8::MAX)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one pass over the frame; the inputs are its parameters"
+)]
+fn write(
+    pixels: &[u8],
+    channels: Channels,
+    stored: Size,
+    orientation: Orientation,
+    plan: Plan,
+    layout: PixelLayout,
+    background: [u8; 3],
+    frame: &mut [u8],
+) {
+    let [back_r, back_g, back_b] = background;
+    let back = layout.encode(back_r, back_g, back_b);
+    let (frame_px, _rest) = frame.as_chunks_mut::<4>();
+    frame_px.fill(back);
+    let (ww, wh) = (plan.window.width(), plan.window.height());
+    let shown = orientation.display_size(stored);
+    let (ox, oy) = (ww.saturating_sub(shown.width()) / 2, wh.saturating_sub(shown.height()) / 2);
+    let window_w = usize::try_from(ww).unwrap_or(usize::MAX);
+    let n = channels.count();
+    let row_len = usize::try_from(stored.width()).unwrap_or(usize::MAX).saturating_mul(n);
+    for (y, row) in (0u32..).zip(pixels.chunks_exact(row_len)) {
+        for (x, px) in (0u32..).zip(row.chunks_exact(n)) {
+            let Some((dx, dy)) = orientation.map_pixel(stored, x, y) else { continue };
+            let (fx, fy) = (dx.saturating_add(ox), dy.saturating_add(oy));
+            let at = usize::try_from(fy)
+                .ok()
+                .and_then(|fy| fy.checked_mul(window_w))
+                .and_then(|start| start.checked_add(usize::try_from(fx).ok()?));
+            let (red, green, blue, alpha) = match *px {
+                [red, green, blue] => (red, green, blue, 255),
+                [red, green, blue, alpha] => (red, green, blue, alpha),
+                _ => continue,
+            };
+            if let Some(dst) = at.and_then(|at| frame_px.get_mut(at)) {
+                *dst = layout.encode(
+                    over(red, back_r, alpha),
+                    over(green, back_g, alpha),
+                    over(blue, back_b, alpha),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "test arithmetic on small, known values"
+)]
+mod tests {
+    use super::{over, render_image};
+    use crate::{MinSize, plan};
+    use cartouche_format::{Channels, Orientation, PixelLayout, Raster, Size};
+
+    fn s(w: u32, h: u32) -> Size {
+        Size::new(w, h).unwrap()
+    }
+
+    /// A 3x2 raster whose pixels are all different.
+    fn raster() -> Raster {
+        let px: Vec<u8> = (0u8..6).flat_map(|i| [i * 40, 255 - i * 40, i]).collect();
+        Raster::new(s(3, 2), Channels::Rgb, px).unwrap()
+    }
+
+    #[test]
+    fn every_orientation_lands_each_pixel_where_the_exif_mapping_says() {
+        for o in Orientation::ALL {
+            let shown = o.display_size(s(3, 2));
+            // A window exactly the image's size, no floor: no margins, no resampling.
+            let p = plan(shown, s(100, 100), MinSize { width: None, height: None });
+            let mut frame = vec![0u8; (shown.pixels() * 4) as usize];
+            render_image(&raster(), None, o, p, PixelLayout::Bgrx, [0, 0, 0], &mut frame).unwrap();
+            for y in 0..2u32 {
+                for x in 0..3u32 {
+                    let (dx, dy) = o.map_pixel(s(3, 2), x, y).unwrap();
+                    let at = ((dy * shown.width() + dx) * 4) as usize;
+                    let i = (y * 3 + x) as u8;
+                    assert_eq!(frame[at..at + 3], [i, 255 - i * 40, i * 40], "{o:?} pixel {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_composites_over_the_background() {
+        assert_eq!(over(255, 0, 255), 255);
+        assert_eq!(over(255, 0, 0), 0);
+        assert_eq!(over(200, 100, 128), 150);
+        let px = vec![255, 0, 0, 128];
+        let r = Raster::new(s(1, 1), Channels::Rgba, px).unwrap();
+        let p = plan(s(1, 1), s(10, 10), MinSize { width: None, height: None });
+        let mut frame = vec![0u8; 4];
+        render_image(
+            &r,
+            None,
+            Orientation::Identity,
+            p,
+            PixelLayout::Bgrx,
+            [0, 0, 255],
+            &mut frame,
+        )
+        .unwrap();
+        assert_eq!(frame, [127, 0, 128, 255]);
+    }
+
+    #[test]
+    fn a_large_raster_is_resampled_to_the_target_in_stored_axes() {
+        let r = Raster::new(s(400, 300), Channels::Rgb, vec![90; 400 * 300 * 3]).unwrap();
+        // Quarter-turned, the 400x300 image shows 300x400; in a 150x200 area it shows 150x200,
+        // which is 200x150 in stored axes.
+        let p = plan(s(300, 400), s(150, 200), MinSize { width: None, height: None });
+        let mut frame = vec![0u8; (p.window.pixels() * 4) as usize];
+        let done = render_image(
+            &r,
+            None,
+            Orientation::Rotate90,
+            p,
+            PixelLayout::Bgrx,
+            [0, 0, 0],
+            &mut frame,
+        )
+        .unwrap();
+        assert_eq!(done.resampled, s(200, 150));
+        assert!(frame.as_chunks::<4>().0.iter().all(|px| *px == [90, 90, 90, 255]));
+    }
+
+    #[test]
+    fn an_unparsable_profile_is_ignored() {
+        let p = plan(s(3, 2), s(100, 100), MinSize { width: None, height: None });
+        let mut frame = vec![0u8; 24];
+        let done = render_image(
+            &raster(),
+            Some(b"not a profile"),
+            Orientation::Identity,
+            p,
+            PixelLayout::Bgrx,
+            [0, 0, 0],
+            &mut frame,
+        )
+        .unwrap();
+        assert!(!done.colour_managed);
+    }
+}

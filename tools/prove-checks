@@ -34,6 +34,9 @@ plant_crate_without_workspace_lints() {
     > crates/planted/Cargo.toml
   printf 'pub fn planted() {}\n' > crates/planted/src/lib.rs
 }
+plant_crate_not_in_default_members() {
+  sed -i '/^    "crates\/metadata",$/d' Cargo.toml
+}
 plant_member_profile() {
   printf '\n[profile.release]\noverflow-checks = false\n' >> crates/app/Cargo.toml
 }
@@ -70,6 +73,11 @@ plant_hidden_character() {
 plant_hidden_character_after_latin1() {
   printf 'caf\xe9\n' > aaa-latin1.txt
   plant_hidden_character
+}
+# A NUL makes git call the file binary; binary image fixtures are skipped by the scan, and a
+# source file must not slip through the same door.
+plant_nul_in_source() {
+  printf '\n// planted\0 here\n' >> crates/format/src/lib.rs
 }
 plant_unquoted_shell_variable() {
   printf '\nplanted() { ls %s1; }\n' '$' >> tools/wait-for
@@ -167,7 +175,7 @@ plant_flicker_configure_after_map() {
 }
 # No unit test covers the app's margin colour; only the pixel probe's floor scenario can see it.
 plant_flicker_wrong_background() {
-  sed -i 's/^const BACKGROUND: \[u8; 3\] = \[0, 0, 0\];$/const BACKGROUND: [u8; 3] = [0, 0, 1];/' crates/app/src/view.rs
+  sed -i 's/background: config.background, frame })/background: [0, 0, 1], frame })/' crates/app/src/view.rs
 }
 # The oracle stops judging the map: the probe's own tests must notice.
 plant_probe_rule_disabled() {
@@ -181,6 +189,7 @@ plants=(
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"
   "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
+  "crate_not_in_default_members|structure|crates/metadata is not in default-members"
   "member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest"
   "inexact_pin|structure|not an exact pin: proptest"
   "member_own_version|structure|crates/format/Cargo.toml: dependency not inherited"
@@ -190,6 +199,7 @@ plants=(
   "lockfile_drift|structure|cannot update the lock file .* because --locked was passed"
   "hidden_character|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character"
   "hidden_character_after_latin1|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character"
+  "nul_in_source|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character"
   "unquoted_shell_variable|shell scripts (shellcheck)|SC2086"
   "push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify"
   "unformatted|format|^Diff in .*/crates/format/src/lib.rs"
@@ -282,8 +292,16 @@ for entry in "${plants[@]}"; do
   ran=$((ran + 1))
   log="$work/$name.log"
   sync_copy
+  before=$(git -C "$copy" write-tree)
   (cd "$copy" && "plant_$name")
   git -C "$copy" add --all
+  # A plant whose pattern no longer matches the code changes nothing, and would "fail" only
+  # because the gate passed: say so plainly (M2: a constant a plant edited had been removed).
+  if [[ "$(git -C "$copy" write-tree)" == "$before" ]]; then
+    printf 'FAIL  %-38s the plant changed nothing: its pattern no longer matches the code\n' "$name"
+    failures=1
+    continue
+  fi
   set +e
   (cd "$copy" && ./check) >"$log" 2>&1
   status=$?

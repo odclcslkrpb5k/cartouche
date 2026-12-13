@@ -1,0 +1,2 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+adobe-like.png 1 64 48 2 100

@@ -1,0 +1,228 @@
+//! The conformance suite (docs/plan.md §9), run against every registered format. References come
+//! from independent decoders (tools/gen-fixtures: Pillow, libpng, libjpeg-turbo).
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::as_conversions,
+    reason = "test helpers fail loudly; clippy's test allowances reach only #[test] functions"
+)]
+
+use cartouche_format::{Channels, Format, FormatError, Limits, Orientation, Raster, Size};
+use cartouche_formats::{ALL, sniff};
+use std::path::{Path, PathBuf};
+
+/// The minimum number of fixtures every format must have.
+const FIXTURE_FLOOR: usize = 3;
+
+struct Expect {
+    name: String,
+    orientation: u16,
+    width: u32,
+    height: u32,
+    max_diff: u8,
+    mean_milli: u64,
+}
+
+fn fixtures(format: &dyn Format) -> (PathBuf, Vec<Expect>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format.name());
+    let text = std::fs::read_to_string(dir.join("expect.txt"))
+        .unwrap_or_else(|e| panic!("{}: no fixtures ({e})", format.name()));
+    let expects = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            Expect {
+                name: f[0].to_owned(),
+                orientation: f[1].parse().unwrap(),
+                width: f[2].parse().unwrap(),
+                height: f[3].parse().unwrap(),
+                max_diff: f[4].parse().unwrap(),
+                mean_milli: f[5].parse().unwrap(),
+            }
+        })
+        .collect();
+    (dir, expects)
+}
+
+/// A PAM (P7) reference: width, height, channels, pixels.
+fn read_pam(path: &Path) -> (u32, u32, usize, Vec<u8>) {
+    let bytes = std::fs::read(path).unwrap();
+    let end = bytes.windows(7).position(|w| w == b"ENDHDR\n").unwrap() + 7;
+    let head = std::str::from_utf8(&bytes[..end]).unwrap();
+    let field = |k: &str| {
+        head.lines().find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_owned())).unwrap()
+    };
+    let (w, h, d) = (
+        field("WIDTH").parse().unwrap(),
+        field("HEIGHT").parse().unwrap(),
+        field("DEPTH").parse().unwrap(),
+    );
+    (w, h, d, bytes[end..].to_vec())
+}
+
+fn compare(
+    name: &str,
+    got: &Raster,
+    reference: &(u32, u32, usize, Vec<u8>),
+    max_diff: u8,
+    mean_milli: u64,
+) {
+    let (w, h, depth, ref px) = *reference;
+    assert_eq!((got.size.width(), got.size.height()), (w, h), "{name}: size");
+    assert_eq!(got.channels.count(), depth, "{name}: channels");
+    let mut worst = 0u8;
+    let mut total = 0u64;
+    for (a, b) in got.pixels.iter().zip(px) {
+        let d = a.abs_diff(*b);
+        worst = worst.max(d);
+        total += u64::from(d);
+    }
+    let mean = total * 1000 / px.len() as u64;
+    assert!(worst <= max_diff, "{name}: a channel differs by {worst} (allowed {max_diff})");
+    assert!(mean <= mean_milli, "{name}: mean difference {mean}/1000 (allowed {mean_milli}/1000)");
+}
+
+#[test]
+fn every_format_has_fixtures() {
+    for format in ALL {
+        let (_, expects) = fixtures(*format);
+        assert!(
+            expects.len() >= FIXTURE_FLOOR,
+            "{}: {} fixtures, floor {FIXTURE_FLOOR}",
+            format.name(),
+            expects.len()
+        );
+    }
+}
+
+#[test]
+fn fixtures_sniff_probe_and_decode_like_the_reference() {
+    let mut decoded = 0;
+    for format in ALL {
+        let (dir, expects) = fixtures(*format);
+        for e in expects {
+            let data = std::fs::read(dir.join(&e.name)).unwrap();
+            let found = sniff(&data).unwrap_or_else(|| panic!("{}: not recognised", e.name));
+            assert_eq!(found.name(), format.name(), "{}: recognised as another format", e.name);
+            let info = format
+                .probe(&data, Limits::default())
+                .unwrap_or_else(|err| panic!("{}: {err}", e.name));
+            assert_eq!(
+                info.orientation,
+                Orientation::from_exif(e.orientation).unwrap(),
+                "{}: orientation",
+                e.name
+            );
+            // A name like half@128x96 asks for a reduced decode; otherwise the full size.
+            let hint = e
+                .name
+                .split_once('@')
+                .and_then(|(_, rest)| rest.split_once('.'))
+                .and_then(|(dims, _)| dims.split_once('x'))
+                .map_or(info.stored, |(w, h)| {
+                    Size::new(w.parse().unwrap(), h.parse().unwrap()).unwrap()
+                });
+            let raster = format
+                .decode(&data, &info, hint, Limits::default())
+                .unwrap_or_else(|err| panic!("{}: {err}", e.name));
+            assert!(
+                raster.size.width() >= hint.width() && raster.size.height() >= hint.height(),
+                "{}: decoded below the hint",
+                e.name
+            );
+            let reference =
+                read_pam(&dir.join(e.name.rsplit_once('.').unwrap().0.to_owned() + ".pam"));
+            assert_eq!(
+                (reference.0, reference.1),
+                (e.width, e.height),
+                "{}: expect.txt and the reference disagree",
+                e.name
+            );
+            compare(&e.name, &raster, &reference, e.max_diff, e.mean_milli);
+            decoded += 1;
+        }
+    }
+    // TS-6: the suite must have checked something.
+    assert!(decoded >= FIXTURE_FLOOR * ALL.len(), "only {decoded} fixtures decoded");
+}
+
+#[test]
+fn reduced_decodes_cover_the_hint_and_never_exceed_the_image() {
+    for format in ALL {
+        let (dir, expects) = fixtures(*format);
+        for e in expects {
+            let data = std::fs::read(dir.join(&e.name)).unwrap();
+            let info = format.probe(&data, Limits::default()).unwrap();
+            for div in [2, 3, 4, 8, 9] {
+                let hint = Size::new(
+                    (info.stored.width() / div).max(1),
+                    (info.stored.height() / div).max(1),
+                )
+                .unwrap();
+                let r = format.decode(&data, &info, hint, Limits::default()).unwrap();
+                assert!(
+                    r.size.width() >= hint.width() && r.size.height() >= hint.height(),
+                    "{} /{div}",
+                    e.name
+                );
+                assert!(
+                    r.size.width() <= info.stored.width()
+                        && r.size.height() <= info.stored.height(),
+                    "{} /{div}",
+                    e.name
+                );
+                assert_eq!(r.pixels.len() as u64, r.size.pixels() * r.channels.count() as u64);
+            }
+        }
+    }
+}
+
+#[test]
+fn truncated_files_never_panic() {
+    for format in ALL {
+        let (dir, expects) = fixtures(*format);
+        for e in expects {
+            let data = std::fs::read(dir.join(&e.name)).unwrap();
+            for k in 0..16 {
+                let cut = &data[..data.len() * k / 16];
+                if let Ok(info) = format.probe(cut, Limits::default()) {
+                    // Decoding a truncated file must error or return a raster of the right size;
+                    // a panic fails this test (the viewer contains one, but the suite does not).
+                    if let Ok(r) = format.decode(cut, &info, info.stored, Limits::default()) {
+                        assert_eq!(r.size, info.stored, "{} cut at {k}/16", e.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rasters_are_rgb_or_rgba_of_the_stated_size() {
+    for format in ALL {
+        let (dir, expects) = fixtures(*format);
+        for e in expects {
+            let data = std::fs::read(dir.join(&e.name)).unwrap();
+            let info = format.probe(&data, Limits::default()).unwrap();
+            let r = format.decode(&data, &info, info.stored, Limits::default()).unwrap();
+            assert!(matches!(r.channels, Channels::Rgb | Channels::Rgba));
+            assert_eq!(r.size, info.stored, "{}: full decode at the stored size", e.name);
+        }
+    }
+}
+
+#[test]
+fn oversized_dimensions_are_refused_at_probe() {
+    let tiny = Limits { max_side: 32, max_pixels: 1000 };
+    for format in ALL {
+        let (dir, expects) = fixtures(*format);
+        let data = std::fs::read(dir.join(&expects[0].name)).unwrap();
+        assert!(
+            matches!(format.probe(&data, tiny), Err(FormatError::TooLarge { .. })),
+            "{}: a 64x48 image passed a 32-pixel limit",
+            format.name()
+        );
+    }
+}

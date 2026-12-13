@@ -1,0 +1,17 @@
+[package]
+name = "cartouche-metadata"
+description = "One parser for EXIF and XMP metadata, whatever container carried it (docs/plan.md §5)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,10 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
-//!   cartouche-probe oracle [--compositor] -- APP ARGS...
-//!   cartouche-probe pixel  [--compositor] --expect REF.ppm [--runs N] -- APP ARGS...
+//!     cartouche-probe oracle [--compositor] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--runs N] -- APP ARGS...
+//!
+//! `--close` judges a decoded image: every visible capture equal to the final one, and the final
+//! one within that mean difference (thousandths per channel) of the reference.
 //!
 //! Exits 0 when every rule held, 1 when one broke (each printed), 2 on a usage or setup error.
 
@@ -53,6 +56,7 @@ struct Args {
     mode: String,
     compositor: bool,
     expect: Option<String>,
+    close: Option<u64>,
     runs: u32,
     app: Vec<String>,
 }
@@ -60,12 +64,14 @@ struct Args {
 fn parse(args: Vec<String>) -> Option<Args> {
     let mut it = args.into_iter();
     let mode = it.next()?;
-    let mut a = Args { mode, compositor: false, expect: None, runs: 1, app: Vec::new() };
+    let mut a =
+        Args { mode, compositor: false, expect: None, close: None, runs: 1, app: Vec::new() };
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--compositor" => a.compositor = true,
             "--expect" => a.expect = Some(it.next()?),
             "--runs" => a.runs = it.next()?.parse().ok()?,
+            "--close" => a.close = Some(it.next()?.parse().ok()?),
             "--" => {
                 a.app = it.collect();
                 break;
@@ -129,7 +135,13 @@ fn main() -> ExitCode {
                 };
             let mut failed = false;
             for i in 0..args.runs {
-                match pixel::watch(spawn, args.compositor, &reference, Duration::from_millis(300)) {
+                let expect = match args.close {
+                    Some(max_mean_milli) => {
+                        pixel::Expect::Close { reference: &reference, max_mean_milli }
+                    }
+                    None => pixel::Expect::Exact(&reference),
+                };
+                match pixel::watch(spawn, args.compositor, expect, Duration::from_millis(300)) {
                     Ok(run) => {
                         report(&format!(
                             "pixel ({path}) run {i}: {} captures, {} visible, reference shown: {}",

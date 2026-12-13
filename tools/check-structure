@@ -36,6 +36,16 @@ for manifest in crates/*/Cargo.toml; do
     END { exit bad }' "$manifest" || fail=1
 done
 
+# 1b. default-members lists every crate but the lint canary: a crate missing from it is never
+#     built, linted with its tests, or tested by the gate (M2: a new crate's tests silently did not
+#     run).
+members=$(awk '/^default-members = \[/,/^\]/' Cargo.toml | grep -oE '"crates/[^"]+"' | tr -d '"' | sort)
+for dir in crates/*/; do
+  dir=${dir%/}
+  [[ "$dir" == crates/lint-canary ]] && continue
+  grep -qxF "$dir" <<<"$members" || bad "Cargo.toml: $dir is not in default-members"
+done
+
 # 2. Every external requirement is an exact `=` pin (TC-3).
 awk '
   /^\[workspace\.dependencies\]$/ { deps = 1; next }

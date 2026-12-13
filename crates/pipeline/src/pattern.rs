@@ -46,6 +46,13 @@ pub fn pattern_rgb(x: u32, y: u32, w: u32, h: u32) -> [u8; 3] {
     [ramp(x, w), ramp(y, h), if checker { 255 } else { 0 }]
 }
 
+/// Fills the whole frame with `background`: the error state until the logo exists (docs/plan.md
+/// §4.6, M7).
+pub fn render_background(layout: PixelLayout, background: [u8; 3], frame: &mut [u8]) {
+    let [r, g, b] = background;
+    frame.as_chunks_mut::<4>().0.fill(layout.encode(r, g, b));
+}
+
 /// Writes the whole frame for `plan`: the pattern centred on `background`, in `layout`.
 ///
 /// # Errors

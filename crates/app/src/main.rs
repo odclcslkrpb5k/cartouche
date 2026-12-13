@@ -1,7 +1,9 @@
 //! Cartouche, a small, fast, flicker-free image viewer (docs/plan.md).
 
 mod args;
+mod config;
 mod output;
+mod title;
 mod view;
 
 use std::process::ExitCode;
@@ -13,12 +15,25 @@ const VERSION: &str = match option_env!("CARTOUCHE_VERSION") {
 };
 
 const HELP: &str = "\
-usage: cartouche FILE...
+usage: cartouche FILE
        cartouche --from-clipboard
        cartouche --pattern=WIDTHxHEIGHT   a generated test image (the gate's display tests)
 
-Shows images. Keys: q, w, Ctrl+Q or Ctrl+W close the window; Escape leaves fullscreen.
-(Viewing arrives in milestone M2; see docs/plan.md.)";
+Shows a JPEG or PNG image (more formats arrive in M3, the rest of a folder in M5).
+Keys: q, w, Ctrl+Q or Ctrl+W close the window.
+
+Configuration, all optional: ~/.config/cartouche/config
+  min_width = 128        smallest window width in pixels; blank for none
+  min_height = 128       smallest window height; blank for none
+  background = #000000   colour around and behind the image";
+
+fn run(source: view::Source) -> std::io::Result<ExitCode> {
+    let (config, config_error) = config::load();
+    match view::show(source, config, config_error) {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(e) => output::err(&e.to_string()).map(|()| ExitCode::FAILURE),
+    }
+}
 
 fn main() -> ExitCode {
     // Location only: a panic's message may quote file contents or paths (DP-3, ER-5).
@@ -35,12 +50,14 @@ fn main() -> ExitCode {
         Ok(args::Command::Version) => {
             output::out(&format!("cartouche {VERSION}")).map(|()| ExitCode::SUCCESS)
         }
-        Ok(args::Command::Pattern(size)) => match view::show_pattern(size) {
-            Ok(()) => Ok(ExitCode::SUCCESS),
-            Err(e) => output::err(&e.to_string()).map(|()| ExitCode::FAILURE),
+        Ok(args::Command::Pattern(size)) => run(view::Source::Pattern(size)),
+        // The first file; the others, and the folder, are M5's (docs/plan.md §4.5).
+        Ok(args::Command::Open(files)) => match files.into_iter().next() {
+            Some(first) => run(view::Source::File(first.into())),
+            None => output::err("nothing to show; see --help").map(|()| ExitCode::from(2)),
         },
-        Ok(args::Command::Open(_) | args::Command::FromClipboard) => {
-            output::err("viewing is not built yet (milestone M2)").map(|()| ExitCode::from(2))
+        Ok(args::Command::FromClipboard) => {
+            output::err("--from-clipboard arrives in milestone M8").map(|()| ExitCode::from(2))
         }
         Err(e) => output::err(&match e {
             args::ArgError::UnknownOption(o) => format!("unknown option {o}; see --help"),

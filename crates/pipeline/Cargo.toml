@@ -9,8 +9,11 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
+fast_image_resize.workspace = true
+moxcms.workspace = true
 
 [dev-dependencies]
+cartouche-format-png.workspace = true
 proptest.workspace = true
 
 [lints]

@@ -1,0 +1,194 @@
+//! The format interface (docs/plan.md §5): what every image format crate implements, and what it
+//! hands the pipeline.
+
+use crate::{Orientation, Size};
+use std::fmt;
+
+/// How a format is recognised from the first bytes of a file. Never by extension, except for a
+/// format with no magic at all (docs/plan.md §5), which M3 adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Magic {
+    /// The file starts with these bytes, and no other format's file does.
+    Strong(&'static [u8]),
+}
+
+impl Magic {
+    #[must_use]
+    pub fn matches(self, head: &[u8]) -> bool {
+        match self {
+            Self::Strong(bytes) => head.starts_with(bytes),
+        }
+    }
+}
+
+/// Caps applied before anything is allocated (BD-1): a decompression bomb is refused at `probe`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub max_side: u32,
+    pub max_pixels: u64,
+}
+
+impl Default for Limits {
+    /// 65 535 per side (JPEG's own limit) and 200 MP: an RGBA raster of 800 MB at worst.
+    fn default() -> Self {
+        Self { max_side: 65_535, max_pixels: 200_000_000 }
+    }
+}
+
+impl Limits {
+    /// # Errors
+    /// [`FormatError::TooLarge`] when `size` exceeds a cap.
+    pub fn check(self, size: Size) -> Result<(), FormatError> {
+        if size.width() > self.max_side
+            || size.height() > self.max_side
+            || size.pixels() > self.max_pixels
+        {
+            return Err(FormatError::TooLarge { width: size.width(), height: size.height() });
+        }
+        Ok(())
+    }
+}
+
+/// What `probe` learns from headers alone, without decoding pixels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageInfo {
+    /// The raster as stored, before orientation.
+    pub stored: Size,
+    /// From EXIF (or the container's own field), already parsed; `Identity` when absent.
+    pub orientation: Orientation,
+    /// The embedded ICC profile, reassembled; `None` means sRGB is assumed (docs/plan.md §4.3).
+    pub icc: Option<Vec<u8>>,
+}
+
+impl ImageInfo {
+    /// The size as it shows on screen.
+    #[must_use]
+    pub fn display_size(&self) -> Size {
+        self.orientation.display_size(self.stored)
+    }
+}
+
+/// The channel layout of a decoded raster: 8 bits per channel, straight (not premultiplied)
+/// alpha. Formats convert grey, palettes and 16-bit to these (16-bit precision is M3's concern).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channels {
+    Rgb,
+    Rgba,
+}
+
+impl Channels {
+    #[must_use]
+    pub fn count(self) -> usize {
+        match self {
+            Self::Rgb => 3,
+            Self::Rgba => 4,
+        }
+    }
+}
+
+/// Decoded pixels in stored axes, possibly at a reduced size (a JPEG decoded at 1/2, 1/4, 1/8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raster {
+    pub size: Size,
+    pub channels: Channels,
+    pub pixels: Vec<u8>,
+}
+
+impl Raster {
+    /// # Errors
+    /// [`FormatError::Corrupt`] if `pixels` is not exactly `size` × the channel count.
+    pub fn new(size: Size, channels: Channels, pixels: Vec<u8>) -> Result<Self, FormatError> {
+        let want =
+            usize::try_from(size.pixels()).ok().and_then(|p| p.checked_mul(channels.count()));
+        if want != Some(pixels.len()) {
+            return Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"));
+        }
+        Ok(Self { size, channels, pixels })
+    }
+}
+
+/// Why a file could not be shown. Kinds and fixed texts only, never file contents or paths
+/// (DP-3): the message reaches the title and stderr.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormatError {
+    /// The file ends before the image does.
+    Truncated,
+    /// A valid file this decoder does not handle (CMYK JPEG, an exotic PNG...).
+    Unsupported(&'static str),
+    /// Larger than [`Limits`] allow.
+    TooLarge { width: u32, height: u32 },
+    /// The bytes are not a valid image of this format.
+    Corrupt(&'static str),
+}
+
+impl fmt::Display for FormatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("the file is truncated"),
+            Self::Unsupported(what) => write!(f, "unsupported: {what}"),
+            Self::TooLarge { width, height } => write!(f, "too large ({width}×{height})"),
+            Self::Corrupt(what) => write!(f, "corrupt: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+/// One image format (docs/plan.md §5). A new format is a crate implementing this, one line in
+/// the `formats` registry, and a fixtures directory.
+pub trait Format: Send + Sync + fmt::Debug {
+    /// A short name for messages and tests ("png").
+    fn name(&self) -> &'static str;
+    /// The MIME types the desktop file lists.
+    fn mime_types(&self) -> &'static [&'static str];
+    fn magic(&self) -> Magic;
+    /// Headers only: size, orientation, colour profile. Checks `limits` before returning.
+    ///
+    /// # Errors
+    /// Why the file cannot be shown.
+    fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError>;
+    /// The pixels, decoded at `hint` (stored axes) or the smallest size the format can produce
+    /// at or above it; never smaller than `hint` unless the image itself is.
+    ///
+    /// # Errors
+    /// Why the file cannot be shown.
+    fn decode(
+        &self,
+        data: &[u8],
+        info: &ImageInfo,
+        hint: Size,
+        limits: Limits,
+    ) -> Result<Raster, FormatError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Channels, FormatError, Limits, Magic, Raster};
+    use crate::Size;
+
+    #[test]
+    fn limits_refuse_bombs() {
+        let l = Limits::default();
+        assert!(l.check(Size::new(6000, 4000).unwrap()).is_ok());
+        assert!(l.check(Size::new(65_536, 1).unwrap()).is_err());
+        assert!(l.check(Size::new(20_000, 20_000).unwrap()).is_err());
+    }
+
+    #[test]
+    fn magic_matches_prefixes_only() {
+        let png = Magic::Strong(b"\x89PNG\r\n\x1a\n");
+        assert!(png.matches(b"\x89PNG\r\n\x1a\n...."));
+        assert!(!png.matches(b"\x89PNG"));
+        assert!(!png.matches(b"GIF89a"));
+    }
+
+    #[test]
+    fn a_raster_must_hold_exactly_its_pixels() {
+        let s = Size::new(2, 2).unwrap();
+        assert!(Raster::new(s, Channels::Rgb, vec![0; 12]).is_ok());
+        assert_eq!(
+            Raster::new(s, Channels::Rgba, vec![0; 12]),
+            Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"))
+        );
+    }
+}
