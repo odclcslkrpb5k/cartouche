@@ -52,6 +52,10 @@ Licence: MIT.
   screen, and reports flicker and title-bar lead. Make the bench images with
   `./dev tools/gen-bench-fixtures` (into `.cache/bench`). It flashes windows: say so first, and
   ask for an idle machine for baselines.
+- `./dev tools/fuzz SECONDS`: fuzzes every registered format through the registry (cargo-fuzz,
+  pinned nightly). New inputs go to `.cache/fuzz-corpus`, crashes to `.cache/fuzz-artifacts`;
+  `fuzz/corpus/decode` is the committed seed. Not in the gate; part of each milestone's
+  definition of done.
 - `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
   without a deadline.
 - The Claude push guard matches command *text*. A shell command that only mentions the

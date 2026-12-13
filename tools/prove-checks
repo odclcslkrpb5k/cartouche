@@ -139,6 +139,15 @@ plant_stale_third_party_notices() {
   sed -i 's/^# Third-party notices$/# Third party notices/' THIRD-PARTY-NOTICES.md
 }
 
+# --- fuzzing ------------------------------------------------------------------------------
+plant_broken_fuzz_target() {
+  printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
+}
+plant_empty_fuzz_corpus() {
+  rm -f fuzz/corpus/decode/*
+  touch fuzz/corpus/decode/.keep
+}
+
 # --- tests and release behaviour -----------------------------------------------------------
 plant_failing_test() {
   printf '\n#[test]\nfn planted() {\n    assert_eq!(1, 2);\n}\n' >> crates/format/tests/orientation_props.rs
@@ -220,6 +229,8 @@ plants=(
   "disallowed_license_in_dev_dependency|dependencies (cargo-deny, whole graph)|MPL-2.0"
   "advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071"
   "stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date"
+  "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
+  "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"
   "deleted_test|tests|cartouche-format has [0-9]+ tests, floor is [0-9]+"
   "overflow_checks_off|panic and overflow behaviour (CP-3)|overflow +exit 44, wanted 101"

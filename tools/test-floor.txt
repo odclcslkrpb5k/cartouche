@@ -14,3 +14,4 @@ cartouche-metadata::no_panic 2
 cartouche-pipeline 19
 cartouche-pipeline::colour 1
 cartouche-pipeline::fit_props 2
+cartouche-formats::corpus 1

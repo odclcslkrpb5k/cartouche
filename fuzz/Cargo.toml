@@ -1,0 +1,30 @@
+# Fuzz targets (docs/plan.md §9, TS-16): outside the workspace with their own lockfile, built by
+# cargo-fuzz on the pinned nightly (FUZZ_NIGHTLY). The gate formats, checks and denies this crate
+# on stable; tools/fuzz runs it. The corpus replays as an ordinary test
+# (crates/formats/tests/corpus.rs).
+[workspace]
+
+[package]
+name = "cartouche-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+cartouche-format = { path = "../crates/format" }
+cartouche-formats = { path = "../crates/formats" }
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -92,6 +92,15 @@ probe_checks() {
   cargo deny --manifest-path "$m" --config deny.toml --locked check
 }
 
+# The fuzz crate: outside the workspace, its own lockfile; formatted, checked on stable and denied
+# here, run by tools/fuzz (not in the gate: it takes minutes).
+fuzz_checks() {
+  local m=fuzz/Cargo.toml t=.cache/fuzz-target
+  cargo fmt --manifest-path "$m" --check
+  cargo check --manifest-path "$m" --target-dir "$t" --locked --quiet
+  cargo deny --manifest-path "$m" --config deny.toml --locked check
+}
+
 release_build() {
   cargo build --release --locked -p cartouche
   local version
@@ -122,6 +131,7 @@ step "tests" tests
 step "release build" release_build
 step "panic and overflow behaviour (CP-3)" tools/cp3
 step "probe (format, clippy, tests, cargo-deny)" probe_checks
+step "fuzz targets (format, check, cargo-deny)" fuzz_checks
 step "display (Xvfb flicker gate)" tools/xtest 3
 printf '\n== all checks passed\n'
 if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then

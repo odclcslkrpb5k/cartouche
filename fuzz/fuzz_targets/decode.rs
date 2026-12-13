@@ -1,0 +1,30 @@
+//! Every registered format through its adapter (docs/plan.md §9): sniff, probe with tight limits,
+//! then decode at the stored size and at a reduced hint. Beyond "no panic", it asserts what the
+//! interface promises: a decoded raster is never below its hint unless the image is, and never
+//! above the image.
+#![no_main]
+
+use cartouche_format::{Limits, Size};
+use libfuzzer_sys::fuzz_target;
+
+/// Tight enough that the fuzzer explores logic, not allocation (the default allows 200 MP).
+const LIMITS: Limits = Limits { max_side: 4096, max_pixels: 4_000_000 };
+
+fuzz_target!(|data: &[u8]| {
+    let Some(format) = cartouche_formats::sniff(data) else { return };
+    let Ok(info) = format.probe(data, LIMITS) else { return };
+    for hint in [
+        info.stored,
+        Size::new(info.stored.width().div_ceil(3), info.stored.height().div_ceil(3))
+            .unwrap_or(info.stored),
+    ] {
+        if let Ok(raster) = format.decode(data, &info, hint, LIMITS) {
+            assert!(
+                raster.size.width() <= info.stored.width()
+                    && raster.size.height() <= info.stored.height()
+            );
+            assert!(raster.size.width() >= hint.width().min(info.stored.width()));
+            assert!(raster.size.height() >= hint.height().min(info.stored.height()));
+        }
+    }
+});

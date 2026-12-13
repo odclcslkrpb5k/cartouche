@@ -32,6 +32,12 @@ confidence-threshold = 0.93
 # The allow-list is a reviewed set, not an inventory.
 unused-allowed-license = "allow"
 
+# libFuzzer's own licence, for the fuzz crate only (fuzz/, never shipped): University of
+# Illinois/NCSA, permissive, BSD-like. Reviewed 2026-12-12.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+
 [licenses.private]
 # Our own crates are unpublished (publish = false); their licence is the workspace's.
 ignore = true

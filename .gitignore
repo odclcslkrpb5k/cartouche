@@ -2,3 +2,4 @@
 /.cache/
 # Agent notes are local durable context, never committed
 /docs/claude-notes.md
+/fuzz/target/

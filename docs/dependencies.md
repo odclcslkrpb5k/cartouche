@@ -87,6 +87,8 @@ Reviewed 2026-12-12 (M1b):
 | Crate | Why |
 |---|---|
 | `x11rb` in `probe/` (`composite`, `damage`, `record`, `xfixes`) | the flicker gate's probe (plan §6); its own workspace and lockfile, so these features never reach the viewer |
+| `rustix` in `probe/` (`time`) | the monotonic clock behind `screen` mode's timing |
+| `libfuzzer-sys` in `fuzz/` (`=0.4.13`) | libFuzzer for cargo-fuzz (plan §9); its own workspace; licence NCSA allowed for this crate only (`deny.toml`); its build script compiles libFuzzer's C++ |
 
 ## Development only (tests; never shipped)
 

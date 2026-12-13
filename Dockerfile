@@ -52,6 +52,17 @@ RUN cd /tmp \
  && rm -f deny.tgz nextest.tgz mutants.tgz \
  && cargo deny --version && cargo nextest --version && cargo mutants --version
 
+# Fuzzing (plan §9, TS-16): cargo-fuzz built at an exact version with its own lockfile, and one
+# pinned nightly used only by it (libFuzzer needs -Z flags). The pins are Jackstay's, verified on
+# this host's image.
+ARG FUZZ_NIGHTLY=nightly-2026-10-15
+RUN cargo install --locked --root /opt/cargo cargo-fuzz@0.13.2 \
+ && rustup toolchain install "${FUZZ_NIGHTLY}" --profile minimal \
+ && rm -rf /opt/cargo/registry /opt/cargo/git \
+ && chmod -R a+rX /opt/rustup /opt/cargo \
+ && cargo fuzz --version
+ENV FUZZ_NIGHTLY=${FUZZ_NIGHTLY}
+
 # rustup's default above is the pinned toolchain, so tools run outside /work (cargo deny's
 # version check here) find it too; inside /work, rust-toolchain.toml selects the same one.
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
