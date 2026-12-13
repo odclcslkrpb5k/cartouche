@@ -360,3 +360,24 @@ write 2.4 (4.3 before). The resample's cost is mostly fixed, not the filter (doc
 **Mutation testing** (`tools/mutants`): 359 caught, 25 missed, 1 timeout, 78 unviable; 3 more
 closed. The rest are equivalent or process-level (commit message of the M2 mutation commit).
 **Fuzzing**: 600 s, 224,661 runs, no crash.
+
+### M2 re-measure (2026-12-13, 11:48): two modes, set by the host
+
+Floor (pattern now 2 ms), PNG and 12 MP, n=15 each, huge pages on, Firefox closed, load 0.5.
+Zero flicker. Medians / p90: floor 106.8 / 111.7, PNG 126.1 / 130.3, 12 MP 149.1 / 163.7.
+
+**Every run is in one of two modes, for the whole run:**
+- **fast:** exec to `main` 1.0–1.7 ms, the helper's work 3–4 times quicker, the window manager's
+  map 58–90 ms. Floor visible 61–73 ms (target ≤ 80), PNG 91–93 ms (target ≤ 105).
+- **slow:** exec to `main` 3.8–4.7 ms (before any of our code runs), everything after it
+  stretched by the same factor; the floor at 105–117 ms. 10 of 15 floor runs and 13 of 15 PNG
+  runs were slow.
+
+A whole-process factor of 3–4, starting before `main`, on an idle machine with the `powersave`
+governor and `balance_performance`, is the CPU: a new process lands on a core still clocked down
+or deep asleep. It also explains why runs with Firefox open (busier cores) were faster on
+2026-12-12. Nothing the viewer does sets it. Confirming it would mean a run with the
+`performance` governor or energy preference, which is the owner's machine setting to change.
+
+Targets are reports, not gates (docs/plan.md §1, §6). In fast mode the floor and PNG meet
+theirs; the decode-bound cases meet theirs in either mode.
