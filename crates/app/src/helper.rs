@@ -20,7 +20,7 @@
 use crate::config::Transparency;
 use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
 use cartouche_display::FrameMemory;
-use cartouche_format::{PixelLayout, Size};
+use cartouche_format::{Orientation, PixelLayout, Size};
 use cartouche_pipeline::{Plan, frame_len};
 use rustix::fd::OwnedFd;
 use std::ffi::OsString;
@@ -178,6 +178,7 @@ pub(crate) fn encode_params(p: &JobParams) -> Vec<u8> {
             put_bytes(&mut out, path.as_os_str().as_bytes());
         }
     }
+    out.push(u8::try_from(p.view.exif()).unwrap_or(1));
     out
 }
 
@@ -196,7 +197,8 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
         2 => Transparency::Image(PathBuf::from(OsString::from_vec(r.bytes()?))),
         _ => return None,
     };
-    r.end(JobParams { plan, layout, margin, transparency })
+    let view = Orientation::from_exif(u16::from(r.u8()?))?;
+    r.end(JobParams { plan, layout, margin, transparency, view })
 }
 
 pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
@@ -515,19 +517,28 @@ pub(crate) fn main(args: &[OsString]) -> ExitCode {
 /// frame it is sent, answer. `Err` is an exit status for diagnostics. Separate from [`main`] so
 /// the tests can run it in-process against the real [`Helper`].
 fn serve(mut stream: UnixStream, source: &Source) -> Result<(), u8> {
-    let (loaded, probed) = load(source);
+    let (mut loaded, probed) = load(source);
     let failed_probe = matches!(probed, Probed::Failed(_));
     if send(&mut stream, &encode_probed(&probed)).is_err() || failed_probe {
         return Ok(());
     }
-    let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else { return Err(4) };
-    let params = decode_params(&bytes).ok_or(5u8)?;
-    let len = frame_len(params.plan).ok_or(5u8)?;
-    // Mapped (and its pages populated) on a thread while this one decodes: the population costs
-    // milliseconds that would otherwise come before the decode (M2 measurement).
-    let mut slot = Mapping::Pending(std::thread::spawn(move || FrameMemory::map(fd, len).ok()));
-    let outcome = render(&loaded, &params, &mut slot);
-    send(&mut stream, &encode_outcome(&outcome)).map_err(|_e| 7u8)
+    // Render requests until the viewer closes its end: the first frame, then every re-render
+    // (a flip, a rotation, a resize; docs/plan.md §4.5), from the raster cached in `loaded`.
+    let mut first = true;
+    loop {
+        let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else {
+            // The viewer is gone (or never asked): after the first frame, that is the end.
+            return if first { Err(4) } else { Ok(()) };
+        };
+        let params = decode_params(&bytes).ok_or(5u8)?;
+        let len = frame_len(params.plan).ok_or(5u8)?;
+        // Mapped (and its pages populated) on a thread while this one decodes: the population
+        // costs milliseconds that would otherwise come before the decode (M2 measurement).
+        let mut slot = Mapping::Pending(std::thread::spawn(move || FrameMemory::map(fd, len).ok()));
+        let outcome = render(&mut loaded, &params, &mut slot);
+        send(&mut stream, &encode_outcome(&outcome)).map_err(|_e| 7u8)?;
+        first = false;
+    }
 }
 
 #[cfg(test)]
@@ -539,7 +550,7 @@ mod tests {
     use crate::config::Transparency;
     use crate::decode::{JobParams, Outcome, Probed};
     use cartouche_display::FrameMemory;
-    use cartouche_format::{PixelLayout, Size};
+    use cartouche_format::{Orientation, PixelLayout, Size};
     use cartouche_pipeline::Plan;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -551,6 +562,7 @@ mod tests {
             layout: PixelLayout::Bgrx,
             margin: [1, 2, 3],
             transparency,
+            view: cartouche_format::Orientation::Rotate90,
         }
     }
 
@@ -654,6 +666,38 @@ mod tests {
             "glibc.malloc.arena_max=2:glibc.malloc.hugetlb=1"
         );
         assert_eq!(t(Some("glibc.malloc.hugetlb=0")), "glibc.malloc.hugetlb=0");
+    }
+
+    #[test]
+    fn the_helper_renders_again_from_its_cache_for_a_new_view() {
+        // rgb8.png, then the same file turned a quarter: the second render reuses the decoded
+        // raster (no decode time) and lands every pixel where the rotation says.
+        let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/png/rgb8.png");
+        let mut h = in_process(crate::decode::Source::File(png));
+        let Ok(Probed::Image { shown }) = h.probed() else { panic!("the fixture probes") };
+        let render = |h: Helper, view: Orientation, window: Size| {
+            let mut p = params(Transparency::Checker);
+            p.view = view;
+            p.plan = Plan { window, image: window };
+            let len = usize::try_from(window.pixels() * 4).unwrap();
+            let (mut frame, _fd) = FrameMemory::new(len).unwrap();
+            let (outcome, h) = h.render(&p, &frame).unwrap();
+            assert_eq!(outcome.failed, None);
+            (frame.bytes_mut().to_vec(), outcome, h)
+        };
+        let (upright, first, h) = render(h, Orientation::Identity, shown);
+        assert!(first.micros[0] > 0, "the first render decodes");
+        let turned_size = shown.transposed();
+        let (turned, second, _h) = render(h, Orientation::Rotate90, turned_size);
+        assert_eq!(second.micros[0], 0, "the second render reuses the cached raster");
+        let (w, h) = (shown.width(), shown.height());
+        for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w / 2, h / 3)] {
+            let (tx, ty) = Orientation::Rotate90.map_pixel(shown, x, y).unwrap();
+            let a = usize::try_from((y * w + x) * 4).unwrap();
+            let b = usize::try_from((ty * turned_size.width() + tx) * 4).unwrap();
+            assert_eq!(upright[a..a + 3], turned[b..b + 3], "pixel {x},{y}");
+        }
     }
 
     #[test]

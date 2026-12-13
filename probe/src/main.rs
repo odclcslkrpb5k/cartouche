@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM --then REF2.ppm] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -58,6 +58,8 @@ struct Args {
     compositor: bool,
     expect: Option<String>,
     close: Option<u64>,
+    key: Option<u32>,
+    then: Option<String>,
     runs: u32,
     app: Vec<String>,
 }
@@ -65,14 +67,26 @@ struct Args {
 fn parse(args: Vec<String>) -> Option<Args> {
     let mut it = args.into_iter();
     let mode = it.next()?;
-    let mut a =
-        Args { mode, compositor: false, expect: None, close: None, runs: 1, app: Vec::new() };
+    let mut a = Args {
+        mode,
+        compositor: false,
+        expect: None,
+        close: None,
+        key: None,
+        then: None,
+        runs: 1,
+        app: Vec::new(),
+    };
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--compositor" => a.compositor = true,
             "--expect" => a.expect = Some(it.next()?),
             "--runs" => a.runs = it.next()?.parse().ok()?,
             "--close" => a.close = Some(it.next()?.parse().ok()?),
+            "--key" => {
+                a.key = Some(u32::from_str_radix(it.next()?.trim_start_matches("0x"), 16).ok()?);
+            }
+            "--then" => a.then = Some(it.next()?),
             "--" => {
                 a.app = it.collect();
                 break;
@@ -188,6 +202,27 @@ fn main() -> ExitCode {
                         return ExitCode::from(2);
                     }
                 };
+            let after = match &args.then {
+                Some(path) => match std::fs::read(path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| pixel::read_ppm(&b))
+                {
+                    Ok(r) => Some(r),
+                    Err(e) => {
+                        report(&format!("pixel: cannot read the --then reference: {e}"));
+                        return ExitCode::from(2);
+                    }
+                },
+                None => None,
+            };
+            let then = match (args.key, after.as_ref()) {
+                (Some(keysym), Some(reference)) => Some(pixel::Then { keysym, reference }),
+                (None, None) => None,
+                _ => {
+                    report("pixel: --key and --then go together");
+                    return ExitCode::from(2);
+                }
+            };
             let mut failed = false;
             for i in 0..args.runs {
                 let expect = match args.close {
@@ -196,7 +231,8 @@ fn main() -> ExitCode {
                     }
                     None => pixel::Expect::Exact(&reference),
                 };
-                match pixel::watch(spawn, args.compositor, expect, Duration::from_millis(300)) {
+                match pixel::watch(spawn, args.compositor, expect, then, Duration::from_millis(300))
+                {
                     Ok(run) => {
                         report(&format!(
                             "pixel ({path}) run {i}: {} captures, {} visible, reference shown: {}",

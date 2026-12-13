@@ -16,6 +16,7 @@ use x11rb::protocol::composite::{self, ConnectionExt as _};
 use x11rb::protocol::damage::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, ImageFormat,
+    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -106,6 +107,62 @@ fn mean_milli(a: &Rgb, b: &Rgb) -> Option<u64> {
     Some(total * 1000 / (a.pixels.len() as u64 * 3))
 }
 
+/// A key pressed once the first reference has shown and settled, and the image every later
+/// visible capture must reach: until it does, only the first reference may show (a re-present
+/// must replace one whole frame with another, docs/plan.md §6).
+#[derive(Debug, Clone, Copy)]
+pub struct Then<'a> {
+    pub keysym: u32,
+    pub reference: &'a Rgb,
+}
+
+/// The keycode and Shift state that type `keysym`, from the server's keyboard mapping.
+fn keycode_for(conn: &RustConnection, keysym: u32) -> Result<Option<(u8, u16)>, String> {
+    let setup = conn.setup();
+    let (min, max) = (setup.min_keycode, setup.max_keycode);
+    let reply = conn
+        .get_keyboard_mapping(min, max.saturating_sub(min).saturating_add(1))
+        .map_err(s)?
+        .reply()
+        .map_err(s)?;
+    let per = usize::from(reply.keysyms_per_keycode).max(1);
+    Ok(reply.keysyms.chunks(per).enumerate().find_map(|(i, syms)| {
+        let column = syms.iter().take(2).position(|&k| k == keysym)?;
+        let code = min.checked_add(u8::try_from(i).ok()?)?;
+        Some((code, u16::from(column == 1)))
+    }))
+}
+
+/// Sends a key press and release to `window`, as a synthetic event.
+fn press(conn: &RustConnection, root: u32, window: u32, keysym: u32) -> Result<(), String> {
+    let (code, state) = keycode_for(conn, keysym)?.ok_or("no key types that keysym")?;
+    for response_type in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
+        let event = KeyPressEvent {
+            response_type,
+            detail: code,
+            sequence: 0,
+            time: x11rb::CURRENT_TIME,
+            root,
+            event: window,
+            child: x11rb::NONE,
+            root_x: 0,
+            root_y: 0,
+            event_x: 0,
+            event_y: 0,
+            state: state.into(),
+            same_screen: true,
+        };
+        let mask = if response_type == KEY_PRESS_EVENT {
+            EventMask::KEY_PRESS
+        } else {
+            EventMask::KEY_RELEASE
+        };
+        conn.send_event(false, window, mask, event).map_err(s)?;
+    }
+    conn.flush().map_err(s)?;
+    Ok(())
+}
+
 /// Watches one start of the viewer.
 ///
 /// # Errors
@@ -115,6 +172,7 @@ pub fn watch(
     spawn: impl FnOnce() -> std::io::Result<Child>,
     compositor: bool,
     expect: Expect<'_>,
+    then: Option<Then<'_>>,
     settle: Duration,
 ) -> Result<Run, String> {
     let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
@@ -155,9 +213,15 @@ pub fn watch(
     conn.damage_create(dmg, target, damage::ReportLevel::NON_EMPTY).map_err(s)?;
     conn.sync().map_err(s)?;
 
-    // Every visible capture, with when and why it was taken; judged at the end.
-    let mut seen: Vec<(Rgb, String)> = Vec::new();
-    let capture = |run: &mut Run, seen: &mut Vec<(Rgb, String)>, why: &str| -> Result<(), String> {
+    // Every visible capture, with when and why it was taken, and whether the key had been
+    // pressed; judged at the end.
+    let mut seen: Vec<(Rgb, String, bool)> = Vec::new();
+    let mut pressed = false;
+    let capture = |run: &mut Run,
+                   seen: &mut Vec<(Rgb, String, bool)>,
+                   why: &str,
+                   after: bool|
+     -> Result<(), String> {
         run.captures += 1;
         if compositor && hidden(&conn, client, opacity)? {
             return Ok(());
@@ -170,19 +234,34 @@ pub fn watch(
                 mean_milli(&img, reference).is_some_and(|m| m <= max_mean_milli)
             }
         };
-        seen.push((img, format!("{why} at {} ms", start.elapsed().as_millis())));
+        seen.push((img, format!("{why} at {} ms", start.elapsed().as_millis()), after));
         Ok(())
     };
     // Strict: the window counts as shown from its map.
-    capture(&mut run, &mut seen, "map")?;
+    capture(&mut run, &mut seen, "map", false)?;
     let mut reached_at: Option<Instant> = None;
+    let mut phase_start = start;
     loop {
-        if run.reached_reference && reached_at.is_none() {
+        let reached_now = if pressed {
+            seen.iter().any(|(img, _, after)| *after && then.is_some_and(|t| img == t.reference))
+        } else {
+            run.reached_reference
+        };
+        if reached_now && reached_at.is_none() {
             reached_at = Some(Instant::now());
         }
-        let limit = reached_at.map_or(start + Duration::from_secs(8), |t| t + settle);
+        let limit = reached_at.map_or(phase_start + Duration::from_secs(8), |t| t + settle);
         if Instant::now() >= limit {
-            break;
+            match then {
+                Some(t) if !pressed && reached_at.is_some() => {
+                    press(&conn, root, client, t.keysym)?;
+                    pressed = true;
+                    reached_at = None;
+                    phase_start = Instant::now();
+                    continue;
+                }
+                _ => break,
+            }
         }
         let Some(event) = conn.poll_for_event().map_err(s)? else {
             std::thread::sleep(Duration::from_millis(1));
@@ -191,10 +270,10 @@ pub fn watch(
         match event {
             Event::DamageNotify(_) => {
                 conn.damage_subtract(dmg, x11rb::NONE, x11rb::NONE).map_err(s)?;
-                capture(&mut run, &mut seen, "damage")?;
+                capture(&mut run, &mut seen, "damage", pressed)?;
             }
             Event::PropertyNotify(p) if p.window == client && p.atom == opacity => {
-                capture(&mut run, &mut seen, "opacity change")?;
+                capture(&mut run, &mut seen, "opacity change", pressed)?;
             }
             _ => {}
         }
@@ -204,11 +283,13 @@ pub fn watch(
     // The standard every visible capture is held to: the reference, or the final frame.
     let standard = match expect {
         Expect::Exact(reference) => Some(reference.clone()),
-        Expect::Close { .. } => seen.last().map(|(img, _)| img.clone()),
+        Expect::Close { .. } => seen.iter().rev().find(|c| !c.2).map(|(img, _, _)| img.clone()),
     };
     if let Some(standard) = standard {
-        for (img, when) in &seen {
-            if *img != standard && run.violations.len() < 8 {
+        for (img, when, after) in &seen {
+            // After the key, the new reference is allowed too; nothing else ever is.
+            let allowed = *img == standard || (*after && then.is_some_and(|t| img == t.reference));
+            if !allowed && run.violations.len() < 8 {
                 run.violations.push(format!(
                     "{when}: the visible client area ({}x{}) differs from {} ({}x{}) in {} pixels",
                     img.width,
@@ -223,11 +304,18 @@ pub fn watch(
     }
     if !run.reached_reference {
         let detail = match (expect, seen.last()) {
-            (Expect::Close { reference, .. }, Some((last, _))) => mean_milli(last, reference)
+            (Expect::Close { reference, .. }, Some((last, _, _))) => mean_milli(last, reference)
                 .map_or(" (sizes differ)".to_owned(), |m| format!(" (mean difference {m}/1000)")),
             _ => String::new(),
         };
         run.violations.push(format!("the reference image was never shown{detail}"));
+    }
+    if let Some(t) = then {
+        if !pressed {
+            run.violations.push("the key was never pressed (the first frame never settled)".into());
+        } else if !seen.iter().any(|(img, _, after)| *after && img == t.reference) {
+            run.violations.push("the image after the key was never shown".into());
+        }
     }
     Ok(run)
 }

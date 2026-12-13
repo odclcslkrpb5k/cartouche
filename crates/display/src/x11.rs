@@ -144,8 +144,11 @@ pub struct Extents {
 /// What the user asked for through the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiEvent {
-    /// `q`, `w`, Ctrl+Q, Ctrl+W, or the window manager's close (docs/plan.md §4.5).
+    /// The window manager's close (`WM_DELETE_WINDOW`).
     Close,
+    /// A key, as its keysym with Shift and Lock applied (ICCCM's selection: `R` with Shift, `r`
+    /// without), and whether Ctrl was held. The app decides what each means (docs/plan.md §4.5).
+    Key { keysym: u32, ctrl: bool },
 }
 
 /// A connection, with what the startup batch learnt about the screen.
@@ -187,9 +190,20 @@ impl Pending {
 pub struct Shown {
     window: u32,
     pixmap: u32,
+    segment: u32,
     size: Size,
     /// The presented frame: kept alive while the server may read it (Expose repaints).
     presented: Option<FrameMemory>,
+    /// A frame being rendered for the next present: its pixmap and segment.
+    staged: Option<(u32, u32)>,
+}
+
+impl Shown {
+    /// The window's size, as last planned.
+    #[must_use]
+    pub fn size(&self) -> Size {
+        self.size
+    }
 }
 
 impl Display {
@@ -492,7 +506,7 @@ impl Display {
             self.conn.map_window(window)?;
         }
         self.conn.flush()?;
-        Ok((Shown { window, pixmap, size, presented: None }, memory))
+        Ok((Shown { window, pixmap, segment, size, presented: None, staged: None }, memory))
     }
 
     /// Puts the first frame on screen: its pixmap becomes the window's background, so the
@@ -519,6 +533,62 @@ impl Display {
             self.conn.map_window(shown.window)?;
         }
         self.conn.flush()?;
+        shown.presented = Some(frame);
+        Ok(())
+    }
+
+    /// A fresh frame of the shown window's size, for the next [`Display::present`]: its own memfd,
+    /// segment and pixmap, so nothing the server or compositor may still read is ever written
+    /// (docs/plan.md §4.2; Eliminate: a new buffer each time instead of reuse rules). A frame
+    /// staged earlier and never presented is released first.
+    ///
+    /// # Errors
+    /// The shared segment cannot be made or attached, or the connection fails.
+    pub fn stage(&mut self, shown: &mut Shown) -> Result<FrameMemory, DisplayError> {
+        if let Some((pixmap, segment)) = shown.staged.take() {
+            self.conn.free_pixmap(pixmap)?;
+            self.conn.shm_detach(segment)?;
+        }
+        let size = shown.size;
+        let len = usize::try_from(size.pixels())
+            .ok()
+            .and_then(|p| p.checked_mul(4))
+            .ok_or(DisplayError::FrameSize { expected: usize::MAX, actual: 0 })?;
+        let (memory, fd) = FrameMemory::new(len)?;
+        let segment = self.conn.generate_id()?;
+        self.conn.shm_attach_fd(segment, fd, false)?;
+        let pixmap = self.conn.generate_id()?;
+        let (w16, h16) = (
+            u16::try_from(size.width()).map_err(|_e| DisplayError::BadSetup)?,
+            u16::try_from(size.height()).map_err(|_e| DisplayError::BadSetup)?,
+        );
+        self.conn.shm_create_pixmap(pixmap, shown.window, w16, h16, self.depth, segment, 0)?;
+        shown.staged = Some((pixmap, segment));
+        Ok(memory)
+    }
+
+    /// Shows a frame made by [`Display::stage`], whole: it becomes the window's background and
+    /// is painted in one `ClearArea`, then the frame it replaces is released. The caller sets
+    /// any new title first, so a picture never shows under a title about to change.
+    ///
+    /// # Errors
+    /// [`DisplayError::FrameSize`] if `frame` is not this window's size or nothing was staged
+    /// (nothing is shown); or the connection fails.
+    pub fn present(&mut self, shown: &mut Shown, frame: FrameMemory) -> Result<(), DisplayError> {
+        let expected = usize::try_from(shown.size.pixels()).unwrap_or(usize::MAX).saturating_mul(4);
+        let Some((pixmap, segment)) = shown.staged.take().filter(|_| frame.len() == expected)
+        else {
+            return Err(DisplayError::FrameSize { expected, actual: frame.len() });
+        };
+        let background = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
+        self.conn.change_window_attributes(shown.window, &background)?;
+        self.conn.clear_area(false, shown.window, 0, 0, 0, 0)?;
+        // The old pixmap is no longer the background; the server keeps what it needs.
+        self.conn.free_pixmap(shown.pixmap)?;
+        self.conn.shm_detach(shown.segment)?;
+        self.conn.flush()?;
+        shown.pixmap = pixmap;
+        shown.segment = segment;
         shown.presented = Some(frame);
         Ok(())
     }
@@ -571,10 +641,11 @@ impl Display {
         loop {
             let event = self.conn.wait_for_event()?;
             if let Event::KeyPress(k) = event {
-                let keysym = self.keysym(k.detail)?;
-                // q, w, Q, W, with or without Ctrl (docs/plan.md §4.5).
-                if matches!(keysym, 0x71 | 0x77 | 0x51 | 0x57) {
-                    return Ok(UiEvent::Close);
+                let state = u16::from(k.state);
+                let (shift, lock, ctrl) = (state & 1 != 0, state & 2 != 0, state & 4 != 0);
+                let keysym = self.keysym(k.detail, shift, lock)?;
+                if keysym != 0 {
+                    return Ok(UiEvent::Key { keysym, ctrl });
                 }
             } else if let Event::ClientMessage(c) = event {
                 if c.window == shown.window
@@ -590,7 +661,12 @@ impl Display {
         }
     }
 
-    fn keysym(&mut self, keycode: Keycode) -> Result<Keysym, DisplayError> {
+    fn keysym(
+        &mut self,
+        keycode: Keycode,
+        shift: bool,
+        lock: bool,
+    ) -> Result<Keysym, DisplayError> {
         if self.keymap.is_none() {
             let setup = self.conn.setup();
             let (min, max) = (setup.min_keycode, setup.max_keycode);
@@ -599,7 +675,7 @@ impl Display {
             self.keymap =
                 Some(Keymap { min, per: reply.keysyms_per_keycode, keysyms: reply.keysyms });
         }
-        Ok(self.keymap.as_ref().map_or(0, |m| m.unshifted(keycode)))
+        Ok(self.keymap.as_ref().map_or(0, |m| m.select(keycode, shift, lock)))
     }
 }
 
@@ -611,11 +687,26 @@ struct Keymap {
 }
 
 impl Keymap {
-    /// The first (unshifted) keysym of `keycode`; 0 (`NoSymbol`) if there is none.
-    fn unshifted(&self, keycode: Keycode) -> Keysym {
+    /// The keysym of `keycode` under ICCCM's rules for group 1: the second keysym with Shift
+    /// (the first if there is no second), and Lock (or Shift) upper-casing a Latin letter that
+    /// has no shifted keysym of its own. 0 (`NoSymbol`) if there is none.
+    fn select(&self, keycode: Keycode, shift: bool, lock: bool) -> Keysym {
         let index =
             usize::from(keycode.saturating_sub(self.min)).saturating_mul(usize::from(self.per));
-        self.keysyms.get(index).copied().unwrap_or(0)
+        let first = self.keysyms.get(index).copied().unwrap_or(0);
+        let second = self
+            .keysyms
+            .get(index.saturating_add(1))
+            .copied()
+            .filter(|_| self.per >= 2)
+            .unwrap_or(0);
+        let lower = u32::from(b'a')..=u32::from(b'z');
+        let upper = |k: Keysym| if lower.contains(&k) { k.saturating_sub(32) } else { k };
+        match (shift, lock, second) {
+            (true, _, 0) | (false, true, _) => upper(first),
+            (true, _, s) => s,
+            (false, false, _) => first,
+        }
     }
 }
 
@@ -645,6 +736,19 @@ fn wait_readable(conn: &RustConnection, timeout: Duration) -> Result<(), Display
 #[cfg(test)]
 mod tests {
     use super::work_area_of;
+
+    #[test]
+    fn keysyms_follow_shift_and_lock() {
+        use super::Keymap;
+        // Keycode 10: r / R; keycode 11: only "1" (no shifted keysym); keycode 12: only "q".
+        let map = Keymap { min: 10, per: 2, keysyms: vec![0x72, 0x52, 0x31, 0, 0x71, 0] };
+        assert_eq!(map.select(10, false, false), 0x72);
+        assert_eq!(map.select(10, true, false), 0x52, "Shift picks the second keysym");
+        assert_eq!(map.select(10, false, true), 0x52, "Lock upper-cases a letter");
+        assert_eq!(map.select(11, true, false), 0x31, "no second keysym: the first, not a letter");
+        assert_eq!(map.select(12, true, false), 0x51, "no second keysym: a letter is upper-cased");
+        assert_eq!(map.select(99, false, false), 0, "an unmapped keycode is NoSymbol");
+    }
 
     #[test]
     fn the_current_desktops_work_area_is_used() {

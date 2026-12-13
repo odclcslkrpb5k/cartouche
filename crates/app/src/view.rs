@@ -9,10 +9,11 @@
 use crate::config::{Config, ConfigError};
 use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
 use crate::helper::Helper;
+use crate::keys::{self, Action};
 use crate::title;
 use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
-use cartouche_format::Size;
-use cartouche_pipeline::{Plan, plan};
+use cartouche_format::{Orientation, Size};
+use cartouche_pipeline::{Plan, fit, plan};
 use std::fmt;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -85,10 +86,13 @@ impl Decoder {
             if probed_tx.send(answer).is_err() {
                 return;
             }
-            if let Ok(mut job) = job_rx.recv() {
-                let outcome = render(&loaded, &job.params, &mut job.frame);
-                // A failed send means the main thread is gone, and nothing is left to tell.
-                if done_tx.send(Done { frame: job.frame, outcome }).is_err() {}
+            let mut loaded = loaded;
+            // Every render request until the main thread hangs up, as the helper serves them.
+            while let Ok(mut job) = job_rx.recv() {
+                let outcome = render(&mut loaded, &job.params, &mut job.frame);
+                if done_tx.send(Done { frame: job.frame, outcome }).is_err() {
+                    return;
+                }
             }
         }));
         Self::Thread { probed, job, done }
@@ -111,33 +115,33 @@ impl Decoder {
     }
 
     /// Renders into `frame` and gives it back. Whatever went wrong, the frame returned is safe to
-    /// present: nothing writes to it any more, and on failure it is the background. A helper that
-    /// rendered successfully comes back too, to be reaped after the present.
+    /// present: nothing writes to it any more, and on failure it is the error frame. The decoder
+    /// stays for later renders (a flip, a rotation, a resize) unless it failed: a helper that
+    /// failed is killed and reaped here, before its frame is overwritten, and later renders fail.
     fn render(
-        self,
+        &mut self,
         params: JobParams,
         mut frame: FrameMemory,
-    ) -> Result<(FrameMemory, Outcome, Option<Helper>), ViewError> {
+    ) -> Result<(FrameMemory, Outcome), ViewError> {
         let (layout, margin, window) = (params.layout, params.margin, params.plan.window);
-        let mut finished = None;
-        let outcome = match self {
+        let outcome = match std::mem::replace(self, Self::Failed) {
             Self::Helper(h) => match h.render(&params, &frame) {
                 Ok((outcome, helper)) => {
-                    // A helper that reports failure is reaped before its frame is overwritten.
                     if outcome.failed.is_none() {
-                        finished = Some(helper);
+                        *self = Self::Helper(helper);
                     }
                     outcome
                 }
                 Err(f) => Outcome { failed: Some(f.reason().into()), ..Outcome::default() },
             },
-            Self::Thread { job, done, .. } => {
+            Self::Thread { probed, job, done } => {
                 job.send(Job { params, frame }).map_err(|_e| ViewError::Worker)?;
                 let d = done.recv().map_err(|_e| ViewError::Worker)?;
                 frame = d.frame;
+                *self = Self::Thread { probed, job, done };
                 d.outcome
             }
-            // The probe's failure is already the title; the frame is only the background.
+            // The probe's failure is already the title; the frame is only the error frame.
             Self::Failed => {
                 crate::logo::render(layout, margin, window, frame.bytes_mut());
                 Outcome::default()
@@ -146,7 +150,7 @@ impl Decoder {
         if outcome.failed.is_some() {
             crate::logo::render(layout, margin, window, frame.bytes_mut());
         }
-        Ok((frame, outcome, finished))
+        Ok((frame, outcome))
     }
 }
 
@@ -248,6 +252,10 @@ pub(crate) fn show(
     let probed = decoder.probed();
     timeline.mark("probed");
     let area = display.client_area(&pending).ok_or(ViewError::NoRoom)?;
+    let probed_image = match &probed {
+        Probed::Image { shown } => Some(*shown),
+        Probed::Failed(_) => None,
+    };
     let (planned, mut caption, probe_failed) = match probed {
         Probed::Image { shown } => {
             let p = plan(shown, area, config.min);
@@ -269,9 +277,11 @@ pub(crate) fn show(
         plan: planned,
         layout: display.layout(),
         margin: config.background,
-        transparency: config.transparency,
+        transparency: config.transparency.clone(),
+        view: Orientation::Identity,
     };
-    let (frame, outcome, finished) = decoder.render(params, frame)?;
+    let (frame, outcome) = decoder.render(params, frame)?;
+    let note = outcome.note.clone();
     timeline.mark("rendered");
     timeline.phases = outcome.micros;
     // The title is final before the frame is shown, so the window never shows a picture under a
@@ -283,15 +293,106 @@ pub(crate) fn show(
     }
     display.present_first(&mut shown, frame)?;
     timeline.mark("presented");
-    // It said it was done and exits by itself; reaped now, off the critical path.
-    drop(finished);
     if let Some(line) = timeline.line() {
         // Measurement output; nothing to do if stdout is gone.
         if crate::output::out(&line).is_err() {}
     }
-    // Close is the only request until M4 adds the view keys.
-    let UiEvent::Close = display.next_event(&shown)?;
-    Ok(())
+    let image = match probed_image {
+        Some(shown_size) if !matches!(decoder, Decoder::Failed) => Some(shown_size),
+        _ => None,
+    };
+    let mut session =
+        Session { name, image, view: Orientation::Identity, config, config_error, note };
+    session.run(&mut display, &mut shown, &mut decoder)
+}
+
+/// The window after its first frame: what the keys change (docs/plan.md §4.5).
+struct Session {
+    name: String,
+    /// The image's size as the file shows it (EXIF applied); `None` for an error window.
+    image: Option<Size>,
+    /// The view transform from `m`, `v`, `r` and `R`.
+    view: Orientation,
+    config: Config,
+    config_error: Option<ConfigError>,
+    /// The underlay's note, if any, kept in the title.
+    note: Option<String>,
+}
+
+impl Session {
+    /// Handles events until the window is closed.
+    fn run(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+    ) -> Result<(), ViewError> {
+        loop {
+            let action = match display.next_event(shown)? {
+                UiEvent::Close => Some(Action::Close),
+                UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
+            };
+            match action {
+                Some(Action::Close) => return Ok(()),
+                Some(Action::View(key)) => {
+                    self.reshow(display, shown, decoder, key.apply(self.view))?;
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Renders and shows the image with `view` in the unchanged window. The old frame stays until
+    /// the new one is whole (goal 2); a render that fails keeps it, and the title says why.
+    fn reshow(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        view: Orientation,
+    ) -> Result<(), ViewError> {
+        let Some(image) = self.image else { return Ok(()) };
+        let window = shown.size();
+        let displayed = view.display_size(image);
+        let plan = Plan { window, image: fit(displayed, window) };
+        let params = JobParams {
+            plan,
+            layout: display.layout(),
+            margin: self.config.background,
+            transparency: self.config.transparency.clone(),
+            view,
+        };
+        let frame = display.stage(shown)?;
+        let (frame, outcome) = decoder.render(params, frame)?;
+        if let Some(reason) = outcome.failed {
+            // The old frame stays; the staged one is released by the next stage.
+            drop(frame);
+            self.image = None;
+            display
+                .retitle(shown, &format!("{} — {reason}", self.caption(displayed, plan.image)))?;
+            return Ok(());
+        }
+        self.view = view;
+        display.retitle(shown, &self.caption(displayed, plan.image))?;
+        display.present(shown, frame)?;
+        Ok(())
+    }
+
+    /// The title for the image `displayed` (its full size as now turned) shown at `drawn`.
+    fn caption(&self, displayed: Size, drawn: Size) -> String {
+        let mut caption = title::for_image(&self.name, displayed, drawn);
+        for extra in [
+            title::view(self.view),
+            self.note.clone(),
+            self.config_error.map(|e| format!("config error: {e}")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            caption = format!("{caption} — {extra}");
+        }
+        caption
+    }
 }
 
 /// The title once rendering is over, if it differs from the planned `caption`.
@@ -309,7 +410,7 @@ mod tests {
     use crate::decode::{JobParams, Probed};
     use crate::helper::Helper;
     use cartouche_display::FrameMemory;
-    use cartouche_format::{PixelLayout, Size};
+    use cartouche_format::{Orientation, PixelLayout, Size};
     use cartouche_pipeline::Plan;
     use std::process::Command;
 
@@ -333,6 +434,7 @@ mod tests {
             layout: PixelLayout::Bgrx,
             margin: [1, 2, 3],
             transparency: Transparency::Checker,
+            view: Orientation::Identity,
         }
     }
 
@@ -347,8 +449,8 @@ mod tests {
         assert!(matches!(d.probed(), Probed::Failed(_)));
         assert!(matches!(d, Decoder::Failed), "the helper is gone after a failed probe");
         let started = std::time::Instant::now();
-        let (mut frame, outcome, finished) = d.render(params(), garbage_frame()).unwrap();
-        assert!(finished.is_none(), "no helper outlives a failure");
+        let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();
+        assert!(matches!(d, Decoder::Failed), "no helper outlives a failure");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert!(outcome.failed.is_none(), "the probe's failure is already the title");
         assert!(is_background(&mut frame));
@@ -361,8 +463,8 @@ mod tests {
             "printf '\\011\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000' >&0; exit 0",
         );
         assert!(matches!(d.probed(), Probed::Image { .. }));
-        let (mut frame, outcome, finished) = d.render(params(), garbage_frame()).unwrap();
-        assert!(finished.is_none(), "no helper outlives a failure");
+        let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();
+        assert!(matches!(d, Decoder::Failed), "no helper outlives a failure");
         assert_eq!(outcome.failed.as_deref(), Some("the decoder crashed"));
         assert!(is_background(&mut frame));
     }

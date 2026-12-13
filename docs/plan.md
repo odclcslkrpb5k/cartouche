@@ -841,6 +841,15 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   (the font scan's share once it overlaps the map).
 - **M4: window behaviour.** Tiling with `t` (§4.5). Resize per the owner's decision, pre-staged fullscreen, zoom and pan
   with the pyramid, title state, keyboard.
+  **M4a (2026-12-13): the view keys.** The decode helper stays alive after the first frame as
+  the image's renderer (a session, not one exchange): the viewer sends a new plan, view
+  transform and frame, and the helper renders from its cached raster, decoding again only when
+  the cache does not cover the new target. Everything that touches the file stays in the
+  helper. Every later present uses a fresh SHM frame (no buffer reuse to get wrong), the title
+  is set before it, and a failed re-render keeps the old frame with the reason in the title.
+  `m`, `v`, `r`, `R` compose with EXIF; the title says the transform (`flipped V, rotated
+  90°`). xtest presses `r` and checks every capture is the upright frame or the turned one,
+  whole, on both startup paths.
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,

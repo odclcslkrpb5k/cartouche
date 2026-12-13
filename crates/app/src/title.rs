@@ -1,6 +1,6 @@
 //! The window title, which carries all of Cartouche's state (docs/plan.md §4.6).
 
-use cartouche_format::Size;
+use cartouche_format::{Orientation, Size};
 use std::ffi::OsStr;
 
 /// The file's name as text, with control characters and bidirectional overrides replaced, so a
@@ -23,6 +23,29 @@ fn invisible(c: char) -> bool {
         | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
 }
 
+/// The view transform in words, for the title (docs/plan.md §4.5): `rotated 90°`, `flipped H`,
+/// `flipped V, rotated 90°`; `None` for none. A flip is applied first, then the turn; of the two
+/// ways to say a flipped view, the one with the smaller turn is used.
+pub(crate) fn view(view: Orientation) -> Option<String> {
+    use Orientation::{FlipHorizontal, FlipVertical, Identity, Rotate90, Rotate180, Rotate270};
+    // Turns from the smallest (a quarter either way before a half); no flip before a flip.
+    let turns = [
+        (Identity, ""),
+        (Rotate90, "rotated 90°"),
+        (Rotate270, "rotated 270°"),
+        (Rotate180, "rotated 180°"),
+    ];
+    let flips = [(Identity, ""), (FlipHorizontal, "flipped H"), (FlipVertical, "flipped V")];
+    if view == Identity {
+        return None;
+    }
+    turns.iter().find_map(|&(turn, degrees)| {
+        flips.iter().find(|&&(flip, _)| flip.then(turn) == view).map(|&(_, flipped)| {
+            [flipped, degrees].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ")
+        })
+    })
+}
+
 /// `name — 4032×3024 — 37%`: the image's own size and the zoom it is shown at.
 pub(crate) fn for_image(name: &str, image: Size, shown: Size) -> String {
     let percent = u64::from(shown.width())
@@ -43,6 +66,24 @@ mod tests {
     use super::{display_name, for_error, for_image};
     use cartouche_format::Size;
     use std::ffi::OsStr;
+
+    #[test]
+    fn every_view_transform_has_words_and_the_shortest_are_used() {
+        use super::view;
+        use cartouche_format::Orientation;
+        assert_eq!(view(Orientation::Identity), None);
+        assert_eq!(view(Orientation::Rotate90).as_deref(), Some("rotated 90°"));
+        assert_eq!(view(Orientation::Rotate180).as_deref(), Some("rotated 180°"));
+        assert_eq!(view(Orientation::FlipHorizontal).as_deref(), Some("flipped H"));
+        assert_eq!(view(Orientation::FlipVertical).as_deref(), Some("flipped V"), "not H and 180°");
+        for o in Orientation::ALL {
+            let words = view(o);
+            assert_eq!(words.is_none(), o == Orientation::Identity, "{o:?}");
+        }
+        // The flip comes first in the words, as it is applied first.
+        let flipped_then_turned = Orientation::FlipHorizontal.then(Orientation::Rotate90);
+        assert_eq!(view(flipped_then_turned).as_deref(), Some("flipped H, rotated 90°"));
+    }
 
     #[test]
     fn names_cannot_spoof_the_title() {

@@ -4,7 +4,9 @@
 
 use crate::config::Transparency;
 use cartouche_display::FrameMemory;
-use cartouche_format::{Channels, Format, ImageInfo, Limits, PixelLayout, Size};
+use cartouche_format::{
+    Channels, Format, ImageInfo, Limits, Orientation, PixelLayout, Raster, Size,
+};
 use cartouche_pipeline::{
     Backdrop, Plan, Underlay, contain, render_image, render_pattern, stored_target,
 };
@@ -35,6 +37,9 @@ pub(crate) struct JobParams {
     pub(crate) layout: PixelLayout,
     pub(crate) margin: [u8; 3],
     pub(crate) transparency: Transparency,
+    /// The view transform from the keys (`m`, `v`, `r`, `R`), applied after the file's own
+    /// orientation (docs/plan.md §4.5).
+    pub(crate) view: Orientation,
 }
 
 /// The second answer: the error that replaced the image, if any, and a note for the title.
@@ -49,7 +54,16 @@ pub(crate) struct Outcome {
 
 /// Everything held between probe and render.
 pub(crate) enum Loaded {
-    Image { format: &'static dyn Format, data: Vec<u8>, info: ImageInfo },
+    Image {
+        format: &'static dyn Format,
+        data: Vec<u8>,
+        info: ImageInfo,
+        /// The last decoded raster (stored axes): a later render reuses it when it covers the new
+        /// target, so a flip or rotation re-renders without decoding again (docs/plan.md §4.5).
+        cache: Option<Raster>,
+        /// The transparency underlay, once resolved, and why it fell back if it did.
+        under: Option<(Underlay, Option<String>)>,
+    },
     Pattern,
     Failed,
 }
@@ -113,7 +127,8 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
             match contain(|| format.probe(&data, Limits::default())) {
                 Ok(Ok(info)) => {
                     let shown = info.display_size();
-                    (Loaded::Image { format, data, info }, Probed::Image { shown })
+                    let image = Loaded::Image { format, data, info, cache: None, under: None };
+                    (image, Probed::Image { shown })
                 }
                 Ok(Err(e)) => (Loaded::Failed, Probed::Failed(e.to_string())),
                 Err(panicked) => (Loaded::Failed, Probed::Failed(panicked.to_string())),
@@ -166,7 +181,8 @@ impl FrameSlot for FrameMemory {
 const NO_FRAME: &str = "the frame could not be mapped";
 
 /// Renders the frame for `params` into the frame `slot` gives.
-pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSlot) -> Outcome {
+pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn FrameSlot) -> Outcome {
+    let failed_load = matches!(loaded, Loaded::Failed);
     let mut note = None;
     let mut micros = [0u32; 4];
     let rendered = contain(|| match loaded {
@@ -178,26 +194,38 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
             micros[3] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
             drawn.map_err(|e| e.to_string())
         }
-        Loaded::Image { format, data, info } => {
-            let hint = stored_target(params.plan.image, info.orientation);
-            let start = std::time::Instant::now();
-            let raster =
-                format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
-            micros[0] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
+        Loaded::Image { format, data, info, cache, under } => {
+            let orientation = info.orientation.then(params.view);
+            let hint = stored_target(params.plan.image, orientation);
+            let (sw, sh) = (info.stored.width(), info.stored.height());
+            let covers = |r: &Raster| {
+                r.size.width() >= hint.width().min(sw) && r.size.height() >= hint.height().min(sh)
+            };
+            let raster = match cache.take() {
+                Some(r) if covers(&r) => r,
+                _ => {
+                    let start = std::time::Instant::now();
+                    let r = format
+                        .decode(data, info, hint, Limits::default())
+                        .map_err(|e| e.to_string())?;
+                    micros[0] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
+                    r
+                }
+            };
             // The underlay is only resolved (an image only read) when something shows through.
-            let under = if raster.channels == Channels::Rgba {
-                let (under, why) = underlay(&params.transparency);
-                note = why;
-                under
+            let underlay_now = if raster.channels == Channels::Rgba {
+                let (u, why) = under.get_or_insert_with(|| underlay(&params.transparency));
+                note.clone_from(why);
+                u.clone()
             } else {
                 Underlay::Checker
             };
-            let backdrop = Backdrop { margin: params.margin, underlay: under };
+            let backdrop = Backdrop { margin: params.margin, underlay: underlay_now };
             let frame = slot.frame().ok_or(NO_FRAME)?;
-            render_image(
+            let drawn = render_image(
                 &raster,
                 info.icc.as_deref(),
-                info.orientation,
+                orientation,
                 params.plan,
                 params.layout,
                 &backdrop,
@@ -207,7 +235,9 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
                 let [resample, colour, write] = rendered.micros;
                 micros[1..].copy_from_slice(&[resample, colour, write]);
             })
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+            *cache = Some(raster);
+            drawn
         }
         Loaded::Failed => Ok(()),
     });
@@ -216,7 +246,7 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
         Ok(Err(reason)) => Some(reason),
         Err(panicked) => Some(panicked.to_string()),
     };
-    if (failed.is_some() || matches!(loaded, Loaded::Failed))
+    if (failed.is_some() || failed_load)
         && let Some(frame) = slot.frame()
     {
         crate::logo::render(params.layout, params.margin, params.plan.window, frame.bytes_mut());
@@ -227,6 +257,7 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
 #[cfg(test)]
 mod tests {
     use super::read_limited;
+    use cartouche_format::Orientation;
     use std::path::Path;
 
     #[test]
@@ -238,17 +269,18 @@ mod tests {
         use cartouche_pipeline::Plan;
         let svg = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/edge/with-text.svg");
-        let (loaded, probed) = load(&Source::File(svg));
+        let (mut loaded, probed) = load(&Source::File(svg));
         let super::Probed::Image { shown } = probed else { panic!("the SVG probes") };
         let params = JobParams {
             plan: Plan { window: shown, image: shown },
             layout: PixelLayout::Bgrx,
             margin: [0, 0, 0],
             transparency: Transparency::Checker,
+            view: Orientation::Identity,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
-        let outcome = render(&loaded, &params, &mut frame);
+        let outcome = render(&mut loaded, &params, &mut frame);
         assert_eq!((outcome.failed, outcome.note), (None, None));
         // White ground, black text: some pixels are dark.
         let dark = frame.bytes_mut().as_chunks::<4>().0.iter().filter(|p| p[1] < 64).count();
@@ -264,17 +296,18 @@ mod tests {
         use cartouche_pipeline::Plan;
         let png =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/rgb8.png");
-        let (loaded, probed) = load(&Source::File(png));
+        let (mut loaded, probed) = load(&Source::File(png));
         let super::Probed::Image { shown } = probed else { panic!("the fixture probes") };
         let params = JobParams {
             plan: Plan { window: shown, image: shown },
             layout: PixelLayout::Bgrx,
             margin: [0, 0, 0],
             transparency: Transparency::Image("/nonexistent/tile.png".into()),
+            view: Orientation::Identity,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
-        let outcome = render(&loaded, &params, &mut frame);
+        let outcome = render(&mut loaded, &params, &mut frame);
         assert_eq!(outcome, super::Outcome { micros: outcome.micros, ..super::Outcome::default() });
     }
 
@@ -325,10 +358,11 @@ mod tests {
             layout: PixelLayout::Bgrx,
             margin: [1, 2, 3],
             transparency: Transparency::Checker,
+            view: Orientation::Identity,
         };
         let (mut frame, _fd) = FrameMemory::new(4 * 2 * 4).unwrap();
         frame.bytes_mut().fill(0xab);
-        let outcome = render(&Loaded::Failed, &params, &mut frame);
+        let outcome = render(&mut Loaded::Failed, &params, &mut frame);
         assert_eq!(outcome.failed, None, "the probe already said why");
         assert!(frame.bytes_mut().chunks(4).all(|px| px == [3, 2, 1, 0xff]));
     }

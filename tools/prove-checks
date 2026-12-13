@@ -242,6 +242,18 @@ plant_error_logo_missing() {
     crates/pipeline/src/pattern.rs
 }
 
+# M4: r turns the wrong way (and the unit test's own expectation is planted to match, so only
+# the pixel probe's independent reference can catch it).
+plant_rotate_wrong_way() {
+  sed -i 's/^            Self::RotateClockwise => view.rotate_cw(),$/            Self::RotateClockwise => view.rotate_cw().rotate_cw().rotate_cw(),/' crates/app/src/keys.rs
+  sed -i 's/        assert_eq!(view(0x72), Some(Orientation::Rotate90), "r");/        assert_eq!(view(0x72), Some(Orientation::Rotate270), "r");/' crates/app/src/keys.rs
+}
+
+# M4: a view key re-renders but the new frame is never presented.
+plant_view_never_presented() {
+  sed -i 's/^        display.present(shown, frame)?;$/        drop(frame);/' crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -382,6 +394,8 @@ plants=(
   "svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype"
   "svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused"
   "error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits"
+  "rotate_wrong_way|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
+  "view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the key was never shown"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"
