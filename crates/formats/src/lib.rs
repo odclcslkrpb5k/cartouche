@@ -79,6 +79,35 @@ mod tests {
     }
 
     #[test]
+    fn every_format_lists_its_mime_types() {
+        // The desktop file is generated from these (M7): a change here is a change there.
+        let listed: Vec<(&str, &[&str])> = ALL.iter().map(|f| (f.name(), f.mime_types())).collect();
+        let want: &[(&str, &[&str])] = &[
+            ("png", &["image/png", "image/apng"]),
+            ("jpeg", &["image/jpeg"]),
+            ("qoi", &["image/qoi", "image/x-qoi"]),
+            ("gif", &["image/gif"]),
+            ("webp", &["image/webp"]),
+            ("tiff", &["image/tiff"]),
+            ("svg", &["image/svg+xml", "image/svg+xml-compressed"]),
+            ("bmp", &["image/bmp", "image/x-bmp", "image/x-ms-bmp"]),
+            ("ico", &["image/vnd.microsoft.icon", "image/x-icon", "image/x-win-bitmap"]),
+            (
+                "pnm",
+                &[
+                    "image/x-portable-anymap",
+                    "image/x-portable-bitmap",
+                    "image/x-portable-graymap",
+                    "image/x-portable-pixmap",
+                    "image/x-portable-arbitrarymap",
+                ],
+            ),
+            ("tga", &["image/x-tga", "image/x-targa"]),
+        ];
+        assert_eq!(listed, want);
+    }
+
+    #[test]
     fn names_are_unique_and_mime_types_listed() {
         let mut names: Vec<_> = ALL.iter().map(|f| f.name()).collect();
         names.sort_unstable();

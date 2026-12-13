@@ -122,13 +122,16 @@ fn to_rgb(
                     .collect(),
             )
         }
-        ColorType::GrayA(8 | 16) => (
+        // Grey with alpha: tiff 0.11 reports two grey samples as Multiband (for compatibility,
+        // its comment says), and GrayA otherwise.
+        ColorType::GrayA(8 | 16) | ColorType::Multiband { bit_depth: 8 | 16, num_samples: 2 } => (
             Channels::Rgba,
             samples
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .flat_map(|&[l, a]| {
+                    let l = if photometric == 0 { !l } else { l };
                     let l = if associated { unpremultiply(l, a) } else { l };
                     [l, l, l, a]
                 })

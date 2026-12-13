@@ -278,6 +278,17 @@ mod tests {
     }
 
     #[test]
+    fn the_side_limit_alone_scales_a_large_declaration() {
+        let wide = b"<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='500'/>";
+        let side_bound = Limits { max_side: 100, max_pixels: 1 << 40, max_bytes: 1 << 20 };
+        assert_eq!(Svg.probe(wide, side_bound).unwrap().stored, Size::new(100, 50).unwrap());
+        let tall = b"<svg xmlns='http://www.w3.org/2000/svg' width='500' height='1000'/>";
+        assert_eq!(Svg.probe(tall, side_bound).unwrap().stored, Size::new(50, 100).unwrap());
+        let zero = b"<svg xmlns='http://www.w3.org/2000/svg' width='0' height='10'/>";
+        assert!(Svg.probe(zero, Limits::default()).is_err());
+    }
+
+    #[test]
     fn text_is_noted_and_svgz_inflates() {
         let with_text = b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><text x='1' y='5'>Hi</text></svg>";
         assert!(has_text(with_text));
@@ -290,6 +301,9 @@ mod tests {
             e.write_all(RED_SQUARE).unwrap();
         }
         assert!(Svg.magic().matches(&gz));
+        // A head cut short mid-stream still sniffs: the inflated part is enough.
+        assert!(Svg.magic().matches(&gz[..gz.len() / 2]));
+        assert!(!Svg.magic().matches(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]));
         assert_eq!(Svg.probe(&gz, Limits::default()).unwrap().stored, Size::new(40, 20).unwrap());
     }
 }

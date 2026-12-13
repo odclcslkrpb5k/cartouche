@@ -392,7 +392,7 @@ plants=(
   "right_margin_unfilled|tests|inside_margins_and_over_the_underlay"
   "srgb_never_skipped|tests|an sRGB profile is skipped"
   "flicker_wrong_background|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference"
-  "transparency_ignored|display (Xvfb flicker gate)|pixel \\(.*\\) run 0: VIOLATION: .* differs from the reference"
+  "transparency_ignored|tests|each_transparency_choice_gives_its_underlay"
   "probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED"
 )
 

@@ -14,17 +14,26 @@ set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
+# Scratch copies (a full build each, three at a time) go on the project's disk: in the
+# container's own temporary space they filled it (M3, "No space left on device").
+export TMPDIR="$PWD/.cache/mutants-tmp"
+mkdir -p "$TMPDIR"
 
 files=("$@")
 if [[ ${#files[@]} -eq 0 ]]; then
   files=(crates/pipeline/src/*.rs crates/metadata/src/*.rs crates/format/src/*.rs
     crates/format-jpeg/src/lib.rs crates/format-png/src/lib.rs crates/display/src/layout.rs
     crates/app/src/helper.rs crates/app/src/config.rs crates/app/src/title.rs
-    crates/app/src/decode.rs)
+    crates/app/src/decode.rs crates/format-qoi/src/lib.rs crates/format-pnm/src/lib.rs
+    crates/format-bmp/src/lib.rs crates/format-tga/src/lib.rs crates/format-ico/src/lib.rs
+    crates/format-gif/src/lib.rs crates/format-webp/src/lib.rs crates/format-tiff/src/lib.rs
+    crates/format-svg/src/lib.rs)
 fi
 args=()
 for f in "${files[@]}"; do args+=(-f "$f"); done
 packages=(cartouche-formats cartouche-format cartouche-format-jpeg cartouche-format-png
+  cartouche-format-qoi cartouche-format-pnm cartouche-format-bmp cartouche-format-tga cartouche-format-ico
+  cartouche-format-gif cartouche-format-webp cartouche-format-tiff cartouche-format-svg
   cartouche-pipeline cartouche-metadata cartouche-display cartouche)
 for p in "${packages[@]}"; do args+=(--test-package "$p"); done
 

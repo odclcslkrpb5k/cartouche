@@ -512,6 +512,67 @@ mod tests {
     }
 
     #[test]
+    fn rle4_absolute_runs_and_the_delta_escape() {
+        let pal = [[0, 0, 0, 0], [255, 255, 255, 0], [0, 0, 255, 0]];
+        // 5x2 RLE4. Row 0: absolute 5 [2,1,2,1,2] (3 bytes, padded to 4), end of line.
+        // Row 1: delta (+2, +0), then 2x index 1 at x 2..3, end of bitmap.
+        let rle4 = [0, 5, 0x21, 0x21, 0x20, 0, 0, 0, 0, 2, 2, 0, 2, 0x11, 0, 1];
+        let (_, px) = decode(&bmp(5, 2, 4, 2, &pal, &rle4)).unwrap();
+        let (red, white, black) = ([255u8, 0, 0], [255u8, 255, 255], [0u8, 0, 0]);
+        // The top row is stored row 1: two skipped pixels stay index 0 (black).
+        assert_eq!(px[..15], [black, black, white, white, black].concat());
+        assert_eq!(px[15..], [red, white, red, white, red].concat());
+    }
+
+    #[test]
+    fn unusual_headers_are_read_or_refused_by_name() {
+        // JPEG or PNG inside a BMP.
+        assert_eq!(
+            decode(&bmp(1, 1, 24, 4, &[], &[0; 4])),
+            Err(FormatError::Unsupported("JPEG or PNG inside a BMP"))
+        );
+        assert_eq!(
+            decode(&bmp(1, 1, 24, 5, &[], &[0; 4])),
+            Err(FormatError::Unsupported("JPEG or PNG inside a BMP"))
+        );
+        // Bit fields wider than 8 bits (a 10-bit red).
+        let mut v = bmp(1, 1, 32, 3, &[], &[]);
+        let masks: Vec<u8> = [0x3ff0_0000u32, 0x000f_fc00, 0x0000_03ff]
+            .iter()
+            .flat_map(|m| m.to_le_bytes())
+            .collect();
+        v.splice(54..54, masks);
+        v[10] = 66;
+        v.extend_from_slice(&[0; 4]);
+        assert_eq!(decode(&v), Err(FormatError::Unsupported("BMP bit fields wider than 8 bits")));
+        // The OS/2 core header (12 bytes) with a 3-byte palette.
+        let mut core = b"BM".to_vec();
+        core.extend_from_slice(&[0; 8]);
+        core.extend_from_slice(&(14u32 + 12 + 6).to_le_bytes());
+        core.extend_from_slice(&12u32.to_le_bytes());
+        core.extend_from_slice(&[2, 0, 1, 0, 1, 0, 1, 0]); // 2x1, 1 plane, 1 bit
+        core.extend_from_slice(&[0, 0, 0, 0, 0, 255]); // black, red (BGR)
+        core.extend_from_slice(&[0b0100_0000, 0, 0, 0]);
+        assert_eq!(decode(&core).unwrap().1, [0, 0, 0, 255, 0, 0]);
+    }
+
+    #[test]
+    fn a_32_bit_icon_with_no_alpha_uses_its_mask_and_odd_widths_index_the_mask() {
+        // 3x1 at 32 bits, every alpha 0: the AND mask decides (0b010: the middle is clear).
+        let mut dib = Vec::new();
+        dib.extend_from_slice(&40u32.to_le_bytes());
+        dib.extend_from_slice(&3i32.to_le_bytes());
+        dib.extend_from_slice(&2i32.to_le_bytes());
+        dib.extend_from_slice(&1u16.to_le_bytes());
+        dib.extend_from_slice(&32u16.to_le_bytes());
+        dib.extend_from_slice(&[0; 24]);
+        dib.extend_from_slice(&[1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
+        dib.extend_from_slice(&[0b0100_0000, 0, 0, 0]);
+        let r = decode_dib(&dib, Limits::default()).unwrap();
+        assert_eq!(r.pixels, [3, 2, 1, 255, 6, 5, 4, 0, 9, 8, 7, 255]);
+    }
+
+    #[test]
     fn icons_take_alpha_or_their_and_mask() {
         // A DIB for a 1x1 icon at 24 bits: height 2 (colours plus mask), mask bit set.
         let mut dib = Vec::new();

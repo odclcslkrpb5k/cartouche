@@ -373,6 +373,28 @@ mod tests {
     }
 
     #[test]
+    fn every_standard_pam_tuple_type() {
+        // BLACKANDWHITE types have MAXVAL 1 (Netpbm's PAM specification).
+        let pam = |tuple: &str, depth: u8, body: &[u8]| {
+            let maxval = if tuple.starts_with("BLACKANDWHITE") { 1 } else { 255 };
+            let mut v = format!(
+                "P7\nWIDTH 1\nHEIGHT 1\nDEPTH {depth}\nMAXVAL {maxval}\nTUPLTYPE {tuple}\nENDHDR\n"
+            )
+            .into_bytes();
+            v.extend_from_slice(body);
+            decode(&v).unwrap()
+        };
+        assert_eq!(
+            pam("BLACKANDWHITE", 1, &[1]),
+            (Channels::Rgb, vec![255, 255, 255]),
+            "1 is white in PAM"
+        );
+        assert_eq!(pam("BLACKANDWHITE_ALPHA", 2, &[0, 1]), (Channels::Rgba, vec![0, 0, 0, 255]));
+        assert_eq!(pam("GRAYSCALE", 1, &[9]), (Channels::Rgb, vec![9, 9, 9]));
+        assert_eq!(pam("RGB", 3, &[1, 2, 3]), (Channels::Rgb, vec![1, 2, 3]));
+    }
+
+    #[test]
     fn short_or_bad_files_are_errors() {
         assert_eq!(decode(b"P6 2 2 255\n\x01\x02"), Err(FormatError::Truncated));
         assert_eq!(decode(b"P2 2 1 255\n7"), Err(FormatError::Truncated));

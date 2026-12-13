@@ -329,6 +329,60 @@ mod tests {
     }
 
     #[test]
+    fn the_header_must_be_consistent_or_the_file_is_not_a_tga() {
+        let valid = |t: u8, bits: u8, map: Option<(u16, u8, &[u8])>, d: u8| {
+            super::header(&tga(t, 1, 1, bits, d, map, &[])).is_ok()
+        };
+        let map: &[u8] = &[0, 0, 0];
+        assert!(valid(1, 8, Some((0, 24, map)), 0), "mapped with a map");
+        assert!(!valid(1, 8, None, 0), "mapped without a map");
+        assert!(!valid(1, 24, Some((0, 24, map)), 0), "mapped with 24-bit indices");
+        assert!(!valid(1, 8, Some((0, 8, &[0])), 0), "an 8-bit colour map");
+        assert!(valid(2, 24, None, 0) && valid(2, 15, None, 0) && valid(2, 32, None, 0));
+        assert!(!valid(2, 8, None, 0), "true colour at 8 bits");
+        assert!(valid(3, 8, None, 0) && valid(3, 16, None, 0));
+        assert!(!valid(3, 24, None, 0), "grey at 24 bits");
+        assert!(!valid(2, 24, None, 0x40), "reserved descriptor bits");
+        assert!(!valid(4, 24, None, 0), "an unknown image type");
+        assert!(
+            valid(9, 8, Some((0, 24, map)), 0) && valid(10, 24, None, 0) && valid(11, 8, None, 0)
+        );
+    }
+
+    #[test]
+    fn fifteen_and_sixteen_bit_pixels_expand_each_channel_exactly() {
+        // 0b0_10000_01000_00100: red 16, green 8, blue 4 of 31 -> (16<<3)|(16>>2) etc.
+        let px = 0b0100_0001_0000_0100u16.to_le_bytes();
+        let (_, rgb) = decode(&tga(2, 1, 1, 15, 0x20, None, &px)).unwrap();
+        assert_eq!(rgb, [132, 66, 33]);
+        // 16 bits with one alpha bit, the bit set: opaque.
+        let set = (0x8000u16 | 0x001f).to_le_bytes();
+        assert_eq!(decode(&tga(2, 1, 1, 16, 0x21, None, &set)).unwrap().1, [0, 0, 255, 255]);
+        // 16 bits without an alpha bit in the descriptor: opaque RGB whatever the top bit.
+        assert_eq!(
+            decode(&tga(2, 1, 1, 16, 0x20, None, &[0x1f, 0x00])).unwrap(),
+            (Channels::Rgb, vec![0, 0, 255])
+        );
+    }
+
+    #[test]
+    fn sixteen_bit_indices_grey_alpha_and_mapped_rle() {
+        // Mapped with 16-bit indices, first entry 300: index 301 is green.
+        let map = [0, 0, 255, 0, 255, 0];
+        let (_, px) =
+            decode(&tga(1, 1, 1, 16, 0x20, Some((300, 24, &map)), &301u16.to_le_bytes())).unwrap();
+        assert_eq!(px, [0, 255, 0]);
+        // Grey with alpha.
+        assert_eq!(
+            decode(&tga(3, 1, 1, 16, 0x28, None, &[100, 50])).unwrap(),
+            (Channels::Rgba, vec![100, 100, 100, 50])
+        );
+        // Mapped RLE: a run of 3 of index 1.
+        let (_, px) = decode(&tga(9, 3, 1, 8, 0x20, Some((0, 24, &map)), &[0x82, 1])).unwrap();
+        assert_eq!(px, [0, 255, 0, 0, 255, 0, 0, 255, 0]);
+    }
+
+    #[test]
     fn only_a_tga_extension_and_a_valid_header_are_accepted() {
         let file = tga(2, 1, 1, 24, 0, None, &[0, 0, 0]);
         assert!(!Tga.magic().matches(&file), "never by content alone");

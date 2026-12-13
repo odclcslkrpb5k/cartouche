@@ -8,3 +8,6 @@ grey.tif 1 64 48 0 0
 grey16.tif 1 64 48 0 0
 orientation6.tif 6 64 48 0 0
 reduced-page-first.tif 1 64 48 0 0
+full-page-first.tif 1 64 48 0 0
+grey-alpha.tif 1 64 48 0 0
+cmyk.tif 1 64 48 0 0

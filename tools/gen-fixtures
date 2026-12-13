@@ -394,6 +394,12 @@ def tiff_fixtures():
         f.write(encode(pal, "TIFF"))
     w.add("orientation6.tif", encode(rgb, "TIFF", tiffinfo={274: 6}), rgb, orientation=6)
     w.add("reduced-page-first.tif", tiff_pages([(pattern(32, 24), 1), (rgb, 0)]), rgb)
+    w.add("full-page-first.tif", tiff_pages([(rgb, 0), (pattern(32, 24), 1)]), rgb)
+    la = rgba.convert("LA")
+    w.add("grey-alpha.tif", encode(la, "TIFF"), la.convert("RGBA"))
+    # CMYK with no black: every naive conversion agrees there (255 - ink).
+    cmy = Image.merge("CMYK", [*[ch.point(lambda v: 255 - v) for ch in rgb.split()], Image.new("L", rgb.size, 0)])
+    w.add("cmyk.tif", encode(cmy, "TIFF"), rgb)
     w.finish()
 
 
