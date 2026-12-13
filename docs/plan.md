@@ -92,7 +92,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PNG and APNG | `png` | |
 | GIF | `gif` | |
 | WebP | `image-webp` | |
-| TIFF | `tiff` | |
+| TIFF | `tiff` (`deflate`, `lzw`) | M3: uncompressed, PackBits, LZW, Deflate; strips and tiles; 8 and 16 bits; the full-resolution page. Refused by name: JPEG compression (it would add zune-jpeg, a second JPEG decoder), palette (tiff 0.11 refuses it), YCbCr, Lab, floating point. `half` is pinned to 2.4.1 to keep zerocopy out |
 | BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
 | SVG | `resvg` / `usvg` | rendered at the target size; fonts loaded only if the SVG has text |
 | Colour | `moxcms` | at the target size only (§4.3) |

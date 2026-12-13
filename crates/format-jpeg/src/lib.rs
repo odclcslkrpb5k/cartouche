@@ -105,17 +105,27 @@ impl Format for Jpeg {
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
         let (mut decoder, _) = header(data)?;
-        // The scale is chosen here, requiring both axes to cover the hint: jpeg-decoder's own
-        // choice accepts a scale when either axis does, which decoded a 4000x3 image at 500x1
-        // for a 1916x1 hint (M2 review). If its answer still falls short, decode at full size.
+        // The scale is chosen here, requiring both axes to cover the hint (M2 review), and it
+        // is requested on the longer axis alone, the other set to u16::MAX: jpeg-decoder takes
+        // the first scale at which *either* axis meets its request, so a request on both axes
+        // let a short axis win (a 1792x1 image decoded at 224x1 for a full-size hint; M3
+        // fuzzing). On the longer axis the scaled sizes strictly increase from 2 pixels up, so
+        // the scale asked for is the scale given; if not (tiny images), decode at full size.
         let (sw, sh) = (info.stored.width(), info.stored.height());
         let eighths = scale_for(sw, sh, hint);
-        let clamp = |v: u32| u16::try_from(v).unwrap_or(u16::MAX).max(1);
-        let (ow, oh) = decoder
-            .scale(clamp(scaled(sw, eighths)), clamp(scaled(sh, eighths)))
-            .map_err(|e| error(&e))?;
+        let request = |e: u32| {
+            let clamp = |v: u32| u16::try_from(v).unwrap_or(u16::MAX).max(1);
+            if sw >= sh {
+                (clamp(scaled(sw, e)), u16::MAX)
+            } else {
+                (u16::MAX, clamp(scaled(sh, e)))
+            }
+        };
+        let (rw, rh) = request(eighths);
+        let (ow, oh) = decoder.scale(rw, rh).map_err(|e| error(&e))?;
         if u32::from(ow) < hint.width().min(sw) || u32::from(oh) < hint.height().min(sh) {
-            decoder.scale(clamp(sw), clamp(sh)).map_err(|e| error(&e))?;
+            let (fw, fh) = request(8);
+            decoder.scale(fw, fh).map_err(|e| error(&e))?;
         }
         let pixels = decoder.decode().map_err(|e| error(&e))?;
         let out = decoder.info().ok_or(FormatError::Corrupt("a JPEG without a frame header"))?;

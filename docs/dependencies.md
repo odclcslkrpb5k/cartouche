@@ -17,6 +17,8 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `moxcms` | `=0.9.3`, default features | ICC profile to sRGB at the target size (`crates/pipeline`) |
 | `gif` | `=0.14.2`, `std` only (no encoder colour quantiser) | GIF decoding (`crates/format-gif`); `#![forbid(unsafe_code)]`; image-rs project |
 | `image-webp` | `=0.2.5`, no default features | WebP decoding, lossy, lossless and animated (`crates/format-webp`); `#![forbid(unsafe_code)]`; image-rs project. Measured: lossy output identical to libwebp 1.5's |
+| `tiff` | `=0.11.3`, `deflate` and `lzw` only | TIFF decoding (`crates/format-tiff`); image-rs project. JPEG compression (it would add zune-jpeg, a second JPEG decoder), fax, WebP and zstd are off |
+| `half` | `=2.4.1`, `std` | a dependency of `tiff`, pinned by us: from 2.5 it pulls in `zerocopy` and its proc macro, which tiff does not need |
 
 They pull in `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
 `miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `weezl` (GIF's LZW,
@@ -68,6 +70,12 @@ Reviewed 2026-12-12 (M1b):
 - `thiserror-impl`: compile-time only (thiserror's derive).
 - `byteorder-lite`: `#![forbid(unsafe_code)]`; the matches are in its documentation (reviewed
   2026-12-13, M3).
+- `tiff`: `bytecast.rs` views slices of plain numbers (`u16`, `f32`, ...) as bytes and back,
+  sound for types where every bit pattern is valid; the other match is in its encoder, which is
+  not used. Reviewed 2026-12-13 (M3).
+- `half`: casts between `[f16]` and `[u16]` (`repr(transparent)`), and F16C intrinsics behind
+  runtime detection. Reached only for 16-bit float TIFFs, which Cartouche refuses before
+  converting. Reviewed 2026-12-13 (M3).
 <!-- reviewed-unsafe: end -->
 
 ### Reviewed: crates with build scripts or proc macros

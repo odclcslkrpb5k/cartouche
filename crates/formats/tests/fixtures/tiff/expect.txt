@@ -1,0 +1,10 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+rgb-raw.tif 1 64 48 0 0
+rgb-lzw.tif 1 64 48 0 0
+rgb-deflate.tif 1 64 48 0 0
+rgb-packbits.tif 1 64 48 0 0
+rgba-lzw.tif 1 64 48 0 0
+grey.tif 1 64 48 0 0
+grey16.tif 1 64 48 0 0
+orientation6.tif 6 64 48 0 0
+reduced-page-first.tif 1 64 48 0 0

@@ -11,12 +11,13 @@ cartouche-format-png 2
 cartouche-format-pnm 4
 cartouche-format-qoi 3
 cartouche-format-tga 4
+cartouche-format-tiff 1
 cartouche-format-webp 1
 cartouche-format::orientation_props 1
 cartouche-formats 3
-cartouche-formats::conformance 8
+cartouche-formats::conformance 10
 cartouche-formats::corpus 1
-cartouche-formats::peak 10
+cartouche-formats::peak 11
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
 cartouche-pipeline 25

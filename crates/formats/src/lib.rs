@@ -15,6 +15,7 @@ pub static ALL: &[&dyn Format] = &[
     &cartouche_format_gif::Gif,
     // Content checks.
     &cartouche_format_webp::Webp,
+    &cartouche_format_tiff::Tiff,
     &cartouche_format_bmp::Bmp,
     &cartouche_format_ico::Ico,
     &cartouche_format_pnm::Pnm,

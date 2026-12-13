@@ -160,9 +160,18 @@ plant_helper_codec_accepts_trailing_bytes() {
 # jpeg-decoder's own either-axis scale choice, as before the M2 review: the conformance suite's
 # one-axis hints must catch it.
 plant_jpeg_either_axis_scale() {
-  sed -i 's/            .scale(clamp(scaled(sw, eighths)), clamp(scaled(sh, eighths)))/            .scale(clamp(hint.width()), clamp(hint.height()))/' crates/format-jpeg/src/lib.rs
+  sed -i 's/^        let (rw, rh) = request(eighths);$/        let (rw, rh) = (u16::try_from(hint.width()).unwrap_or(u16::MAX), u16::try_from(hint.height()).unwrap_or(u16::MAX));/' \
+    crates/format-jpeg/src/lib.rs
   # The full-size fallback disabled too (an output side is never below 1).
   sed -i 's/hint.width().min(sw)/eighths.min(1)/; s/hint.height().min(sh)/eighths.min(1)/' \
+    crates/format-jpeg/src/lib.rs
+  cargo fmt --all
+}
+
+# Both axes requested at the chosen scale: a one-pixel axis lets jpeg-decoder pick 1/8 (M3
+# fuzzing found it).
+plant_jpeg_both_axes_requested() {
+  sed -i 's/^                (clamp(scaled(sw, e)), u16::MAX)$/                (clamp(scaled(sw, e)), clamp(scaled(sh, e)))/' \
     crates/format-jpeg/src/lib.rs
   cargo fmt --all
 }
@@ -209,6 +218,11 @@ plant_gif_canvas_not_grown() {
 plant_webp_riff_only() {
   sed -i 's/head.starts_with(b"RIFF") \&\& head.get(8..12) == Some(b"WEBP".as_slice())/head.starts_with(b"RIFF") || head.get(8..12) == Some(b"WEBP".as_slice())/' \
     crates/format-webp/src/lib.rs
+}
+
+# TIFF: the first page decoded even when it is a reduced-resolution copy.
+plant_tiff_reduced_page_shown() {
+  sed -i 's/^        if kind \& 1 == 0 || !d.more_images() {$/        if kind \& 1 == 0 || d.more_images() {/' crates/format-tiff/src/lib.rs
 }
 
 # --- fuzzing ------------------------------------------------------------------------------
@@ -346,6 +360,8 @@ plants=(
   "ico_ignores_hint|tests|the_smallest_entry_covering_the_hint_wins"
   "gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas"
   "webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff"
+  "tiff_reduced_page_shown|tests|reduced-page-first.tif"
+  "jpeg_both_axes_requested|tests|thin-1792x1.jpg at hint"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

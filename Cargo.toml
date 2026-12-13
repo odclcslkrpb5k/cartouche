@@ -16,6 +16,7 @@ default-members = [
     "crates/format-ico",
     "crates/format-gif",
     "crates/format-webp",
+    "crates/format-tiff",
     "crates/formats",
     "crates/metadata",
     "crates/pipeline",
@@ -42,6 +43,7 @@ cartouche-format-tga = { path = "crates/format-tga" }
 cartouche-format-ico = { path = "crates/format-ico" }
 cartouche-format-gif = { path = "crates/format-gif" }
 cartouche-format-webp = { path = "crates/format-webp" }
+cartouche-format-tiff = { path = "crates/format-tiff" }
 cartouche-formats = { path = "crates/formats" }
 cartouche-metadata = { path = "crates/metadata" }
 cartouche-pipeline = { path = "crates/pipeline" }
@@ -51,6 +53,9 @@ png = { version = "=0.18.1", default-features = false }
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 gif = { version = "=0.14.2", default-features = false, features = ["std"] }
 image-webp = { version = "=0.2.5", default-features = false }
+tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
+# tiff accepts 2.4.1; from 2.5, half needs zerocopy and its proc macro (docs/dependencies.md).
+half = { version = "=2.4.1", default-features = false, features = ["std"] }
 # Resampling (SIMD, unsafe inside: reviewed in docs/dependencies.md) and colour management.
 fast_image_resize = { version = "=6.2.0", default-features = false, features = ["std"] }
 moxcms = { version = "=0.9.3" }

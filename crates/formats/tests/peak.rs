@@ -148,3 +148,10 @@ fn webp_decode_peak_stays_within_its_ceiling() {
     let per = peak_per_pixel("large.webp");
     assert!(per <= 5, "{per} bytes a pixel");
 }
+
+#[test]
+fn tiff_decode_peak_stays_within_its_ceiling() {
+    // Measured 3: the 8-bit RGB the crate decodes into, used as the raster itself (M3).
+    let per = peak_per_pixel("large.tif");
+    assert!(per <= 4, "{per} bytes a pixel");
+}

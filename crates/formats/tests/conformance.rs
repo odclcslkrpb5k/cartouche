@@ -290,3 +290,41 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn a_palette_tiff_is_refused_by_name() {
+    // tiff 0.11 does not decode palette images; the title must say so, not "corrupt".
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refused/palette.tif");
+    let data = std::fs::read(path).unwrap();
+    let format = sniff(&data).expect("sniffs as TIFF");
+    let info = format.probe(&data, Limits::default()).unwrap();
+    assert_eq!(
+        format.decode(&data, &info, info.stored, Limits::default()).err(),
+        Some(FormatError::Unsupported("palette TIFF"))
+    );
+}
+
+#[test]
+fn one_pixel_thin_jpegs_decode_at_least_every_hint() {
+    // jpeg-decoder takes the first DCT scale at which either axis meets its request, and a
+    // one-pixel axis meets any request: the adapter must not let it (M3 fuzzing).
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edge");
+    for name in ["thin-1792x1.jpg", "tall-1x1792.jpg"] {
+        let data = std::fs::read(dir.join(name)).unwrap();
+        let format = sniff(&data).unwrap();
+        let info = format.probe(&data, Limits::default()).unwrap();
+        let (w, h) = (info.stored.width(), info.stored.height());
+        for div in [1, 2, 3, 4, 7, 8, 9, 100] {
+            let hint = Size::new((w / div).max(1), (h / div).max(1)).unwrap();
+            let r = format.decode(&data, &info, hint, Limits::default()).unwrap();
+            assert!(
+                r.size.width() >= hint.width() && r.size.height() >= hint.height(),
+                "{name} at hint {}x{} decoded {}x{}",
+                hint.width(),
+                hint.height(),
+                r.size.width(),
+                r.size.height()
+            );
+        }
+    }
+}

@@ -335,6 +335,68 @@ def webp_fixtures():
     w.finish()
 
 
+def tiff_pages(pages) -> bytes:
+    """A little-endian TIFF of uncompressed RGB pages, written by hand: `pages` is a list of
+    (image, NewSubfileType). Pillow and ImageMagick cannot put a reduced-resolution page before
+    the full one, which is the case the page rule exists for."""
+    out = bytearray(b"II*\0\0\0\0\0")
+    ifd_offsets = []
+    for img, subfile in pages:
+        w, h = img.size
+        pixels = img.convert("RGB").tobytes()
+        data_at = len(out)
+        out += pixels
+        if len(out) % 2:
+            out += b"\0"
+        bps_at = len(out)
+        out += struct.pack("<3H", 8, 8, 8)
+        entries = [(254, 4, 1, subfile), (256, 4, 1, w), (257, 4, 1, h), (258, 3, 3, bps_at),
+                   (259, 3, 1, 1), (262, 3, 1, 2), (273, 4, 1, data_at), (277, 3, 1, 3),
+                   (278, 4, 1, h), (279, 4, 1, len(pixels)), (284, 3, 1, 1)]
+        ifd_offsets.append(len(out))
+        out += struct.pack("<H", len(entries))
+        for tag, kind, count, value in entries:
+            packed = struct.pack("<H", value) + b"\0\0" if kind == 3 and count == 1 else struct.pack("<I", value)
+            out += struct.pack("<HHI", tag, kind, count) + packed
+        out += b"\0\0\0\0"  # next IFD, patched below
+    struct.pack_into("<I", out, 4, ifd_offsets[0])
+    for this, nxt in zip(ifd_offsets, ifd_offsets[1:]):
+        count = struct.unpack_from("<H", out, this)[0]
+        struct.pack_into("<I", out, this + 2 + 12 * count, nxt)
+    return bytes(out)
+
+
+def tiff_fixtures():
+    """Pillow encodes the common kinds; the two-page file is written by hand (tiff_pages). The
+    reference is the source (every compression here is lossless)."""
+    w = Writer("tiff")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    grey = rgb.convert("L")
+    w.add("rgb-raw.tif", encode(rgb, "TIFF"), rgb)
+    w.add("rgb-lzw.tif", encode(rgb, "TIFF", compression="tiff_lzw"), rgb)
+    w.add("rgb-deflate.tif", encode(rgb, "TIFF", compression="tiff_adobe_deflate"), rgb)
+    w.add("rgb-packbits.tif", encode(rgb, "TIFF", compression="packbits"), rgb)
+    w.add("rgba-lzw.tif", encode(rgba, "TIFF", compression="tiff_lzw"), rgba)
+    w.add("grey.tif", encode(grey, "TIFF"), grey.convert("RGB"))
+    w.add("grey16.tif", encode(grey.convert("I").point(lambda v: v * 257).convert("I;16"), "TIFF"), grey.convert("RGB"))
+    # Edge shapes for the JPEG scale rule: one pixel on the short axis (M3 fuzzing found a
+    # 1792x1 image decoded at 224x1).
+    edge = os.path.join(ROOT, "edge")
+    os.makedirs(edge, exist_ok=True)
+    for name, size in [("thin-1792x1.jpg", (1792, 1)), ("tall-1x1792.jpg", (1, 1792))]:
+        with open(os.path.join(edge, name), "wb") as f:
+            f.write(encode(pattern(*size), "JPEG", quality=90))
+    # Palette TIFF is refused by name (tiff 0.11 does not decode it): kept apart, for that test.
+    refused = os.path.join(ROOT, "refused")
+    os.makedirs(refused, exist_ok=True)
+    pal = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=200)
+    with open(os.path.join(refused, "palette.tif"), "wb") as f:
+        f.write(encode(pal, "TIFF"))
+    w.add("orientation6.tif", encode(rgb, "TIFF", tiffinfo={274: 6}), rgb, orientation=6)
+    w.add("reduced-page-first.tif", tiff_pages([(pattern(32, 24), 1), (rgb, 0)]), rgb)
+    w.finish()
+
+
 def large_fixtures():
     """12 MP images for the peak-memory test (crates/formats/tests/peak.rs): small files that
     decode large, one per format, with no references (only memory is measured)."""
@@ -357,6 +419,8 @@ def large_fixtures():
         f.write(encode(img.convert("P", palette=Image.Palette.ADAPTIVE, colors=256), "GIF"))
     with open(os.path.join(out, "large.webp"), "wb") as f:
         f.write(encode(img, "WEBP", quality=80))
+    with open(os.path.join(out, "large.tif"), "wb") as f:
+        f.write(encode(img, "TIFF", compression="tiff_lzw"))
     # 24 MP, for the same ceiling at twice the size.
     huge = Image.linear_gradient("L").resize((6000, 4000)).convert("RGB")
     with open(os.path.join(out, "huge.png"), "wb") as f:
@@ -373,5 +437,6 @@ if __name__ == "__main__":
     ico_fixtures()
     gif_fixtures()
     webp_fixtures()
+    tiff_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)
