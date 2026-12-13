@@ -232,13 +232,13 @@ pub fn watch(
     Ok(run)
 }
 
-fn s(e: impl std::fmt::Display) -> String {
+pub(crate) fn s(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
 /// The top-level frame the window manager made for the viewer, and the viewer's own window
 /// inside it (the one whose `_NET_WM_PID` is `pid`).
-fn find_window(
+pub(crate) fn find_window(
     conn: &RustConnection,
     root: u32,
     pid_atom: u32,

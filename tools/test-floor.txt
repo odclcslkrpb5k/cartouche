@@ -11,6 +11,6 @@ cartouche-formats 2
 cartouche-formats::conformance 6
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
-cartouche-pipeline 16
+cartouche-pipeline 17
 cartouche-pipeline::colour 1
 cartouche-pipeline::fit_props 2

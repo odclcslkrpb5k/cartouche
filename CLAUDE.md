@@ -47,6 +47,11 @@ Licence: MIT.
   control.
 - `./dev tools/xtest [RUNS]`: the flicker gate alone, under Xvfb with xfwm4. It runs the
   probe's RECORD oracle and pixel probe on both startup paths (a gate step).
+- `.cache/probe-target/release/cartouche-probe screen --runs N --config 'NAME|CMD ARGS' ...`:
+  layer 3, run on the real desktop. It times the real viewer from exec to the correct image on
+  screen, and reports flicker and title-bar lead. Make the bench images with
+  `./dev tools/gen-bench-fixtures` (into `.cache/bench`). It flashes windows: say so first, and
+  ask for an idle machine for baselines.
 - `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
   without a deadline.
 - The Claude push guard matches command *text*. A shell command that only mentions the

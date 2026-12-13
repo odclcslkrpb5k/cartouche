@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Benchmark images for tools/bench (docs/plan.md §6): photo-like (plasma and noise), JPEGs 4:2:0
+# as cameras write them (M0's first fixtures were 4:4:4 by accident; this refuses that), written
+# to .cache/bench. Run in the build container: ./dev tools/gen-bench-fixtures
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+out=.cache/bench
+mkdir -p "$out"
+base=$out/base-24.png
+[[ -s $base ]] || magick -size 1500x1000 -seed 7 plasma:fractal -blur 0x1 +noise Gaussian \
+  -attenuate 0.3 -resize 6000x4000! -seed 3 -attenuate 0.15 +noise Gaussian "$base"
+magick "$base" -resize 1920x1080! -depth 8 "$out/png-1080p.png"
+magick "$base" -resize 4000x3000! -quality 90 -sampling-factor 2x2 "$out/jpeg-12mp.jpg"
+magick "$base" -quality 90 -sampling-factor 2x2 "$out/jpeg-24mp.jpg"
+magick "$base" -quality 90 -sampling-factor 2x2 -interlace JPEG "$out/jpeg-24mp-progressive.jpg"
+for f in "$out"/*.jpg; do
+  sf=$(identify -format '%[jpeg:sampling-factor]' "$f")
+  [[ "$sf" == "2x2,1x1,1x1" ]] || { printf '%s is %s, not 4:2:0\n' "$f" "$sf" >&2; exit 1; }
+done
+ls -la "$out"

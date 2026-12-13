@@ -11,6 +11,7 @@
 mod oracle;
 mod pixel;
 mod requests;
+mod screen;
 
 use std::process::{Command, ExitCode};
 use std::time::Duration;
@@ -88,8 +89,62 @@ fn report(line: &str) {
     if writeln!(std::io::stdout().lock(), "{line}").is_err() {}
 }
 
+/// `screen [--runs N] [--settle-ms N] --config 'NAME|CMD ARG...' ...`: layer 3 on the desktop.
+fn screen_mode(args: &[String]) -> ExitCode {
+    let mut runs = 10u32;
+    let mut settle = Duration::from_millis(400);
+    let mut configs = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let value = it.next();
+        match (arg.as_str(), value) {
+            ("--runs", Some(v)) => runs = v.parse().unwrap_or(runs),
+            ("--settle-ms", Some(v)) => settle = Duration::from_millis(v.parse().unwrap_or(400)),
+            ("--config", Some(v)) => {
+                let Some((name, cmd)) = v.split_once('|') else { return ExitCode::from(2) };
+                configs.push(screen::Config {
+                    name: name.to_owned(),
+                    cmd: cmd.split_whitespace().map(str::to_owned).collect(),
+                });
+            }
+            _ => {
+                report(
+                    "usage: cartouche-probe screen [--runs N] [--settle-ms N] --config 'NAME|CMD ARGS' ...",
+                );
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match screen::run(&configs, runs, settle, &report) {
+        Ok(all) => {
+            let mut flicker = false;
+            for (config, results) in configs.iter().zip(&all) {
+                let finals: Vec<u64> = results.iter().filter_map(|r| r.t_final).collect();
+                let others: usize = results.iter().map(|r| r.other).sum();
+                let lead = results.iter().map(screen::Run::title_lead).max().unwrap_or(0);
+                flicker |= others > 0 || lead > 0;
+                report(&format!(
+                    "summary cfg={} n={} visible_ms(min/med/p90/max)={} flicker_captures={others} max_title_lead_us={lead}",
+                    config.name,
+                    results.len(),
+                    screen::spread(finals),
+                ));
+            }
+            if flicker { ExitCode::from(1) } else { ExitCode::SUCCESS }
+        }
+        Err(e) => {
+            report(&format!("screen: error: {e}"));
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let Some(args) = parse(std::env::args().skip(1).collect()) else {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(("screen", rest)) = raw.split_first().map(|(m, r)| (m.as_str(), r)) {
+        return screen_mode(rest);
+    }
+    let Some(args) = parse(raw) else {
         report(
             "usage: cartouche-probe oracle|pixel [--compositor] [--expect REF.ppm] [--runs N] -- APP...",
         );

@@ -132,28 +132,45 @@ fn write(
     let (ox, oy) = (ww.saturating_sub(shown.width()) / 2, wh.saturating_sub(shown.height()) / 2);
     let window_w = usize::try_from(ww).unwrap_or(usize::MAX);
     let n = channels.count();
+    // Every orientation is affine in pixel indices: the frame index of stored pixel (x, y) is
+    // origin + x·step_x + y·step_y. The three constants come from the reference mapping
+    // (`Orientation::map_pixel`, tested against the EXIF table) at (0,0), (1,0) and (0,1), so the
+    // loop below does no per-pixel mapping. (M2 profile: the per-pixel mapping was 14% of opening
+    // a 12 MP JPEG.) Indices are computed wrapping and every store is bounds-checked by `get_mut`,
+    // so a wrong constant can only drop pixels, never write outside the frame.
+    let index = |x: u32, y: u32| -> Option<isize> {
+        let (dx, dy) = orientation.map_pixel(stored, x, y)?;
+        let fx = isize::try_from(dx.saturating_add(ox)).ok()?;
+        let fy = isize::try_from(dy.saturating_add(oy)).ok()?;
+        fy.checked_mul(isize::try_from(window_w).ok()?)?.checked_add(fx)
+    };
+    let Some(origin) = index(0, 0) else { return };
+    let step_x = index(1, 0).map_or(0, |i| i.wrapping_sub(origin));
+    let step_y = index(0, 1).map_or(0, |i| i.wrapping_sub(origin));
     let row_len = usize::try_from(stored.width()).unwrap_or(usize::MAX).saturating_mul(n);
-    for (y, row) in (0u32..).zip(pixels.chunks_exact(row_len)) {
-        for (x, px) in (0u32..).zip(row.chunks_exact(n)) {
-            let Some((dx, dy)) = orientation.map_pixel(stored, x, y) else { continue };
-            let (fx, fy) = (dx.saturating_add(ox), dy.saturating_add(oy));
-            let at = usize::try_from(fy)
-                .ok()
-                .and_then(|fy| fy.checked_mul(window_w))
-                .and_then(|start| start.checked_add(usize::try_from(fx).ok()?));
-            let (red, green, blue, alpha) = match *px {
-                [red, green, blue] => (red, green, blue, 255),
-                [red, green, blue, alpha] => (red, green, blue, alpha),
-                _ => continue,
-            };
-            if let Some(dst) = at.and_then(|at| frame_px.get_mut(at)) {
-                *dst = layout.encode(
+    let mut row_start = origin;
+    for row in pixels.chunks_exact(row_len) {
+        let mut at = row_start;
+        for px in row.chunks_exact(n) {
+            let colour = match *px {
+                [red, green, blue] | [red, green, blue, 255] => {
+                    Some(layout.encode(red, green, blue))
+                }
+                [red, green, blue, alpha] => Some(layout.encode(
                     over(red, back_r, alpha),
                     over(green, back_g, alpha),
                     over(blue, back_b, alpha),
-                );
+                )),
+                _ => None,
+            };
+            if let (Some(colour), Some(dst)) =
+                (colour, usize::try_from(at).ok().and_then(|i| frame_px.get_mut(i)))
+            {
+                *dst = colour;
             }
+            at = at.wrapping_add(step_x);
         }
+        row_start = row_start.wrapping_add(step_y);
     }
 }
 
@@ -193,6 +210,31 @@ mod tests {
                     let at = ((dy * shown.width() + dx) * 4) as usize;
                     let i = (y * 3 + x) as u8;
                     assert_eq!(frame[at..at + 3], [i, 255 - i * 40, i * 40], "{o:?} pixel {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_pixel_wide_and_tall_rasters_land_correctly_in_every_orientation() {
+        for (w, h) in [(1u32, 3u32), (3, 1), (1, 1)] {
+            let px: Vec<u8> = (0..w * h).flat_map(|i| [i as u8 * 50, 0, 0]).collect();
+            let r = Raster::new(s(w, h), Channels::Rgb, px).unwrap();
+            for o in Orientation::ALL {
+                let shown = o.display_size(s(w, h));
+                let p = plan(shown, s(100, 100), MinSize { width: None, height: None });
+                let mut frame = vec![0u8; (shown.pixels() * 4) as usize];
+                render_image(&r, None, o, p, PixelLayout::Bgrx, [0, 0, 0], &mut frame).unwrap();
+                for y in 0..h {
+                    for x in 0..w {
+                        let (dx, dy) = o.map_pixel(s(w, h), x, y).unwrap();
+                        let at = ((dy * shown.width() + dx) * 4) as usize;
+                        assert_eq!(
+                            frame[at + 2],
+                            (y * w + x) as u8 * 50,
+                            "{w}x{h} {o:?} ({x},{y})"
+                        );
+                    }
                 }
             }
         }
