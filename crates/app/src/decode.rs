@@ -171,8 +171,11 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
     let rendered = contain(|| match loaded {
         Loaded::Pattern => {
             let frame = slot.frame().ok_or(NO_FRAME)?;
-            render_pattern(params.plan, params.layout, params.margin, frame.bytes_mut())
-                .map_err(|e| e.to_string())
+            let start = std::time::Instant::now();
+            let drawn =
+                render_pattern(params.plan, params.layout, params.margin, frame.bytes_mut());
+            micros[3] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
+            drawn.map_err(|e| e.to_string())
         }
         Loaded::Image { format, data, info } => {
             let hint = stored_target(params.plan.image, info.orientation);

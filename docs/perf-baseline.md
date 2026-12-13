@@ -321,3 +321,42 @@ on a throttled package. Levers for M2:
 **Probe overhead control (`--no-grab`, n=15):** 12 MP rendered at 137.5 ms against 146.2 ms with
 the probe grabbing (about 6%), and drawn at 142.6 ms against 151.3. PNG within noise (97.4
 against 99.5 ms drawn). Probe-on numbers overstate decode-bound cases by about 9 ms.
+
+## M2 (2026-12-13): the real pipeline on the desktop, n=15
+
+`probe screen`, the real viewer through its decode helper, 7 configurations interleaved, 105
+runs in 1 min 42 s. Firefox closed; load average 1.0–2.3. Compositing on (the opacity path).
+**Zero flicker captures and zero title-bar lead in all 105 runs.** `-hp` runs give the helper
+`GLIBC_TUNABLES=glibc.malloc.hugetlb=1`.
+
+| Case | Visible: min / median / p90 / max (ms) | M0b idle median / p90 | M2 target |
+|---|---|---|---|
+| Floor: pattern 1280×853 | 65.4 / 109.2 / 114.2 / 128.6 | 79 / 90 | ≤ 80 / 95 |
+| PNG 1920×1080 | 90.5 / 129.8 / 163.5 / 173.5 | 116 / 130 | ≤ 105 / 120 |
+| PNG, huge pages | 105.3 / **112.2** / 136.9 / 161.8 | | |
+| 12 MP baseline JPEG | 116.8 / 155.6 / 169.2 / 182.3 | 166 / 184 | ≤ 150 / 170 |
+| 12 MP, huge pages | 115.2 / **147.2** / 155.6 / 156.5 | | met |
+| 24 MP baseline JPEG | 187.5 / **229.7** / 241.8 / 246.0 | 258 / 287 | — |
+| Real photo 3278×5120, Adobe RGB | 133.9 / **159.4** / 166.3 / 171.1 | 176 / 188 | ≤ 160 / 175, met |
+
+**Huge pages are adopted** for the helper (`helper::tunables`): better median and p90 for both
+the PNG and the 12 MP file, against the feared compaction stalls.
+
+**This run started slower than the last.** Exec to `main` was 3.8 ms in every case, against
+1.0 ms in the run of 2026-12-12 (`main` runs before any of our code, and under Xvfb it is the
+same before and after this milestone's changes). The window manager's map came 16–40 ms later
+too. Both are machine state, not code, as far as this run can tell, but the floor and PNG are
+the window-manager-bound cases, so they took most of it.
+
+**The floor case had stopped being a floor.** M0b's floor was a pre-decoded bitmap; ours renders
+the test pattern, and that took 13 ms of per-pixel divisions in the helper (46 ms on the loaded
+desktop). The pattern renderer now precomputes its columns: 2 ms. The floor and PNG are to be
+measured again with that and huge pages on (two configurations, under a minute).
+
+**Where the time goes, under Xvfb (timeline phases, medians):** PNG 1080p decode 20–24 ms,
+resample 14.5, write 3.3 (6.0 before the populated frame); 12 MP decode 60, resample 14,
+write 2.4 (4.3 before). The resample's cost is mostly fixed, not the filter (docs/plan.md §4.3).
+
+**Mutation testing** (`tools/mutants`): 359 caught, 25 missed, 1 timeout, 78 unviable; 3 more
+closed. The rest are equivalent or process-level (commit message of the M2 mutation commit).
+**Fuzzing**: 600 s, 224,661 runs, no crash.

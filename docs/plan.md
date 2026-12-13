@@ -802,6 +802,13 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
 - **M2: open one image.** `format`, `metadata`, the registry, JPEG and PNG with conformance and
   fuzzing. The pipeline in §4.3's order. The §4.1 startup path, both compositor paths, SHM
   buffers. The helper-process measurement and decision.
+  **Status (2026-12-13): done but for one re-measure.** Everything listed is built and gated;
+  the decode helper is adopted (§7); three independent reviews (correctness, performance,
+  flicker) were worked through, each fix with its rung, in the commits of 2026-12-13. Desktop
+  (perf-baseline, M2): the 12 MP JPEG (with huge pages) and the real Adobe RGB photo meet their
+  targets; 24 MP improved from 258 to 230 ms. The floor and PNG missed in a run whose start-up
+  was slower across the board, and the floor case was rendering its pattern slowly (fixed:
+  13 ms to 2). Left: measure the floor and PNG again, with huge pages on, on an idle desktop.
 - **M3: the remaining still formats,** each proving the drop-in rule.
 - **M4: window behaviour.** Resize per the owner's decision, pre-staged fullscreen, zoom and pan
   with the pyramid, title state, keyboard.

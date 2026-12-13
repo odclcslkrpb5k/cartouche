@@ -73,19 +73,24 @@ pub fn render_pattern(
     let [br, bg, bb] = background;
     let back = layout.encode(br, bg, bb);
     let row_bytes = usize::try_from(ww).unwrap_or(usize::MAX).saturating_mul(4);
+    // Per column, once: the red ramp and the checker column (the same values `pattern_rgb`
+    // computes per pixel, which made the floor case cost 13 ms of divisions; M2 measurement).
+    let columns: Vec<(u8, u32)> = (0..iw).map(|ix| (ramp(ix, iw), (ix / 16) & 1)).collect();
+    let (left, image_w) = (usize::try_from(ox).unwrap_or(0), columns.len());
     for (y, row) in (0u32..).zip(frame.chunks_exact_mut(row_bytes)) {
         let (pixels, _rest) = row.as_chunks_mut::<4>();
-        for (x, px) in (0u32..).zip(pixels) {
-            // The pixel's position in the image, if it lies inside it.
-            let in_image =
-                x.checked_sub(ox).zip(y.checked_sub(oy)).filter(|&(ix, iy)| ix < iw && iy < ih);
-            *px = match in_image {
-                Some((ix, iy)) => {
-                    let [r, g, b] = pattern_rgb(ix, iy, iw, ih);
-                    layout.encode(r, g, b)
-                }
-                None => back,
-            };
+        let Some(iy) = y.checked_sub(oy).filter(|&iy| iy < ih) else {
+            pixels.fill(back);
+            continue;
+        };
+        let (green, checker_row) = (ramp(iy, ih), (iy / 16) & 1);
+        let right = left.saturating_add(image_w).min(pixels.len());
+        pixels.get_mut(..left.min(pixels.len())).unwrap_or_default().fill(back);
+        pixels.get_mut(right..).unwrap_or_default().fill(back);
+        let inside = pixels.get_mut(left.min(right)..right).unwrap_or_default();
+        for (px, &(red, checker_column)) in inside.iter_mut().zip(&columns) {
+            let blue = if checker_column ^ checker_row == 1 { 255 } else { 0 };
+            *px = layout.encode(red, green, blue);
         }
     }
     Ok(())
@@ -104,6 +109,31 @@ mod tests {
         assert_eq!(pattern_rgb(16, 0, 100, 100)[2], 255);
         let e = FrameSizeMismatch { expected: 8, actual: 4 };
         assert_eq!(e.to_string(), "frame buffer is 4 bytes, the plan needs 8");
+    }
+
+    #[test]
+    fn every_pixel_is_the_reference_pattern_or_the_background() {
+        // A 37x21 image in a 64x40 floor: odd margins on both axes, partial checker squares.
+        let p = plan(
+            Size::new(37, 21).unwrap(),
+            Size::new(500, 500).unwrap(),
+            MinSize { width: Some(64), height: Some(40) },
+        );
+        let mut frame = vec![0u8; frame_len(p).unwrap()];
+        render_pattern(p, PixelLayout::Bgrx, [1, 2, 3], &mut frame).unwrap();
+        let (ox, oy) = ((64 - 37) / 2, (40 - 21) / 2);
+        for y in 0..40u32 {
+            for x in 0..64u32 {
+                let at = usize::try_from((y * 64 + x) * 4).unwrap();
+                let want = if (ox..ox + 37).contains(&x) && (oy..oy + 21).contains(&y) {
+                    let [r, g, b] = pattern_rgb(x - ox, y - oy, 37, 21);
+                    [b, g, r, 0xff]
+                } else {
+                    [3, 2, 1, 0xff]
+                };
+                assert_eq!(frame[at..at + 4], want, "pixel {x},{y}");
+            }
+        }
     }
 
     #[test]
