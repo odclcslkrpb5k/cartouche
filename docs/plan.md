@@ -277,8 +277,9 @@ target size → orientation folded into the final BGRX write into the SHM segmen
   would break goal 2.
 - **Bit depth:** 16-bit and float sources are resampled at full precision and quantised to 8 bits
   once, at the end (dithering decided in M3).
-- **Alpha** is composited over the background colour (§4.9, default black) after resampling.
-  The margins around the image are the same colour.
+- **Alpha** is composited after resampling over the transparency underlay (§4.9; owner,
+  2026-12-12): a black-and-white checker by default, a colour, or a tiled image. The margins
+  around the image are the separate `background` colour.
 - **The monitor is assumed sRGB in v1.** `_ICC_PROFILE` on the root is absent on this host.
   Reading it later costs one property read.
 
@@ -389,7 +390,8 @@ target size → orientation folded into the final BGRX write into the SHM segmen
   |---|---|---|
   | `min_width` | `128` | minimum client width in pixels; **blank = no floor on that axis** |
   | `min_height` | `128` | minimum client height in pixels; blank = no floor |
-  | `background` | `#000000` | colour of the area around and behind the image, and under transparency |
+  | `background` | `#000000` | colour of the margins around the image |
+  | `transparency` | `checker` | what shows through transparent pixels: `checker` (black and white 16-pixel squares anchored at the image's top-left, which is white), `#rrggbb`, or an image file tiled at 1:1 from the image's corner (an absolute path or `~/...`; read only when an image has alpha; if it can't be opened, the checker, and the title says why) |
 
 - **It's outside data (BD-1), parsed all or nothing.** An unknown key, a malformed value or an
   out-of-range number makes Cartouche ignore the whole file and use the defaults. It says so in

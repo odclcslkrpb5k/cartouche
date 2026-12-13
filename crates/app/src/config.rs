@@ -6,11 +6,41 @@
 use cartouche_pipeline::MinSize;
 use std::path::PathBuf;
 
-/// The defaults are the owner's (2026-12-12): a 128×128 floor, a black background.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What shows through transparent pixels (owner, 2026-12-12).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum Transparency {
+    /// Black and white squares.
+    #[default]
+    Checker,
+    Colour([u8; 3]),
+    /// An image file, tiled.
+    Image(PathBuf),
+}
+
+/// The defaults are the owner's (2026-12-12): a 128×128 floor, a black background around the
+/// image, and a checkerboard behind transparency.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Config {
     pub(crate) min: MinSize,
+    /// The margins around the image.
     pub(crate) background: [u8; 3],
+    pub(crate) transparency: Transparency,
+}
+
+/// `checker`, `#rrggbb`, or an image path: absolute, or `~/` for the home directory.
+fn transparency(value: &str) -> Option<Transparency> {
+    if value == "checker" {
+        return Some(Transparency::Checker);
+    }
+    if value.starts_with('#') {
+        return colour(value).map(Transparency::Colour);
+    }
+    if let Some(rest) = value.strip_prefix("~/") {
+        let home = std::env::var_os("HOME")?;
+        return Some(Transparency::Image(PathBuf::from(home).join(rest)));
+    }
+    let path = PathBuf::from(value);
+    path.is_absolute().then_some(Transparency::Image(path))
 }
 
 /// Why the file was refused: the line, for the title (never the file's contents, DP-3).
@@ -54,6 +84,9 @@ pub(crate) fn parse(text: &str) -> Result<Config, ConfigError> {
             "min_width" => config.min.width = side(value).map_err(|()| ConfigError { line })?,
             "min_height" => config.min.height = side(value).map_err(|()| ConfigError { line })?,
             "background" => config.background = colour(value).ok_or(ConfigError { line })?,
+            "transparency" => {
+                config.transparency = transparency(value).ok_or(ConfigError { line })?;
+            }
             _ => return Err(ConfigError { line }),
         }
     }
@@ -97,6 +130,27 @@ mod tests {
             .unwrap();
         assert_eq!(c.min, MinSize { width: Some(100), height: None });
         assert_eq!(c.background, [0x1a, 0x2b, 0x3c]);
+    }
+
+    #[test]
+    fn transparency_values() {
+        use super::Transparency;
+        assert_eq!(parse("transparency = checker").unwrap().transparency, Transparency::Checker);
+        assert_eq!(
+            parse("transparency = #808080").unwrap().transparency,
+            Transparency::Colour([128, 128, 128])
+        );
+        assert_eq!(
+            parse("transparency = /usr/share/backgrounds/tile.png").unwrap().transparency,
+            Transparency::Image("/usr/share/backgrounds/tile.png".into())
+        );
+        assert!(matches!(
+            parse("transparency = ~/tile.png").unwrap().transparency,
+            Transparency::Image(p) if p.ends_with("tile.png") && p.is_absolute()
+        ));
+        // A relative path is ambiguous (relative to what?), and refused.
+        assert_eq!(parse("transparency = tile.png"), Err(ConfigError { line: 1 }));
+        assert_eq!(parse("transparency = #12"), Err(ConfigError { line: 1 }));
     }
 
     #[test]

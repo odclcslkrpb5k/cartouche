@@ -54,6 +54,29 @@ dbus-run-session -- bash -c '
       fi
     done
   done
+  # Transparency (owner, 2026-12-12): the RGBA fixture over the default black-and-white checker
+  # (16-pixel squares anchored at the image corner, white first), centred in the 128x128 floor
+  # on black margins. The reference is composited here in Python, an implementation of its own.
+  alpha=crates/formats/tests/fixtures/png/rgba8.png
+  python3 -I -c "
+import sys; from PIL import Image
+img = Image.open(sys.argv[1]).convert(\"RGBA\"); w, h = img.size
+out = Image.new(\"RGB\", (128, 128), (0, 0, 0)); ox, oy = (128 - w) // 2, (128 - h) // 2
+src = img.load(); dst = out.load()
+for y in range(h):
+    for x in range(w):
+        r, g, b, a = src[x, y]
+        u = 255 if ((x // 16) ^ (y // 16)) & 1 == 0 else 0
+        dst[ox + x, oy + y] = tuple((c * a + u * (255 - a) + 127) // 255 for c in (r, g, b))
+out.save(sys.argv[2])
+" "$alpha" "$out/alpha-ref.ppm"
+  for path in "--compositor" ""; do
+    label=alpha${path:+ (compositor)}
+    # shellcheck disable=SC2086
+    if ! "$probe" pixel $path --expect "$out/alpha-ref.ppm" --runs "$runs" -- "$app" "$alpha"; then
+      printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+    fi
+  done
   # A decoded photo: 3200x1600, shown at exactly 1/2 by the DCT scale with no resampling, so the
   # decode takes long enough (tens of ms) for the hidden window to be watched. Every visible
   # capture must equal the final frame; the final frame must be close to a box downscale of

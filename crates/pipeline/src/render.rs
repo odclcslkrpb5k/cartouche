@@ -48,7 +48,7 @@ pub fn render_image(
     orientation: Orientation,
     plan: Plan,
     layout: PixelLayout,
-    background: [u8; 3],
+    backdrop: &Backdrop,
     frame: &mut [u8],
 ) -> Result<Rendered, RenderError> {
     let expected = frame_len(plan).unwrap_or(usize::MAX);
@@ -58,8 +58,60 @@ pub fn render_image(
     let target = stored_target(plan.image, orientation);
     let mut pixels = resample(raster, target)?;
     let colour_managed = icc.is_some_and(|profile| to_srgb(profile, raster.channels, &mut pixels));
-    write(&pixels, raster.channels, target, orientation, plan, layout, background, frame);
+    write(&pixels, raster.channels, target, orientation, plan, layout, backdrop, frame);
     Ok(Rendered { resampled: target, colour_managed })
+}
+
+/// The side of a transparency checker square, in screen pixels.
+pub const CHECKER_SIDE: u32 = 16;
+
+/// What shows through transparent pixels (owner, 2026-12-12; docs/plan.md §4.9).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Underlay {
+    /// Black and white squares of [`CHECKER_SIDE`], anchored at the image's top-left corner,
+    /// which is white.
+    #[default]
+    Checker,
+    Colour([u8; 3]),
+    /// An image, tiled at 1:1 from the image's top-left corner; its alpha is ignored.
+    Image(Raster),
+}
+
+impl Underlay {
+    /// The underlay's colour at (`x`, `y`) relative to the shown image's top-left corner.
+    fn at(&self, x: u32, y: u32) -> [u8; 3] {
+        match self {
+            Self::Checker => {
+                if ((x / CHECKER_SIDE) ^ (y / CHECKER_SIDE)) & 1 == 0 {
+                    [255, 255, 255]
+                } else {
+                    [0, 0, 0]
+                }
+            }
+            Self::Colour(colour) => *colour,
+            Self::Image(tile) => {
+                let column = x.checked_rem(tile.size.width()).unwrap_or(0);
+                let line = y.checked_rem(tile.size.height()).unwrap_or(0);
+                let channels = tile.channels.count();
+                let offset = usize::try_from(line)
+                    .ok()
+                    .and_then(|line| line.checked_mul(usize::try_from(tile.size.width()).ok()?))
+                    .and_then(|start| start.checked_add(usize::try_from(column).ok()?))
+                    .and_then(|pixel| pixel.checked_mul(channels));
+                match offset.and_then(|o| tile.pixels.get(o..o.checked_add(3)?)) {
+                    Some(&[red, green, blue]) => [red, green, blue],
+                    _ => [0, 0, 0],
+                }
+            }
+        }
+    }
+}
+
+/// The colour around the image (the margins), and what shows through its transparent pixels.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Backdrop {
+    pub margin: [u8; 3],
+    pub underlay: Underlay,
 }
 
 fn resample(raster: &Raster, target: Size) -> Result<Vec<u8>, RenderError> {
@@ -120,10 +172,10 @@ fn write(
     orientation: Orientation,
     plan: Plan,
     layout: PixelLayout,
-    background: [u8; 3],
+    backdrop: &Backdrop,
     frame: &mut [u8],
 ) {
-    let [back_r, back_g, back_b] = background;
+    let [back_r, back_g, back_b] = backdrop.margin;
     let back = layout.encode(back_r, back_g, back_b);
     let (frame_px, _rest) = frame.as_chunks_mut::<4>();
     frame_px.fill(back);
@@ -156,11 +208,22 @@ fn write(
                 [red, green, blue] | [red, green, blue, 255] => {
                     Some(layout.encode(red, green, blue))
                 }
-                [red, green, blue, alpha] => Some(layout.encode(
-                    over(red, back_r, alpha),
-                    over(green, back_g, alpha),
-                    over(blue, back_b, alpha),
-                )),
+                [red, green, blue, alpha] => {
+                    // The underlay at this pixel's place in the shown image (frame index back to
+                    // coordinates; only for pixels that are not fully opaque).
+                    let place = usize::try_from(at).ok().and_then(|i| {
+                        let fx = u32::try_from(i.checked_rem(window_w)?).ok()?;
+                        let fy = u32::try_from(i.checked_div(window_w)?).ok()?;
+                        Some((fx.checked_sub(ox)?, fy.checked_sub(oy)?))
+                    });
+                    let [ur, ug, ub] =
+                        place.map_or(backdrop.margin, |(x, y)| backdrop.underlay.at(x, y));
+                    Some(layout.encode(
+                        over(red, ur, alpha),
+                        over(green, ug, alpha),
+                        over(blue, ub, alpha),
+                    ))
+                }
                 _ => None,
             };
             if let (Some(colour), Some(dst)) =
@@ -182,7 +245,7 @@ fn write(
     reason = "test arithmetic on small, known values"
 )]
 mod tests {
-    use super::{over, render_image};
+    use super::{Backdrop, Underlay, over, render_image};
     use crate::{MinSize, plan};
     use cartouche_format::{Channels, Orientation, PixelLayout, Raster, Size};
 
@@ -203,7 +266,16 @@ mod tests {
             // A window exactly the image's size, no floor: no margins, no resampling.
             let p = plan(shown, s(100, 100), MinSize { width: None, height: None });
             let mut frame = vec![0u8; (shown.pixels() * 4) as usize];
-            render_image(&raster(), None, o, p, PixelLayout::Bgrx, [0, 0, 0], &mut frame).unwrap();
+            render_image(
+                &raster(),
+                None,
+                o,
+                p,
+                PixelLayout::Bgrx,
+                &Backdrop::default(),
+                &mut frame,
+            )
+            .unwrap();
             for y in 0..2u32 {
                 for x in 0..3u32 {
                     let (dx, dy) = o.map_pixel(s(3, 2), x, y).unwrap();
@@ -224,7 +296,8 @@ mod tests {
                 let shown = o.display_size(s(w, h));
                 let p = plan(shown, s(100, 100), MinSize { width: None, height: None });
                 let mut frame = vec![0u8; (shown.pixels() * 4) as usize];
-                render_image(&r, None, o, p, PixelLayout::Bgrx, [0, 0, 0], &mut frame).unwrap();
+                render_image(&r, None, o, p, PixelLayout::Bgrx, &Backdrop::default(), &mut frame)
+                    .unwrap();
                 for y in 0..h {
                     for x in 0..w {
                         let (dx, dy) = o.map_pixel(s(w, h), x, y).unwrap();
@@ -241,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn alpha_composites_over_the_background() {
+    fn alpha_composites_over_a_colour_underlay() {
         assert_eq!(over(255, 0, 255), 255);
         assert_eq!(over(255, 0, 0), 0);
         assert_eq!(over(200, 100, 128), 150);
@@ -249,17 +322,52 @@ mod tests {
         let r = Raster::new(s(1, 1), Channels::Rgba, px).unwrap();
         let p = plan(s(1, 1), s(10, 10), MinSize { width: None, height: None });
         let mut frame = vec![0u8; 4];
-        render_image(
-            &r,
-            None,
-            Orientation::Identity,
-            p,
-            PixelLayout::Bgrx,
-            [0, 0, 255],
-            &mut frame,
-        )
-        .unwrap();
+        let backdrop = Backdrop { margin: [9, 9, 9], underlay: Underlay::Colour([0, 0, 255]) };
+        render_image(&r, None, Orientation::Identity, p, PixelLayout::Bgrx, &backdrop, &mut frame)
+            .unwrap();
         assert_eq!(frame, [127, 0, 128, 255]);
+    }
+
+    /// A fully transparent `w`×`h` image in a window with margins, over `underlay`; the frame and
+    /// the image's offset in it.
+    fn transparent(w: u32, h: u32, underlay: Underlay) -> (Vec<u8>, u32, (u32, u32)) {
+        let r = Raster::new(s(w, h), Channels::Rgba, vec![0; (w * h * 4) as usize]).unwrap();
+        let p = plan(s(w, h), s(1000, 1000), MinSize { width: Some(w + 20), height: Some(h + 10) });
+        let mut frame = vec![0u8; (p.window.pixels() * 4) as usize];
+        let backdrop = Backdrop { margin: [1, 2, 3], underlay };
+        render_image(&r, None, Orientation::Identity, p, PixelLayout::Bgrx, &backdrop, &mut frame)
+            .unwrap();
+        (frame, p.window.width(), (10, 5))
+    }
+
+    #[test]
+    fn the_default_checker_is_anchored_to_the_image_and_margins_stay_the_margin_colour() {
+        let (frame, ww, (ox, oy)) = transparent(40, 20, Underlay::default());
+        let rgb = |x: u32, y: u32| {
+            let i = ((y * ww + x) * 4) as usize;
+            [frame[i + 2], frame[i + 1], frame[i]]
+        };
+        assert_eq!(rgb(0, 0), [1, 2, 3], "margin");
+        assert_eq!(rgb(ox, oy), [255, 255, 255], "the image's top-left square is white");
+        assert_eq!(rgb(ox + 15, oy + 15), [255, 255, 255]);
+        assert_eq!(rgb(ox + 16, oy), [0, 0, 0], "the next square is black");
+        assert_eq!(rgb(ox, oy + 16), [0, 0, 0]);
+        assert_eq!(rgb(ox + 16, oy + 16), [255, 255, 255]);
+    }
+
+    #[test]
+    fn an_image_underlay_is_tiled_from_the_image_corner() {
+        // A 2x1 tile: red, green.
+        let tile = Raster::new(s(2, 1), Channels::Rgb, vec![255, 0, 0, 0, 255, 0]).unwrap();
+        let (frame, ww, (ox, oy)) = transparent(5, 2, Underlay::Image(tile));
+        let rgb = |x: u32, y: u32| {
+            let i = ((y * ww + x) * 4) as usize;
+            [frame[i + 2], frame[i + 1], frame[i]]
+        };
+        assert_eq!(rgb(ox, oy), [255, 0, 0]);
+        assert_eq!(rgb(ox + 1, oy), [0, 255, 0]);
+        assert_eq!(rgb(ox + 2, oy + 1), [255, 0, 0]);
+        assert_eq!(rgb(ox - 1, oy), [1, 2, 3], "margin");
     }
 
     #[test]
@@ -275,7 +383,7 @@ mod tests {
             Orientation::Rotate90,
             p,
             PixelLayout::Bgrx,
-            [0, 0, 0],
+            &Backdrop::default(),
             &mut frame,
         )
         .unwrap();
@@ -293,7 +401,7 @@ mod tests {
             Orientation::Identity,
             p,
             PixelLayout::Bgrx,
-            [0, 0, 0],
+            &Backdrop::default(),
             &mut frame,
         )
         .unwrap();

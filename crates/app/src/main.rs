@@ -25,7 +25,9 @@ Keys: q, w, Ctrl+Q or Ctrl+W close the window.
 Configuration, all optional: ~/.config/cartouche/config
   min_width = 128        smallest window width in pixels; blank for none
   min_height = 128       smallest window height; blank for none
-  background = #000000   colour around and behind the image";
+  background = #000000   colour of the margins around the image
+  transparency = checker behind transparent pixels: checker (black and white squares),
+                         #rrggbb, or an image file to tile (an absolute path or ~/...)";
 
 fn run(source: view::Source) -> std::io::Result<ExitCode> {
     let (config, config_error) = config::load();

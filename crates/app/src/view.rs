@@ -6,12 +6,13 @@
 //! the frame back by value before it is presented (§4.2), so the server never reads memory still
 //! being written. A decoder panic is caught at the worker boundary (ER-5).
 
-use crate::config::{Config, ConfigError};
+use crate::config::{Config, ConfigError, Transparency};
 use crate::title;
 use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
-use cartouche_format::{Format, ImageInfo, Limits, PixelLayout, Size};
+use cartouche_format::{Channels, Format, ImageInfo, Limits, PixelLayout, Size};
 use cartouche_pipeline::{
-    Plan, contain, plan, render_background, render_image, render_pattern, stored_target,
+    Backdrop, Plan, Underlay, contain, plan, render_background, render_image, render_pattern,
+    stored_target,
 };
 use std::fmt;
 use std::path::PathBuf;
@@ -66,13 +67,40 @@ enum Probed {
 struct Done {
     frame: FrameMemory,
     failed: Option<String>,
+    /// Something the title should mention though the image showed (an unusable underlay).
+    note: Option<String>,
 }
 
 struct Job {
     plan: Plan,
     layout: PixelLayout,
-    background: [u8; 3],
+    margin: [u8; 3],
+    transparency: Transparency,
     frame: FrameMemory,
+}
+
+/// The largest underlay image Cartouche tiles (it is decoded whole, at its own size).
+const UNDERLAY_LIMITS: Limits = Limits { max_side: 4096, max_pixels: 16_000_000 };
+
+/// The underlay for a raster with alpha, loading an image underlay if one is configured; an
+/// image that cannot be used falls back to the checker, with a note for the title.
+fn underlay(transparency: &Transparency) -> (Underlay, Option<String>) {
+    match transparency {
+        Transparency::Checker => (Underlay::Checker, None),
+        Transparency::Colour(c) => (Underlay::Colour(*c), None),
+        Transparency::Image(path) => {
+            let loaded = std::fs::read(path).map_err(|e| io_reason(&e)).and_then(|data| {
+                let format =
+                    cartouche_formats::sniff(&data).ok_or_else(|| "not an image".to_owned())?;
+                let info = format.probe(&data, UNDERLAY_LIMITS).map_err(|e| e.to_string())?;
+                format.decode(&data, &info, info.stored, UNDERLAY_LIMITS).map_err(|e| e.to_string())
+            });
+            match loaded {
+                Ok(raster) => (Underlay::Image(raster), None),
+                Err(reason) => (Underlay::Checker, Some(format!("transparency image: {reason}"))),
+            }
+        }
+    }
 }
 
 /// Everything the worker holds between probe and render.
@@ -120,23 +148,32 @@ fn io_reason(e: &std::io::Error) -> String {
     }
 }
 
-fn render(loaded: &Loaded, job: &mut Job) -> Option<String> {
+/// Renders the job's frame: the failure that replaced the image, and a note for the title.
+fn render(loaded: &Loaded, job: &mut Job) -> (Option<String>, Option<String>) {
+    let mut note = None;
     let rendered = contain(|| match loaded {
-        Loaded::Pattern => {
-            render_pattern(job.plan, job.layout, job.background, job.frame.bytes_mut())
-                .map_err(|e| e.to_string())
-        }
+        Loaded::Pattern => render_pattern(job.plan, job.layout, job.margin, job.frame.bytes_mut())
+            .map_err(|e| e.to_string()),
         Loaded::Image { format, data, info } => {
             let hint = stored_target(job.plan.image, info.orientation);
             let raster =
                 format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
+            // The underlay is only resolved (an image only read) when something shows through.
+            let under = if raster.channels == Channels::Rgba {
+                let (under, why) = underlay(&job.transparency);
+                note = why;
+                under
+            } else {
+                Underlay::Checker
+            };
+            let backdrop = Backdrop { margin: job.margin, underlay: under };
             render_image(
                 &raster,
                 info.icc.as_deref(),
                 info.orientation,
                 job.plan,
                 job.layout,
-                job.background,
+                &backdrop,
                 job.frame.bytes_mut(),
             )
             .map(|_rendered| ())
@@ -150,9 +187,9 @@ fn render(loaded: &Loaded, job: &mut Job) -> Option<String> {
         Err(panicked) => Some(panicked.to_string()),
     };
     if failed.is_some() || matches!(loaded, Loaded::Failed) {
-        render_background(job.layout, job.background, job.frame.bytes_mut());
+        render_background(job.layout, job.margin, job.frame.bytes_mut());
     }
-    failed
+    (failed, note)
 }
 
 /// The microseconds since `CARTOUCHE_TIMELINE_T0` (a `CLOCK_MONOTONIC` time in ns, set by the
@@ -222,9 +259,9 @@ pub(crate) fn show(
             return;
         }
         if let Ok(mut job) = job_rx.recv() {
-            let failed = render(&loaded, &mut job);
+            let (failed, note) = render(&loaded, &mut job);
             // A failed send means the main thread is gone, and nothing is left to tell.
-            if done_tx.send(Done { frame: job.frame, failed }).is_err() {}
+            if done_tx.send(Done { frame: job.frame, failed, note }).is_err() {}
         }
     });
 
@@ -252,7 +289,13 @@ pub(crate) fn show(
     timeline.mark("map");
     timeline.plan = Some(planned);
     job_tx
-        .send(Job { plan: planned, layout: display.layout(), background: config.background, frame })
+        .send(Job {
+            plan: planned,
+            layout: display.layout(),
+            margin: config.background,
+            transparency: config.transparency,
+            frame,
+        })
         .map_err(|_e| ViewError::Worker)?;
     let done = done_rx.recv().map_err(|_e| ViewError::Worker)?;
     timeline.mark("rendered");
@@ -265,6 +308,8 @@ pub(crate) fn show(
     // title says why.
     if let Some(reason) = done.failed.filter(|_| !probe_failed) {
         display.retitle(&shown, &title::for_error(&name, &reason))?;
+    } else if let Some(note) = done.note {
+        display.retitle(&shown, &format!("{caption} — {note}"))?;
     }
     if let Some(line) = timeline.line() {
         // Measurement output; nothing to do if stdout is gone.

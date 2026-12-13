@@ -10,7 +10,7 @@
 )]
 
 use cartouche_format::{Format, Limits, PixelLayout};
-use cartouche_pipeline::{MinSize, plan, render_image};
+use cartouche_pipeline::{Backdrop, MinSize, plan, render_image};
 use std::path::Path;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -33,7 +33,7 @@ fn an_embedded_profile_is_converted_like_lcms2_does() {
         info.orientation,
         p,
         PixelLayout::Bgrx,
-        [0, 0, 0],
+        &Backdrop::default(),
         &mut frame,
     )
     .unwrap();
