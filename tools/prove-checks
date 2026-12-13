@@ -201,12 +201,12 @@ plant_flicker_configure_after_map() {
 }
 # No unit test covers the app's margin colour; only the pixel probe's floor scenario can see it.
 plant_flicker_wrong_background() {
-  sed -i 's/            margin: config.background,/            margin: [0, 0, 1],/' crates/app/src/view.rs
+  sed -i 's/        margin: config.background,/        margin: [0, 0, 1],/' crates/app/src/view.rs
 }
 # The app ignores the configured transparency: only the alpha scenario sees it.
 plant_transparency_ignored() {
   sed -i 's/        Transparency::Checker => (Underlay::Checker, None),/        Transparency::Checker => (Underlay::Colour([0, 0, 0]), None),/' \
-    crates/app/src/view.rs
+    crates/app/src/decode.rs
 }
 # The oracle stops judging the map: the probe's own tests must notice.
 plant_probe_rule_disabled() {
