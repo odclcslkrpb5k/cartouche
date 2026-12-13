@@ -12,6 +12,9 @@ use cartouche_format::{Channels, Format, FormatError, Limits, Orientation, Raste
 use cartouche_formats::{ALL, sniff};
 use std::path::{Path, PathBuf};
 
+/// Formats drawn from vectors: an intrinsic size past the limits is scaled down, not refused.
+const VECTOR: &[&str] = &["svg"];
+
 /// The minimum number of fixtures every format must have.
 const FIXTURE_FLOOR: usize = 3;
 
@@ -72,9 +75,25 @@ fn compare(
     let (w, h, depth, ref px) = *reference;
     assert_eq!((got.size.width(), got.size.height()), (w, h), "{name}: size");
     assert_eq!(got.channels.count(), depth, "{name}: channels");
+    // What shows, not what is stored: with alpha, colour is compared premultiplied, so the
+    // colour of a fully transparent pixel (undefined, and renderers differ on it) never counts.
+    let visible = |p: &[u8]| -> Vec<u8> {
+        if depth != 4 {
+            return p.to_vec();
+        }
+        p.as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b, a]| {
+                let pre = |v: u8| u8::try_from((u16::from(v) * u16::from(a) + 127) / 255).unwrap();
+                [pre(r), pre(g), pre(b), a]
+            })
+            .collect()
+    };
+    let (ours, theirs) = (visible(&got.pixels), visible(px));
     let mut worst = 0u8;
     let mut total = 0u64;
-    for (a, b) in got.pixels.iter().zip(px) {
+    for (a, b) in ours.iter().zip(&theirs) {
         let d = a.abs_diff(*b);
         worst = worst.max(d);
         total += u64::from(d);
@@ -226,6 +245,17 @@ fn oversized_dimensions_are_refused_at_probe() {
     for format in ALL {
         let (dir, expects) = fixtures(*format);
         let data = std::fs::read(dir.join(&expects[0].name)).unwrap();
+        if VECTOR.contains(&format.name()) {
+            // A vector image is drawn smaller instead: its size must come back within the limits.
+            let info = format.probe(&data, tiny).unwrap();
+            assert!(
+                tiny.check(info.stored).is_ok(),
+                "{}: {:?} exceeds the limits",
+                format.name(),
+                info.stored
+            );
+            continue;
+        }
         assert!(
             matches!(format.probe(&data, tiny), Err(FormatError::TooLarge { .. })),
             "{}: a 64x48 image passed a 32-pixel limit",

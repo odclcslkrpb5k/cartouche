@@ -82,7 +82,7 @@ impl Format for Gif {
             .ok_or(FormatError::Corrupt("a GIF with no image"))?;
         let stored = canvas(screen, frame).ok_or(FormatError::Corrupt("zero-sized GIF"))?;
         limits.check(stored)?;
-        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None })
+        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None, note: None })
     }
 
     fn decode(

@@ -135,7 +135,7 @@ impl Format for Qoi {
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
         let (stored, _channels) = header(data)?;
         limits.check(stored)?;
-        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None })
+        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None, note: None })
     }
 
     fn decode(

@@ -185,10 +185,12 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
             let raster =
                 format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
             micros[0] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
+            // What of the file is not drawn (an SVG's text), for the title.
+            note = info.note.map(str::to_owned);
             // The underlay is only resolved (an image only read) when something shows through.
             let under = if raster.channels == Channels::Rgba {
                 let (under, why) = underlay(&params.transparency);
-                note = why;
+                note = [note.take(), why].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
                 under
             } else {
                 Underlay::Checker
@@ -229,6 +231,30 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
 mod tests {
     use super::read_limited;
     use std::path::Path;
+
+    #[test]
+    fn what_a_format_cannot_draw_reaches_the_title_as_a_note() {
+        use super::{JobParams, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::PixelLayout;
+        use cartouche_pipeline::Plan;
+        let svg = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/edge/with-text.svg");
+        let (loaded, probed) = load(&Source::File(svg));
+        let super::Probed::Image { shown } = probed else { panic!("the SVG probes") };
+        let params = JobParams {
+            plan: Plan { window: shown, image: shown },
+            layout: PixelLayout::Bgrx,
+            margin: [0, 0, 0],
+            transparency: Transparency::Checker,
+        };
+        let (mut frame, _fd) =
+            FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
+        let outcome = render(&loaded, &params, &mut frame);
+        assert_eq!(outcome.failed, None);
+        assert_eq!(outcome.note.as_deref(), Some("text not shown"));
+    }
 
     #[test]
     fn an_opaque_image_never_reads_the_transparency_image() {

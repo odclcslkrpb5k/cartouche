@@ -397,6 +397,43 @@ def tiff_fixtures():
     w.finish()
 
 
+def rsvg(svg: bytes) -> Image.Image:
+    """librsvg's rendering (rsvg-convert), an independent renderer, as RGBA."""
+    png = subprocess.run(["rsvg-convert", "--format=png"], input=svg, capture_output=True, check=True).stdout
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+
+def svg_fixtures():
+    """References are librsvg's renderings; anti-aliased edges differ between rasterisers, so
+    the tolerances are measured (2026-12-13)."""
+    import gzip
+    w = Writer("svg")
+    ns = "xmlns='http://www.w3.org/2000/svg'"
+    opaque = (f"<?xml version='1.0'?>\n<svg {ns} width='64' height='48'>"
+              "<defs><linearGradient id='g'><stop offset='0' stop-color='#ff0000'/>"
+              "<stop offset='1' stop-color='#0000ff'/></linearGradient></defs>"
+              "<rect width='64' height='48' fill='url(#g)'/>"
+              "<circle cx='32' cy='24' r='16' fill='#00ff00'/>"
+              "<path d='M4 44 L20 30 L36 44 Z' fill='#ffffff'/></svg>").encode()
+    transparent = (f"<svg {ns} width='64' height='48'>"
+                   "<rect x='8' y='8' width='32' height='24' fill='#ff8000'/>"
+                   "<circle cx='44' cy='28' r='14' fill='#0080ff' fill-opacity='0.5'/></svg>").encode()
+    viewbox = (f"<svg {ns} viewBox='0 0 64 48'><rect width='64' height='48' fill='#336699'/>"
+               "<rect x='16' y='12' width='32' height='24' fill='#ffcc00'/></svg>").encode()
+    # resvg against librsvg, measured 2026-12-13 (colour premultiplied, as the suite compares):
+    # opaque max 32, mean 0.249 (126 of 12288 channels past 8, all on anti-aliased edges);
+    # transparent max 9, mean 0.058; axis-aligned rectangles exact.
+    w.add("opaque.svg", opaque, rsvg(opaque), max_diff=36, mean_milli=300)
+    w.add("transparent.svg", transparent, rsvg(transparent), max_diff=12, mean_milli=100)
+    w.add("compressed.svgz", gzip.compress(opaque, mtime=0), rsvg(opaque), max_diff=36, mean_milli=300)
+    w.add("viewbox-only.svg", viewbox, rsvg(viewbox))
+    # Text is not drawn yet (pending the owner): this one must show with a note in the title.
+    with open(os.path.join(ROOT, "edge", "with-text.svg"), "wb") as f:
+        f.write((f"<svg {ns} width='64' height='48'><rect width='64' height='48' fill='#ffffff'/>"
+                 "<text x='4' y='30' font-size='20'>Hi</text></svg>").encode())
+    w.finish()
+
+
 def large_fixtures():
     """12 MP images for the peak-memory test (crates/formats/tests/peak.rs): small files that
     decode large, one per format, with no references (only memory is measured)."""
@@ -438,5 +475,6 @@ if __name__ == "__main__":
     gif_fixtures()
     webp_fixtures()
     tiff_fixtures()
+    svg_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

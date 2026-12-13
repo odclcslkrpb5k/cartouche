@@ -121,7 +121,12 @@ impl Format for Ico {
         // The directory's sizes are claims: the largest entry is decoded once here, so the size
         // the window is planned for is the image's own (icons are small; this costs little).
         let raster = decode_entry(data, largest, limits)?;
-        Ok(ImageInfo { stored: raster.size, orientation: Orientation::Identity, icc: None })
+        Ok(ImageInfo {
+            stored: raster.size,
+            orientation: Orientation::Identity,
+            icc: None,
+            note: None,
+        })
     }
 
     fn decode(

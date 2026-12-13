@@ -93,6 +93,9 @@ pub struct ImageInfo {
     pub orientation: Orientation,
     /// The embedded ICC profile, reassembled; `None` means sRGB is assumed (docs/plan.md §4.3).
     pub icc: Option<Vec<u8>>,
+    /// Something the title should say though the image shows: what of the file is not drawn
+    /// (an SVG's text, M3). Fixed text, never the file's (DP-3).
+    pub note: Option<&'static str>,
 }
 
 impl ImageInfo {

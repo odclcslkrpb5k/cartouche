@@ -195,7 +195,7 @@ impl Format for Tiff {
             .and_then(Orientation::from_exif)
             .unwrap_or(Orientation::Identity);
         let icc = d.find_tag(Tag::IccProfile).ok().flatten().and_then(|v| v.into_u8_vec().ok());
-        Ok(ImageInfo { stored, orientation, icc })
+        Ok(ImageInfo { stored, orientation, icc, note: None })
     }
 
     fn decode(

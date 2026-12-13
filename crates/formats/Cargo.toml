@@ -11,6 +11,7 @@ license.workspace = true
 cartouche-format.workspace = true
 cartouche-format-jpeg.workspace = true
 cartouche-format-png.workspace = true
+cartouche-format-svg.workspace = true
 cartouche-format-tiff.workspace = true
 cartouche-format-gif.workspace = true
 cartouche-format-webp.workspace = true

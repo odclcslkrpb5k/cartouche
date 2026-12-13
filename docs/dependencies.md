@@ -19,9 +19,12 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `image-webp` | `=0.2.5`, no default features | WebP decoding, lossy, lossless and animated (`crates/format-webp`); `#![forbid(unsafe_code)]`; image-rs project. Measured: lossy output identical to libwebp 1.5's |
 | `tiff` | `=0.11.3`, `deflate` and `lzw` only | TIFF decoding (`crates/format-tiff`); image-rs project. JPEG compression (it would add zune-jpeg, a second JPEG decoder), fax, WebP and zstd are off |
 | `half` | `=2.4.1`, `std` | a dependency of `tiff`, pinned by us: from 2.5 it pulls in `zerocopy` and its proc macro, which tiff does not need |
+| `resvg` | `=0.51.0`, no default features | SVG: `usvg` parses, `tiny-skia` rasterises (`crates/format-svg`); the linebender project. Off: text (about 25 more crates: font parsing, shaping, fontconfig, two proc macros; pending the owner), raster images (zune-jpeg and second copies of our decoders), svgz (we inflate with a cap), memory-mapped fonts |
+| `flate2` | `=1.1.11`, `rust_backend` | already shipped through png; used directly to inflate SVGZ with a size cap (usvg's own inflate has none) |
 
 They pull in `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
-`miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `weezl` (GIF's LZW,
+`miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `usvg`, `roxmltree`, `svgtypes`, `kurbo`, `polycool`, `simplecss`, `data-url`,
+`imagesize`, `filtra` (resvg's tree, parsing, geometry and filters); `weezl` (GIF's LZW,
 `forbid(unsafe_code)`); `byteorder-lite` and `quick-error` (image-webp's); `thiserror` and
 `document-features` (fast_image_resize's errors and docs); `pxfm` and `num-traits` (moxcms's
 maths).
@@ -76,6 +79,28 @@ Reviewed 2026-12-12 (M1b):
 - `half`: casts between `[f16]` and `[u16]` (`repr(transparent)`), and F16C intrinsics behind
   runtime detection. Reached only for 16-bit float TIFFs, which Cartouche refuses before
   converting. Reviewed 2026-12-13 (M3).
+- `tiny-skia`: SIMD pipelines through its `wide` module (f32x4/x8/x16 and integer vectors)
+  and pixel reinterpretation in `pixmap.rs` and `color.rs`, in 11 files. The rasteriser for
+  every SVG; the inputs are a parsed tree and a pixmap whose size we check. Reviewed 2026-12-13
+  (M3) at the level of what each use is for, not line by line; contained by the decode helper
+  process and fuzzed through our adapter.
+- `tiny-skia-path`: three unchecked constructors of finite floats after its own checks.
+- `strict-num`: `new_unchecked` constructors for finite and normalised floats (`const unsafe
+  fn`), called by tiny-skia after validating.
+- `fearless_simd`: generated SIMD intrinsics (SSE2, SSE4.2, AVX2, AVX-512, NEON) behind its
+  runtime level detection; resvg's filters use it.
+- `bytemuck`: safe casts between plain-old-data types; its `unsafe` is the implementation of
+  those casts, checked by its traits. One of the most used crates in Rust.
+- `memchr`: SIMD byte search (roxmltree's tokenizer); one of the most used crates in Rust.
+- `smallvec`: an inline-storage vector; its `unsafe` is the storage itself. Ubiquitous.
+- `arrayvec`: a fixed-capacity vector; its `unsafe` is the storage itself. Ubiquitous.
+- `svgtypes`: `#![forbid(unsafe_code)]`; the match is in its documentation.
+- `arrayref`: macros that view slices as fixed arrays after a length check.
+- `rgb`: pixel struct casts (bytemuck-style) to and from byte slices.
+- `siphasher`: unaligned little-endian loads in its hash rounds.
+- `log`: the global logger's static and a racy level setter we never call; nothing is logged
+  (no logger is installed).
+- `simplecss`: its one match is the text "No unsafe." in its documentation.
 <!-- reviewed-unsafe: end -->
 
 ### Reviewed: crates with build scripts or proc macros

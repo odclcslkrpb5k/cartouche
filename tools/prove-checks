@@ -225,6 +225,17 @@ plant_tiff_reduced_page_shown() {
   sed -i 's/^        if kind \& 1 == 0 || !d.more_images() {$/        if kind \& 1 == 0 || d.more_images() {/' crates/format-tiff/src/lib.rs
 }
 
+# SVG claimed when any element is first (an HTML page holding an <svg> would be drawn).
+plant_svg_any_root() {
+  sed -i 's/^            return local == b"svg";$/            return local == b"svg" || local == b"html";/' crates/format-svg/src/lib.rs
+}
+
+# SVGZ inflated without its cap: a small file becomes gigabytes.
+plant_svgz_uncapped() {
+  sed -i 's/^    if u64::try_from(out.len()).unwrap_or(u64::MAX) > cap {$/    if u64::try_from(out.len()).unwrap_or(u64::MAX) > cap.saturating_mul(1000) {/' \
+    crates/format-svg/src/lib.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -362,6 +373,8 @@ plants=(
   "webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff"
   "tiff_reduced_page_shown|tests|reduced-page-first.tif"
   "jpeg_both_axes_requested|tests|thin-1792x1.jpg at hint"
+  "svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype"
+  "svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"
