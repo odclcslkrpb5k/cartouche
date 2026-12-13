@@ -11,7 +11,9 @@ use libfuzzer_sys::fuzz_target;
 const LIMITS: Limits = Limits { max_side: 4096, max_pixels: 4_000_000, max_bytes: 1 << 20 };
 
 fuzz_target!(|data: &[u8]| {
-    let Some(format) = cartouche_formats::sniff(data) else { return };
+    // By content; failing that, as a TGA (the one format known only by extension), so the
+    // fuzzer reaches every decoder.
+    let Some(format) = cartouche_formats::sniff_named(data, Some("tga")) else { return };
     let Ok(info) = format.probe(data, LIMITS) else { return };
     for hint in [
         info.stored,

@@ -1,0 +1,8 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+p6.ppm 1 64 48 0 0
+p5.pgm 1 64 48 0 0
+p4.pbm 1 64 48 0 0
+p3-16bit.ppm 1 64 48 0 0
+p2.pgm 1 64 48 0 0
+p1.pbm 1 64 48 0 0
+rgba-p7.pnm 1 64 48 0 0

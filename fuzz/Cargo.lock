@@ -25,6 +25,22 @@ name = "cartouche-format"
 version = "0.1.0"
 
 [[package]]
+name = "cartouche-format-bmp"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+]
+
+[[package]]
+name = "cartouche-format-ico"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+ "cartouche-format-bmp",
+ "cartouche-format-png",
+]
+
+[[package]]
 name = "cartouche-format-jpeg"
 version = "0.1.0"
 dependencies = [
@@ -43,12 +59,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "cartouche-format-pnm"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+]
+
+[[package]]
+name = "cartouche-format-qoi"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+]
+
+[[package]]
+name = "cartouche-format-tga"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+]
+
+[[package]]
 name = "cartouche-formats"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
+ "cartouche-format-bmp",
+ "cartouche-format-ico",
  "cartouche-format-jpeg",
  "cartouche-format-png",
+ "cartouche-format-pnm",
+ "cartouche-format-qoi",
+ "cartouche-format-tga",
 ]
 
 [[package]]

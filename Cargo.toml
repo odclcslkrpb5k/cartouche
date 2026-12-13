@@ -9,6 +9,11 @@ default-members = [
     "crates/format",
     "crates/format-jpeg",
     "crates/format-png",
+    "crates/format-qoi",
+    "crates/format-pnm",
+    "crates/format-bmp",
+    "crates/format-tga",
+    "crates/format-ico",
     "crates/formats",
     "crates/metadata",
     "crates/pipeline",
@@ -28,6 +33,11 @@ cartouche-display = { path = "crates/display" }
 cartouche-format = { path = "crates/format" }
 cartouche-format-png = { path = "crates/format-png" }
 cartouche-format-jpeg = { path = "crates/format-jpeg" }
+cartouche-format-qoi = { path = "crates/format-qoi" }
+cartouche-format-pnm = { path = "crates/format-pnm" }
+cartouche-format-bmp = { path = "crates/format-bmp" }
+cartouche-format-tga = { path = "crates/format-tga" }
+cartouche-format-ico = { path = "crates/format-ico" }
 cartouche-formats = { path = "crates/formats" }
 cartouche-metadata = { path = "crates/metadata" }
 cartouche-pipeline = { path = "crates/pipeline" }

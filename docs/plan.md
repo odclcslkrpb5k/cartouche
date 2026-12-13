@@ -93,7 +93,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | GIF | `gif` | |
 | WebP | `image-webp` | |
 | TIFF | `tiff` | |
-| BMP, ICO, TGA, QOI, PNM | per-format crates or `image` codecs | |
+| BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
 | SVG | `resvg` / `usvg` | rendered at the target size; fonts loaded only if the SVG has text |
 | Colour | `moxcms` | at the target size only (§4.3) |
 | Resampling | `fast_image_resize` | 3-channel, sRGB space for the first frame (§4.3) |

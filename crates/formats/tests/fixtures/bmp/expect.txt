@@ -1,0 +1,10 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+rgb24.bmp 1 64 48 0 0
+pal8.bmp 1 64 48 0 0
+grey8.bmp 1 64 48 0 0
+bits1.bmp 1 64 48 0 0
+rgba32-padding.bmp 1 64 48 0 0
+rle8.bmp 1 64 48 0 0
+os2-core.bmp 1 64 48 0 0
+rgb565.bmp 1 64 48 1 500
+argb32-v5.bmp 1 64 48 0 0

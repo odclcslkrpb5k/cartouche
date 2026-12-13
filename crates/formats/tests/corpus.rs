@@ -4,8 +4,8 @@
 use cartouche_format::{Limits, Size};
 use std::path::Path;
 
-/// The seed corpus is the conformance fixtures (26 files); all of them must still decode.
-const DECODED_FLOOR: usize = 26;
+/// The seed corpus is the conformance fixtures (55 files); all of them must still decode.
+const DECODED_FLOOR: usize = 55;
 
 #[test]
 fn the_corpus_replays_and_decodes() {
@@ -14,7 +14,8 @@ fn the_corpus_replays_and_decodes() {
     let mut decoded = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let data = std::fs::read(entry.unwrap().path()).unwrap();
-        let Some(format) = cartouche_formats::sniff(&data) else { continue };
+        // As the fuzz target does: by content, else as a TGA.
+        let Some(format) = cartouche_formats::sniff_named(&data, Some("tga")) else { continue };
         let Ok(info) = format.probe(&data, limits) else { continue };
         let third =
             Size::new(info.stored.width().div_ceil(3), info.stored.height().div_ceil(3)).unwrap();

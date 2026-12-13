@@ -1,0 +1,8 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+rgb.tga 1 64 48 0 0
+rgba.tga 1 64 48 0 0
+grey.tga 1 64 48 0 0
+pal.tga 1 64 48 0 0
+rle-rgb.tga 1 64 48 0 0
+rle-rgba.tga 1 64 48 0 0
+top-left.tga 1 64 48 0 0

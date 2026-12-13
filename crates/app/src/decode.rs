@@ -107,7 +107,8 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
                 Ok(d) => d,
                 Err(reason) => return (Loaded::Failed, Probed::Failed(reason)),
             };
-            let Some(format) = cartouche_formats::sniff(&data) else {
+            let extension = cartouche_formats::extension_of(path);
+            let Some(format) = cartouche_formats::sniff_named(&data, extension.as_deref()) else {
                 return (Loaded::Failed, Probed::Failed("not an image Cartouche knows".into()));
             };
             match contain(|| format.probe(&data, Limits::default())) {
@@ -130,8 +131,9 @@ fn underlay(transparency: &Transparency) -> (Underlay, Option<String>) {
         Transparency::Colour(c) => (Underlay::Colour(*c), None),
         Transparency::Image(path) => {
             let loaded = read_limited(path, UNDERLAY_LIMITS.max_bytes).and_then(|data| {
-                let format =
-                    cartouche_formats::sniff(&data).ok_or_else(|| "not an image".to_owned())?;
+                let extension = cartouche_formats::extension_of(path);
+                let format = cartouche_formats::sniff_named(&data, extension.as_deref())
+                    .ok_or_else(|| "not an image".to_owned())?;
                 let info = format.probe(&data, UNDERLAY_LIMITS).map_err(|e| e.to_string())?;
                 let raster = format
                     .decode(&data, &info, info.stored, UNDERLAY_LIMITS)

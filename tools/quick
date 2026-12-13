@@ -10,5 +10,9 @@ export CARGO_TARGET_DIR="$PWD/.cache/target"
 cargo fmt --all
 # New edges between our own crates; external versions are untouched (the gate runs --locked).
 cargo update --workspace --quiet
+# The fuzz and probe workspaces have lockfiles of their own: a new crate of ours must reach
+# them too, or the gate's --locked checks fail there (M3).
+(cd fuzz && cargo update --workspace --offline --quiet)
+(cd probe && cargo update --workspace --offline --quiet)
 cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --locked -- -D warnings
 cargo nextest run --locked --no-fail-fast

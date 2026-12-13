@@ -7,12 +7,40 @@
 use cartouche_format::Format;
 
 /// Every format, strongest magic first.
-pub static ALL: &[&dyn Format] = &[&cartouche_format_png::Png, &cartouche_format_jpeg::Jpeg];
+pub static ALL: &[&dyn Format] = &[
+    // Strong magic.
+    &cartouche_format_png::Png,
+    &cartouche_format_jpeg::Jpeg,
+    &cartouche_format_qoi::Qoi,
+    // Content checks.
+    &cartouche_format_bmp::Bmp,
+    &cartouche_format_ico::Ico,
+    &cartouche_format_pnm::Pnm,
+    // By extension only.
+    &cartouche_format_tga::Tga,
+];
 
-/// The format whose magic `head` starts with, by content alone (docs/plan.md §5).
+/// The format of `head`, by content alone (docs/plan.md §5): strong magic, then content checks.
+/// A format without magic (TGA) is never found this way; see [`sniff_named`].
 #[must_use]
 pub fn sniff(head: &[u8]) -> Option<&'static dyn Format> {
-    ALL.iter().copied().find(|f| f.magic().matches(head))
+    sniff_named(head, None)
+}
+
+/// The format of `head`, also trying formats known only by `extension` (lower case, no dot)
+/// when no content matches. Strongest evidence wins: [`ALL`] is ordered by [`Magic::rank`],
+/// which a test holds.
+///
+/// [`Magic::rank`]: cartouche_format::Magic::rank
+#[must_use]
+pub fn sniff_named(head: &[u8], extension: Option<&str>) -> Option<&'static dyn Format> {
+    ALL.iter().copied().find(|f| f.magic().matches_named(head, extension))
+}
+
+/// The extension of `path`, lower case, for [`sniff_named`].
+#[must_use]
+pub fn extension_of(path: &std::path::Path) -> Option<String> {
+    path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
 }
 
 /// Every MIME type Cartouche opens, for the desktop file (checked against it in M7).
@@ -37,6 +65,12 @@ mod tests {
         assert_eq!(sniff(b"\xff\xd8\xff\xe0rest").map(Format::name), Some("jpeg"));
         assert!(sniff(b"GIF89a").is_none());
         assert!(sniff(b"").is_none());
+    }
+
+    #[test]
+    fn the_registry_is_ordered_strongest_magic_first() {
+        let ranks: Vec<u8> = ALL.iter().map(|f| f.magic().rank()).collect();
+        assert!(ranks.is_sorted(), "{ranks:?}");
     }
 
     #[test]

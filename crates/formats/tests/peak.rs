@@ -39,12 +39,17 @@ fn reset_peak() {
 /// pixel (rounded up). The fixture is read before the reset.
 fn peak_per_pixel(name: &str) -> u64 {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/large").join(name);
-    let data = std::fs::read(path).unwrap();
-    let format = cartouche_formats::sniff(&data).unwrap();
-    let info = format.probe(&data, Limits::default()).unwrap();
+    peak_of(name, &std::fs::read(path).unwrap())
+}
+
+/// As [`peak_per_pixel`], for bytes made in the test (raw formats too large to commit).
+fn peak_of(name: &str, data: &[u8]) -> u64 {
+    let extension = name.rsplit_once('.').map(|(_, x)| x);
+    let format = cartouche_formats::sniff_named(data, extension).unwrap();
+    let info = format.probe(data, Limits::default()).unwrap();
     reset_peak();
     let before = peak_resident_bytes();
-    let raster = format.decode(&data, &info, info.stored, Limits::default()).unwrap();
+    let raster = format.decode(data, &info, info.stored, Limits::default()).unwrap();
     let used = peak_resident_bytes().saturating_sub(before);
     let pixels = raster.size.pixels();
     assert_eq!(pixels, info.stored.pixels(), "{name} decoded at full size");
@@ -76,5 +81,56 @@ fn progressive_jpeg_decode_peak_stays_within_its_ceiling() {
 fn a_24_mp_png_decodes_within_its_ceiling() {
     // 6000x4000, 72 MB decoded: the ceiling holds at twice the size of the 12 MP fixtures.
     let per = peak_per_pixel("huge.png");
+    assert!(per <= 4, "{per} bytes a pixel");
+}
+
+/// A 4000x3000 grey gradient as raw rows: (y * 255 / 2999) repeated `channels` times a pixel.
+fn gradient_rows(channels: usize, row_pad: usize, bottom_up: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity((4000 * channels + row_pad) * 3000);
+    for i in 0..3000u32 {
+        let y = if bottom_up { 2999 - i } else { i };
+        let v = u8::try_from(y * 255 / 2999).unwrap();
+        out.extend(std::iter::repeat_n(v, 4000 * channels));
+        out.extend(std::iter::repeat_n(0, row_pad));
+    }
+    out
+}
+
+#[test]
+fn qoi_decode_peak_stays_within_its_ceiling() {
+    let per = peak_per_pixel("large.qoi");
+    // Measured 3: the output raster alone (after streaming, M3).
+    assert!(per <= 4, "{per} bytes a pixel");
+}
+
+#[test]
+fn tga_decode_peak_stays_within_its_ceiling() {
+    let per = peak_per_pixel("large.tga");
+    // Measured 3: the output raster alone (after streaming, M3).
+    assert!(per <= 4, "{per} bytes a pixel");
+}
+
+#[test]
+fn ppm_decode_peak_stays_within_its_ceiling() {
+    let mut data = b"P6\n4000 3000\n255\n".to_vec();
+    data.extend(gradient_rows(3, 0, false));
+    let per = peak_of("large.ppm", &data);
+    // Measured 3: the output raster alone (after streaming, M3).
+    assert!(per <= 4, "{per} bytes a pixel");
+}
+
+#[test]
+fn bmp_decode_peak_stays_within_its_ceiling() {
+    let raster = gradient_rows(3, 0, true); // 4000 * 3 bytes a row: already a multiple of 4
+    let mut data = b"BM".to_vec();
+    data.extend_from_slice(&(54 + u32::try_from(raster.len()).unwrap()).to_le_bytes());
+    data.extend_from_slice(&[0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]);
+    data.extend_from_slice(&4000i32.to_le_bytes());
+    data.extend_from_slice(&3000i32.to_le_bytes());
+    data.extend_from_slice(&[1, 0, 24, 0]);
+    data.extend_from_slice(&[0; 24]);
+    data.extend(raster);
+    let per = peak_of("large.bmp", &data);
+    // Measured 3: the output raster alone (after streaming, M3).
     assert!(per <= 4, "{per} bytes a pixel");
 }

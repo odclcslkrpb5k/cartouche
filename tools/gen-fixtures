@@ -204,6 +204,88 @@ def colour_fixtures():
 
 
 
+def magick(img: Image.Image, spec: str, *args: str) -> bytes:
+    """`img` re-encoded by ImageMagick (an encoder of its own) as `spec`, e.g. `bmp3:-`."""
+    return subprocess.run(["magick", "png:-", *args, spec], input=encode(img, "PNG"),
+                          capture_output=True, check=True).stdout
+
+
+def qoi_fixtures():
+    """Lossless: the reference is the source image."""
+    w = Writer("qoi")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    w.add("rgb.qoi", encode(rgb, "QOI"), rgb)
+    w.add("rgba.qoi", encode(rgba, "QOI"), rgba)
+    w.add("odd-size.qoi", encode(pattern(13, 7), "QOI"), pattern(13, 7))
+    w.finish()
+
+
+def pnm_fixtures():
+    """Pillow writes the binary kinds, ImageMagick the ASCII ones and PAM (16-bit samples by
+    default, so they are scaled back exactly). The reference is the source."""
+    w = Writer("pnm")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    grey = rgb.convert("L")
+    bits = grey.point(lambda v: 255 if v > 127 else 0).convert("1")
+    w.add("p6.ppm", encode(rgb, "PPM"), rgb)
+    w.add("p5.pgm", encode(grey, "PPM"), grey.convert("RGB"))
+    w.add("p4.pbm", encode(bits, "PPM"), bits.convert("RGB"))
+    w.add("p3-16bit.ppm", magick(rgb, "ppm:-", "-compress", "none"), rgb)
+    w.add("p2.pgm", magick(grey, "pgm:-", "-compress", "none", "-depth", "8"), grey.convert("RGB"))
+    w.add("p1.pbm", magick(bits.convert("L"), "pbm:-", "-compress", "none"), bits.convert("RGB"))
+    # PAM; named .pnm so its reference (stem.pam) does not overwrite it.
+    w.add("rgba-p7.pnm", magick(rgba, "pam:-"), rgba)
+    w.finish()
+
+
+def bmp_fixtures():
+    """Pillow and ImageMagick encode; the reference is the source, except for 16-bit pixels,
+    whose reference is Pillow's own decode (5 and 6 bits a channel, expanded its way)."""
+    w = Writer("bmp")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    pal = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=200)
+    w.add("rgb24.bmp", encode(rgb, "BMP"), rgb)
+    w.add("pal8.bmp", encode(pal, "BMP"), pal.convert("RGB"))
+    w.add("grey8.bmp", encode(rgb.convert("L"), "BMP"), rgb.convert("L").convert("RGB"))
+    bits = rgb.convert("L").point(lambda v: 255 if v > 127 else 0).convert("1")
+    w.add("bits1.bmp", encode(bits, "BMP"), bits.convert("RGB"))
+    # 32-bit BI_RGB: the fourth byte is padding in a file, as Pillow reads it back.
+    w.add("rgba32-padding.bmp", encode(rgba, "BMP"), rgba.convert("RGB"))
+    w.add("rle8.bmp", magick(pal.convert("RGB"), "bmp3:-", "-type", "palette", "-compress", "RLE"), pal.convert("RGB"))
+    w.add("os2-core.bmp", magick(rgb, "bmp2:-", "-type", "truecolor"), rgb)
+    rgb565 = magick(rgb, "bmp:-", "-define", "bmp:subtype=RGB565")
+    w.add("rgb565.bmp", rgb565, decoded(rgb565, "RGB"), max_diff=1, mean_milli=500)
+    w.add("argb32-v5.bmp", magick(rgba, "bmp:-", "-define", "bmp:subtype=ARGB8888"), rgba)
+    w.finish()
+
+
+def tga_fixtures():
+    """Pillow encodes, raw and run-length; the reference is the source."""
+    w = Writer("tga")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    pal = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=200)
+    w.add("rgb.tga", encode(rgb, "TGA"), rgb)
+    w.add("rgba.tga", encode(rgba, "TGA"), rgba)
+    w.add("grey.tga", encode(rgb.convert("L"), "TGA"), rgb.convert("L").convert("RGB"))
+    w.add("pal.tga", encode(pal, "TGA"), pal.convert("RGB"))
+    w.add("rle-rgb.tga", encode(rgb, "TGA", compression="tga_rle"), rgb)
+    w.add("rle-rgba.tga", encode(rgba, "TGA", compression="tga_rle"), rgba)
+    w.add("top-left.tga", encode(rgb, "TGA", orientation=1), rgb)
+    w.finish()
+
+
+def ico_fixtures():
+    """Pillow writes PNG and BMP entries, ImageMagick a cursor; the reference is the largest
+    entry's source (64x48, so the first fixture trips the conformance size limit)."""
+    w = Writer("ico")
+    rgba = pattern(64, 48, alpha=True)
+    sizes = [(64, 48), (32, 24), (16, 12)]
+    w.add("png-entries.ico", encode(rgba, "ICO", sizes=sizes), rgba)
+    w.add("bmp-entries.ico", encode(rgba, "ICO", sizes=sizes, bitmap_format="bmp"), rgba)
+    w.add("cursor.cur", magick(rgba, "cur:-"), rgba)
+    w.finish()
+
+
 def large_fixtures():
     """12 MP images for the peak-memory test (crates/formats/tests/peak.rs): small files that
     decode large, one per format, with no references (only memory is measured)."""
@@ -216,6 +298,12 @@ def large_fixtures():
         f.write(encode(img, "JPEG", quality=50))
     with open(os.path.join(out, "large-progressive.jpg"), "wb") as f:
         f.write(encode(img, "JPEG", quality=50, progressive=True))
+    # Our own decoders (M3): the same 12 MP gradient; QOI and TGA (run-length) stay small, BMP
+    # and PPM are raw (36 MB each), so they are written here, not committed. See .gitignore.
+    with open(os.path.join(out, "large.qoi"), "wb") as f:
+        f.write(encode(img, "QOI"))
+    with open(os.path.join(out, "large.tga"), "wb") as f:
+        f.write(encode(img, "TGA", compression="tga_rle"))
     # 24 MP, for the same ceiling at twice the size.
     huge = Image.linear_gradient("L").resize((6000, 4000)).convert("RGB")
     with open(os.path.join(out, "huge.png"), "wb") as f:
@@ -225,5 +313,10 @@ if __name__ == "__main__":
     png_fixtures()
     jpeg_fixtures()
     colour_fixtures()
+    qoi_fixtures()
+    pnm_fixtures()
+    bmp_fixtures()
+    tga_fixtures()
+    ico_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

@@ -5,18 +5,50 @@ use crate::{Orientation, Size};
 use std::fmt;
 
 /// How a format is recognised from the first bytes of a file. Never by extension, except for a
-/// format with no magic at all (docs/plan.md §5), which M3 adds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// format with no magic at all (docs/plan.md §5). Not comparable: two content checks are equal
+/// only by what they accept, which a function pointer cannot say.
+#[derive(Clone, Copy, Debug)]
 pub enum Magic {
     /// The file starts with these bytes, and no other format's file does.
     Strong(&'static [u8]),
+    /// No unique signature, but the head can be validated (PNM's `P1`..`P7`, BMP's header,
+    /// ICO's directory): tried after every strong magic.
+    Content(fn(&[u8]) -> bool),
+    /// No signature at all (TGA): accepted only when the file's extension is one of these and
+    /// the head validates (docs/plan.md §5). Tried last.
+    Extension(&'static [&'static str], fn(&[u8]) -> bool),
 }
 
 impl Magic {
+    /// Whether `head` is this format's, by content alone; an [`Magic::Extension`] format never
+    /// matches by content.
     #[must_use]
     pub fn matches(self, head: &[u8]) -> bool {
         match self {
             Self::Strong(bytes) => head.starts_with(bytes),
+            Self::Content(check) => check(head),
+            Self::Extension(..) => false,
+        }
+    }
+
+    /// Whether `head` is this format's given the file's `extension` (lower case, no dot).
+    #[must_use]
+    pub fn matches_named(self, head: &[u8], extension: Option<&str>) -> bool {
+        match self {
+            Self::Extension(extensions, check) => {
+                extension.is_some_and(|e| extensions.contains(&e)) && check(head)
+            }
+            Self::Strong(_) | Self::Content(_) => self.matches(head),
+        }
+    }
+
+    /// How sure a match is: strong magic first, then content checks, then extensions.
+    #[must_use]
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Strong(_) => 0,
+            Self::Content(_) => 1,
+            Self::Extension(..) => 2,
         }
     }
 }

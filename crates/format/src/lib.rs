@@ -14,11 +14,13 @@
     clippy::unimplemented
 )]
 
+mod bytes;
 mod image;
 mod layout;
 mod orientation;
 mod size;
 
+pub use bytes::ByteReader;
 pub use image::{Channels, Format, FormatError, ImageInfo, Limits, Magic, Raster};
 pub use layout::PixelLayout;
 pub use orientation::Orientation;

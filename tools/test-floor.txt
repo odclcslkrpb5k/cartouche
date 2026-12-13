@@ -2,14 +2,19 @@
 # lowering one is a decision recorded in the commit message.
 cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 11
-cartouche-format 15
+cartouche-format 16
+cartouche-format-bmp 6
+cartouche-format-ico 1
 cartouche-format-jpeg 3
 cartouche-format-png 2
+cartouche-format-pnm 4
+cartouche-format-qoi 3
+cartouche-format-tga 4
 cartouche-format::orientation_props 1
-cartouche-formats 2
+cartouche-formats 3
 cartouche-formats::conformance 8
 cartouche-formats::corpus 1
-cartouche-formats::peak 4
+cartouche-formats::peak 8
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
 cartouche-pipeline 25

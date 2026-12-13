@@ -104,7 +104,10 @@ fn fixtures_sniff_probe_and_decode_like_the_reference() {
         let (dir, expects) = fixtures(*format);
         for e in expects {
             let data = std::fs::read(dir.join(&e.name)).unwrap();
-            let found = sniff(&data).unwrap_or_else(|| panic!("{}: not recognised", e.name));
+            // By content, or by extension for a format with no magic (TGA).
+            let extension = e.name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase());
+            let found = cartouche_formats::sniff_named(&data, extension.as_deref())
+                .unwrap_or_else(|| panic!("{}: not recognised", e.name));
             assert_eq!(found.name(), format.name(), "{}: recognised as another format", e.name);
             let info = format
                 .probe(&data, Limits::default())

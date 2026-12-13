@@ -11,6 +11,11 @@ license.workspace = true
 cartouche-format.workspace = true
 cartouche-format-jpeg.workspace = true
 cartouche-format-png.workspace = true
+cartouche-format-ico.workspace = true
+cartouche-format-tga.workspace = true
+cartouche-format-bmp.workspace = true
+cartouche-format-pnm.workspace = true
+cartouche-format-qoi.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

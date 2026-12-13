@@ -175,6 +175,30 @@ plant_placement_uses_stored_axes() {
     crates/pipeline/src/render.rs
 }
 
+# --- M3: our own decoders --------------------------------------------------------------------
+# TGA (no magic) matched by its header alone, with no extension: it would claim stray files.
+plant_tga_by_content() {
+  sed -i 's/^            Self::Extension(..) => false,$/            Self::Extension(_, check) => check(head),/' crates/format/src/image.rs
+}
+
+# BMP rows taken top-down always: every bottom-up file shows upside down.
+plant_bmp_rows_never_flipped() {
+  sed -i 's/^        let stored_row = if dib.top_down { y } else { height.saturating_sub(1).saturating_sub(y) };$/        let stored_row = if dib.top_down || height > 0 { y } else { height.saturating_sub(1).saturating_sub(y) };/' \
+    crates/format-bmp/src/lib.rs
+  cargo fmt --all
+}
+
+# 16-bit PNM samples read as bytes.
+plant_pnm_16bit_as_bytes() {
+  sed -i 's/^    } else if h.maxval < 256 {$/    } else if h.maxval <= 65_535 {/' crates/format-pnm/src/lib.rs
+}
+
+# ICO ignores the size hint and decodes the largest entry.
+plant_ico_ignores_hint() {
+  sed -i 's/^    let Some(hint) = hint else { return largest };$/    let Some(hint) = hint.filter(|_h| largest.is_none()) else { return largest };/' \
+    crates/format-ico/src/lib.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -304,6 +328,10 @@ plants=(
   "helper_codec_accepts_trailing_bytes|tests|truncated_padded_and_garbage_messages_are_refused"
   "placement_uses_stored_axes|tests|inside_margins_and_over_the_underlay"
   "jpeg_either_axis_scale|tests|at hint [0-9]+x1 decoded [0-9]+x[0-9]+"
+  "tga_by_content|tests|never by content alone"
+  "bmp_rows_never_flipped|tests|rows_are_bottom_up_unless_the_height_is_negative"
+  "pnm_16bit_as_bytes|tests|grey_and_colour_scale_to_eight_bits"
+  "ico_ignores_hint|tests|the_smallest_entry_covering_the_hint_wins"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"
