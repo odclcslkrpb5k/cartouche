@@ -45,6 +45,8 @@ Licence: MIT.
 - `./dev tools/prove-checks [plant...]`: plants one bug per control in a copy of the tree, and
   asserts the gate fails at that control's step for that reason. Add a plant with every new
   control.
+- `./dev tools/xtest [RUNS]`: the flicker gate alone, under Xvfb with xfwm4. It runs the
+  probe's RECORD oracle and pixel probe on both startup paths (a gate step).
 - `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
   without a deadline.
 - The Claude push guard matches command *text*. A shell command that only mentions the

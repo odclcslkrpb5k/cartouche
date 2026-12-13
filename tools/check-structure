@@ -61,7 +61,7 @@ done
 # 4. unsafe: `unsafe_code` is deny, so each exception needs an #[expect]; there are exactly as many
 #    as listed here, all in these files, and no unsafe code anywhere else. The lint canary holds
 #    deliberate violations and is excluded.
-unsafe_allowed=() # M1b adds crates/display/src/shm.rs: the SHM mapping (docs/plan.md §7)
+unsafe_allowed=(crates/display/src/shm.rs) # the SHM mapping (docs/plan.md §7)
 expected_exceptions=${#unsafe_allowed[@]}
 exceptions=$(code_grep '\bunsafe_code\b' crates/*/src crates/*/tests | grep -v '^crates/lint-canary/' || true)
 count=$(grep -c . <<<"$exceptions" || true)

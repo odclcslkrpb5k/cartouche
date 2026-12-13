@@ -8,5 +8,7 @@ IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/.cache/target"
 cargo fmt --all
+# New edges between our own crates; external versions are untouched (the gate runs --locked).
+cargo update --workspace --quiet
 cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --locked -- -D warnings
 cargo nextest run --locked --no-fail-fast

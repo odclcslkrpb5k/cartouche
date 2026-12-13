@@ -2,6 +2,7 @@
 //! order (docs/plan.md §4.1), never assumed: a VNC server's depth-16 or a depth-30 visual must
 //! fail clearly, not show garbage.
 
+use cartouche_format::PixelLayout;
 use std::fmt;
 
 /// The server's `image_byte_order` from the connection setup.
@@ -22,15 +23,6 @@ pub struct VisualFormat {
     pub byte_order: ByteOrder,
 }
 
-/// How one pixel's four bytes are laid out in memory, in byte order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PixelLayout {
-    /// Blue, green, red, unused: 24-bit true colour on a little-endian server (this host).
-    Bgrx,
-    /// Unused, red, green, blue: the same visual on a big-endian server.
-    Xrgb,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutError {
     /// A visual Cartouche does not draw into (depth 16, depth 30, palettes, odd masks).
@@ -43,7 +35,7 @@ impl fmt::Display for LayoutError {
             Self::Unsupported { depth, bits_per_pixel } => write!(
                 f,
                 "unsupported visual: depth {depth}, {bits_per_pixel} bits per pixel \
-                 (Cartouche draws 24- and 32-bit TrueColor)"
+                 (Cartouche draws 24- and 32-bit true colour)"
             ),
         }
     }
@@ -51,31 +43,30 @@ impl fmt::Display for LayoutError {
 
 impl std::error::Error for LayoutError {}
 
-impl PixelLayout {
-    /// The layout for `format`, or why there is none.
-    ///
-    /// # Errors
-    /// [`LayoutError::Unsupported`] for anything but 8-bit channels at red 0xff0000, green
-    /// 0xff00, blue 0xff in a 32-bit pixel.
-    pub fn from_visual(format: VisualFormat) -> Result<Self, LayoutError> {
-        let rgb888 = (format.red_mask, format.green_mask, format.blue_mask)
-            == (0x00ff_0000, 0x0000_ff00, 0x0000_00ff);
-        if !matches!(format.depth, 24 | 32) || format.bits_per_pixel != 32 || !rgb888 {
-            return Err(LayoutError::Unsupported {
-                depth: format.depth,
-                bits_per_pixel: format.bits_per_pixel,
-            });
-        }
-        Ok(match format.byte_order {
-            ByteOrder::LsbFirst => Self::Bgrx,
-            ByteOrder::MsbFirst => Self::Xrgb,
-        })
+/// The layout for `format`, or why there is none.
+///
+/// # Errors
+/// [`LayoutError::Unsupported`] for anything but 8-bit channels at red 0xff0000, green 0xff00,
+/// blue 0xff in a 32-bit pixel.
+pub fn layout_for(format: VisualFormat) -> Result<PixelLayout, LayoutError> {
+    let rgb888 = (format.red_mask, format.green_mask, format.blue_mask)
+        == (0x00ff_0000, 0x0000_ff00, 0x0000_00ff);
+    if !matches!(format.depth, 24 | 32) || format.bits_per_pixel != 32 || !rgb888 {
+        return Err(LayoutError::Unsupported {
+            depth: format.depth,
+            bits_per_pixel: format.bits_per_pixel,
+        });
     }
+    Ok(match format.byte_order {
+        ByteOrder::LsbFirst => PixelLayout::Bgrx,
+        ByteOrder::MsbFirst => PixelLayout::Xrgb,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteOrder, LayoutError, PixelLayout, VisualFormat};
+    use super::{ByteOrder, LayoutError, VisualFormat, layout_for};
+    use cartouche_format::PixelLayout;
 
     fn truecolor(depth: u8, byte_order: ByteOrder) -> VisualFormat {
         VisualFormat {
@@ -90,22 +81,13 @@ mod tests {
 
     #[test]
     fn this_hosts_visual_is_bgrx() {
-        assert_eq!(
-            PixelLayout::from_visual(truecolor(24, ByteOrder::LsbFirst)),
-            Ok(PixelLayout::Bgrx)
-        );
-        assert_eq!(
-            PixelLayout::from_visual(truecolor(32, ByteOrder::LsbFirst)),
-            Ok(PixelLayout::Bgrx)
-        );
+        assert_eq!(layout_for(truecolor(24, ByteOrder::LsbFirst)), Ok(PixelLayout::Bgrx));
+        assert_eq!(layout_for(truecolor(32, ByteOrder::LsbFirst)), Ok(PixelLayout::Bgrx));
     }
 
     #[test]
     fn a_big_endian_server_is_xrgb() {
-        assert_eq!(
-            PixelLayout::from_visual(truecolor(24, ByteOrder::MsbFirst)),
-            Ok(PixelLayout::Xrgb)
-        );
+        assert_eq!(layout_for(truecolor(24, ByteOrder::MsbFirst)), Ok(PixelLayout::Xrgb));
     }
 
     #[test]
@@ -114,18 +96,18 @@ mod tests {
         vnc.bits_per_pixel = 16;
         (vnc.red_mask, vnc.green_mask, vnc.blue_mask) = (0xf800, 0x07e0, 0x001f);
         assert_eq!(
-            PixelLayout::from_visual(vnc),
+            layout_for(vnc),
             Err(LayoutError::Unsupported { depth: 16, bits_per_pixel: 16 })
         );
         let mut deep = truecolor(30, ByteOrder::LsbFirst);
         (deep.red_mask, deep.green_mask, deep.blue_mask) = (0x3ff0_0000, 0x000f_fc00, 0x0000_03ff);
-        assert!(PixelLayout::from_visual(deep).is_err());
+        assert!(layout_for(deep).is_err());
     }
 
     #[test]
     fn swapped_masks_are_refused() {
         let mut bgr = truecolor(24, ByteOrder::LsbFirst);
         (bgr.red_mask, bgr.blue_mask) = (0x0000_00ff, 0x00ff_0000);
-        assert!(PixelLayout::from_visual(bgr).is_err());
+        assert!(layout_for(bgr).is_err());
     }
 }

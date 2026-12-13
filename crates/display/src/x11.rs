@@ -1,0 +1,591 @@
+//! The X11 startup path (docs/plan.md §4.1) and the first present (§4.2).
+//!
+//! Two ways to the first frame, chosen by whether a compositing manager owns `_NET_WM_CM_Sn`:
+//! - with one: map at once with `_NET_WM_WINDOW_OPACITY` 0, so the window manager's framing
+//!   overlaps the decode; then set the frame as the background, clear, and remove the opacity.
+//!   M0b showed xfwm4 drawing an undrawn window's frame otherwise.
+//! - without one: set the frame as the background first, then map, so the server paints the
+//!   right pixels during the map itself (no opacity exists to hide anything).
+
+use crate::layout::{ByteOrder, LayoutError, VisualFormat, layout_for};
+use crate::shm::FrameMemory;
+use cartouche_format::{PixelLayout, Size};
+use std::fmt;
+use std::time::{Duration, Instant};
+use x11rb::connection::{Connection as _, RequestConnection as _};
+use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
+use x11rb::protocol::Event;
+use x11rb::protocol::shm::{self, ConnectionExt as _};
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
+    ConnectionExt as _, CreateWindowAux, EventMask, Gravity, ImageOrder, Keycode, Keysym, PropMode,
+    WindowClass,
+};
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+x11rb::atom_manager! {
+    Atoms: AtomsCookie {
+        WM_PROTOCOLS,
+        WM_DELETE_WINDOW,
+        UTF8_STRING,
+        _NET_SUPPORTED,
+        _NET_CURRENT_DESKTOP,
+        _NET_WORKAREA,
+        _NET_WM_NAME,
+        _NET_WM_PID,
+        _NET_WM_WINDOW_OPACITY,
+        _NET_WM_BYPASS_COMPOSITOR,
+        _NET_FRAME_EXTENTS,
+        _NET_REQUEST_FRAME_EXTENTS,
+    }
+}
+
+/// How long to wait for the window manager to answer `_NET_REQUEST_FRAME_EXTENTS` (M0b: it
+/// answers in 0.8-1.0 ms on this host).
+const EXTENTS_DEADLINE: Duration = Duration::from_millis(100);
+
+#[derive(Debug)]
+pub enum DisplayError {
+    Connect(ConnectError),
+    Connection(ConnectionError),
+    Reply(ReplyError),
+    Id(ReplyOrIdError),
+    Layout(LayoutError),
+    /// The server has no MIT-SHM, or refuses to attach a segment (ssh, VNC, another IPC
+    /// namespace). The `put_image` fallback (docs/plan.md §4.1) arrives with M2.
+    NoSharedMemory,
+    Memory(rustix::io::Errno),
+    /// The setup names a screen, depth or visual it does not describe.
+    BadSetup,
+    /// The frame offered for presenting is not the window's size (docs/plan.md §4.2).
+    FrameSize {
+        expected: usize,
+        actual: usize,
+    },
+}
+
+impl fmt::Display for DisplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Connect(e) => write!(f, "cannot connect to the X server: {e}"),
+            Self::Connection(e) => write!(f, "X connection failed: {e}"),
+            Self::Reply(e) => write!(f, "X request failed: {e}"),
+            Self::Id(e) => write!(f, "X request failed: {e}"),
+            Self::Layout(e) => e.fmt(f),
+            Self::NoSharedMemory => f.write_str("the X server offers no usable MIT-SHM"),
+            Self::Memory(e) => write!(f, "cannot map frame memory: {e}"),
+            Self::BadSetup => f.write_str("the X server's setup is inconsistent"),
+            Self::FrameSize { expected, actual } => {
+                write!(f, "frame is {actual} bytes, the window needs {expected}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DisplayError {}
+
+macro_rules! from_error {
+    ($($t:ty => $v:ident),* $(,)?) => {
+        $(impl From<$t> for DisplayError {
+            fn from(e: $t) -> Self {
+                Self::$v(e)
+            }
+        })*
+    };
+}
+from_error!(
+    ConnectError => Connect,
+    ConnectionError => Connection,
+    ReplyError => Reply,
+    ReplyOrIdError => Id,
+    LayoutError => Layout,
+    rustix::io::Errno => Memory,
+);
+
+/// The window manager's decorations around the client: left, right, top, bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extents {
+    pub left: u32,
+    pub right: u32,
+    pub top: u32,
+    pub bottom: u32,
+}
+
+/// What the user asked for through the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiEvent {
+    /// `q`, `w`, Ctrl+Q, Ctrl+W, or the window manager's close (docs/plan.md §4.5).
+    Close,
+}
+
+/// A connection, with what the startup batch learnt about the screen.
+#[derive(Debug)]
+pub struct Display {
+    conn: RustConnection,
+    atoms: Atoms,
+    root: u32,
+    depth: u8,
+    visual: u32,
+    layout: PixelLayout,
+    compositor: bool,
+    supports_extents: bool,
+    /// x, y, width, height of the current desktop's work area.
+    work_area: (i32, i32, u32, u32),
+    /// Batches of replies waited for before the window is mapped (a gated counter, plan §1).
+    round_trips: u32,
+    keymap: Option<Keymap>,
+}
+
+/// A window that exists, unmapped, and knows its decorations.
+#[derive(Debug)]
+pub struct Pending {
+    window: u32,
+    extents: Extents,
+}
+
+/// A window with its frame pixmap.
+#[derive(Debug)]
+pub struct Shown {
+    window: u32,
+    pixmap: u32,
+    size: Size,
+    /// The presented frame: kept alive while the server may read it (Expose repaints).
+    presented: Option<FrameMemory>,
+}
+
+impl Display {
+    /// Connects and asks everything the first frame needs, in two pipelined batches.
+    ///
+    /// # Errors
+    /// No server, an inconsistent setup, an unsupported visual, or no MIT-SHM.
+    pub fn connect() -> Result<Self, DisplayError> {
+        let (conn, screen_num) = x11rb::connect(None)?;
+        let setup = conn.setup();
+        let screen = setup.roots.get(screen_num).ok_or(DisplayError::BadSetup)?;
+        let (root, depth, visual) = (screen.root, screen.root_depth, screen.root_visual);
+        let visual_type = screen
+            .allowed_depths
+            .iter()
+            .filter(|d| d.depth == depth)
+            .flat_map(|d| d.visuals.iter())
+            .find(|v| v.visual_id == visual)
+            .ok_or(DisplayError::BadSetup)?;
+        let bits_per_pixel = setup
+            .pixmap_formats
+            .iter()
+            .find(|f| f.depth == depth)
+            .ok_or(DisplayError::BadSetup)?
+            .bits_per_pixel;
+        let byte_order = if setup.image_byte_order == ImageOrder::LSB_FIRST {
+            ByteOrder::LsbFirst
+        } else {
+            ByteOrder::MsbFirst
+        };
+        let layout = layout_for(VisualFormat {
+            depth,
+            bits_per_pixel,
+            red_mask: visual_type.red_mask,
+            green_mask: visual_type.green_mask,
+            blue_mask: visual_type.blue_mask,
+            byte_order,
+        })?;
+        let screen_size = (u32::from(screen.width_in_pixels), u32::from(screen.height_in_pixels));
+
+        // Batch 1: atoms, the compositor's selection name, MIT-SHM's presence.
+        conn.prefetch_extension_information(shm::X11_EXTENSION_NAME)?;
+        let atoms_cookie = Atoms::new(&conn)?;
+        let cm_name = format!("_NET_WM_CM_S{screen_num}");
+        let cm_cookie = conn.intern_atom(false, cm_name.as_bytes())?;
+        let atoms = atoms_cookie.reply()?;
+        let cm_atom = cm_cookie.reply()?.atom;
+        if conn.extension_information(shm::X11_EXTENSION_NAME)?.is_none() {
+            return Err(DisplayError::NoSharedMemory);
+        }
+
+        // Batch 2: the compositor, what the window manager supports, the work area.
+        let owner = conn.get_selection_owner(cm_atom)?;
+        let supported =
+            conn.get_property(false, root, atoms._NET_SUPPORTED, AtomEnum::ATOM, 0, 1024)?;
+        let desktop =
+            conn.get_property(false, root, atoms._NET_CURRENT_DESKTOP, AtomEnum::CARDINAL, 0, 1)?;
+        let area =
+            conn.get_property(false, root, atoms._NET_WORKAREA, AtomEnum::CARDINAL, 0, 4096)?;
+        let compositor = owner.reply()?.owner != x11rb::NONE;
+        let supported: Vec<u32> =
+            supported.reply()?.value32().map(Iterator::collect).unwrap_or_default();
+        let desktop = desktop.reply()?.value32().and_then(|mut v| v.next()).unwrap_or(0);
+        let area: Vec<u32> = area.reply()?.value32().map(Iterator::collect).unwrap_or_default();
+        let work_area = work_area_of(&area, desktop, screen_size);
+
+        Ok(Self {
+            conn,
+            atoms,
+            root,
+            depth,
+            visual,
+            layout,
+            compositor,
+            supports_extents: supported.contains(&atoms._NET_REQUEST_FRAME_EXTENTS),
+            work_area,
+            round_trips: 2,
+            keymap: None,
+        })
+    }
+
+    #[must_use]
+    pub fn layout(&self) -> PixelLayout {
+        self.layout
+    }
+
+    /// Whether a compositing manager is running (it decides the path to the first frame).
+    #[must_use]
+    pub fn has_compositor(&self) -> bool {
+        self.compositor
+    }
+
+    #[must_use]
+    pub fn round_trips(&self) -> u32 {
+        self.round_trips
+    }
+
+    /// Creates the window, unmapped, and asks the window manager for its decorations.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn prepare(&mut self, title: &str) -> Result<Pending, DisplayError> {
+        let window = self.conn.generate_id()?;
+        let aux = CreateWindowAux::new()
+            .background_pixmap(x11rb::NONE)
+            .border_pixel(0)
+            .bit_gravity(Gravity::CENTER)
+            .event_mask(
+                EventMask::EXPOSURE
+                    | EventMask::STRUCTURE_NOTIFY
+                    | EventMask::PROPERTY_CHANGE
+                    | EventMask::KEY_PRESS,
+            );
+        self.conn.create_window(
+            self.depth,
+            window,
+            self.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            self.visual,
+            &aux,
+        )?;
+        let a = self.atoms;
+        let latin1: Vec<u8> = title.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
+        self.conn.change_property8(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            &latin1,
+        )?;
+        self.conn.change_property8(
+            PropMode::REPLACE,
+            window,
+            a._NET_WM_NAME,
+            a.UTF8_STRING,
+            title.as_bytes(),
+        )?;
+        self.conn.change_property8(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_CLASS,
+            AtomEnum::STRING,
+            b"cartouche\0Cartouche\0",
+        )?;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            a.WM_PROTOCOLS,
+            AtomEnum::ATOM,
+            &[a.WM_DELETE_WINDOW],
+        )?;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            a._NET_WM_PID,
+            AtomEnum::CARDINAL,
+            &[std::process::id()],
+        )?;
+        // 2: keep compositing even in fullscreen (docs/plan.md §4.2; xfwm4 unredirects otherwise).
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            a._NET_WM_BYPASS_COMPOSITOR,
+            AtomEnum::CARDINAL,
+            &[2],
+        )?;
+        let extents =
+            if self.supports_extents { self.request_extents(window)? } else { Extents::default() };
+        Ok(Pending { window, extents })
+    }
+
+    fn request_extents(&mut self, window: u32) -> Result<Extents, DisplayError> {
+        let a = self.atoms;
+        let ev = ClientMessageEvent::new(32, window, a._NET_REQUEST_FRAME_EXTENTS, [0u32; 5]);
+        self.conn.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
+            ev,
+        )?;
+        self.conn.flush()?;
+        let deadline = Instant::now() + EXTENTS_DEADLINE;
+        loop {
+            while let Some(event) = self.conn.poll_for_event()? {
+                if let Event::PropertyNotify(p) = event
+                    && p.window == window
+                    && p.atom == a._NET_FRAME_EXTENTS
+                {
+                    self.round_trips = self.round_trips.saturating_add(1);
+                    let reply = self
+                        .conn
+                        .get_property(
+                            false,
+                            window,
+                            a._NET_FRAME_EXTENTS,
+                            AtomEnum::CARDINAL,
+                            0,
+                            4,
+                        )?
+                        .reply()?;
+                    let v: Vec<u32> = reply.value32().map(Iterator::collect).unwrap_or_default();
+                    return Ok(match v.as_slice() {
+                        [left, right, top, bottom, ..] => {
+                            Extents { left: *left, right: *right, top: *top, bottom: *bottom }
+                        }
+                        _ => Extents::default(),
+                    });
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                // The window manager advertised the request but did not answer: no decorations
+                // known, so the window may be resized after map. Recorded, not fatal.
+                return Ok(Extents::default());
+            }
+            wait_readable(&self.conn, deadline - now)?;
+        }
+    }
+
+    /// The largest client size that fits the work area beside `pending`'s decorations; `None`
+    /// if the decorations leave no room at all.
+    #[must_use]
+    pub fn client_area(&self, pending: &Pending) -> Option<Size> {
+        let (_, _, w, h) = self.work_area;
+        let e = pending.extents;
+        Size::new(
+            w.saturating_sub(e.left.saturating_add(e.right)),
+            h.saturating_sub(e.top.saturating_add(e.bottom)),
+        )
+    }
+
+    /// Sizes and places the window, creates its frame pixmap in shared memory, and (with a
+    /// compositor) maps it hidden. Returns the frame memory for the renderer to fill.
+    ///
+    /// # Errors
+    /// The connection fails, or the shared segment cannot be made or attached.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "typestate: taking the pending window by value means it is shown once"
+    )]
+    pub fn show(
+        &mut self,
+        pending: Pending,
+        size: Size,
+    ) -> Result<(Shown, FrameMemory), DisplayError> {
+        let window = pending.window;
+        let (ax, ay, aw, ah) = self.work_area;
+        let e = pending.extents;
+        // Centred in the work area, decorations included.
+        let outer_w = size.width().saturating_add(e.left).saturating_add(e.right);
+        let outer_h = size.height().saturating_add(e.top).saturating_add(e.bottom);
+        let x = ax.saturating_add(i32::try_from(aw.saturating_sub(outer_w) / 2).unwrap_or(0));
+        let y = ay.saturating_add(i32::try_from(ah.saturating_sub(outer_h) / 2).unwrap_or(0));
+        self.conn.configure_window(
+            window,
+            &ConfigureWindowAux::new().x(x).y(y).width(size.width()).height(size.height()),
+        )?;
+        // WM_NORMAL_HINTS: user-specified position and size (USPosition | USSize), so the window
+        // manager neither places nor resizes the window (docs/plan.md §4.1).
+        let mut hints = [0u32; 18];
+        if let Some(flags) = hints.get_mut(0) {
+            *flags = 1 | 2;
+        }
+        for (slot, value) in hints.iter_mut().skip(1).zip([
+            x.cast_unsigned(),
+            y.cast_unsigned(),
+            size.width(),
+            size.height(),
+        ]) {
+            *slot = value;
+        }
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            AtomEnum::WM_NORMAL_HINTS,
+            AtomEnum::WM_SIZE_HINTS,
+            &hints,
+        )?;
+
+        let len = usize::try_from(size.pixels())
+            .ok()
+            .and_then(|p| p.checked_mul(4))
+            .ok_or(DisplayError::FrameSize { expected: usize::MAX, actual: 0 })?;
+        let (memory, fd) = FrameMemory::new(len)?;
+        let segment = self.conn.generate_id()?;
+        self.conn.shm_attach_fd(segment, fd, false)?;
+        let pixmap = self.conn.generate_id()?;
+        let (w16, h16) = (
+            u16::try_from(size.width()).map_err(|_e| DisplayError::BadSetup)?,
+            u16::try_from(size.height()).map_err(|_e| DisplayError::BadSetup)?,
+        );
+        self.conn.shm_create_pixmap(pixmap, window, w16, h16, self.depth, segment, 0)?;
+
+        if self.compositor {
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                window,
+                self.atoms._NET_WM_WINDOW_OPACITY,
+                AtomEnum::CARDINAL,
+                &[0],
+            )?;
+            self.conn.map_window(window)?;
+        }
+        self.conn.flush()?;
+        Ok((Shown { window, pixmap, size, presented: None }, memory))
+    }
+
+    /// Puts the first frame on screen: its pixmap becomes the window's background, so the
+    /// server itself paints it now and on every later Expose.
+    ///
+    /// # Errors
+    /// [`DisplayError::FrameSize`] if `frame` is not this window's size (nothing is shown); or
+    /// the connection fails.
+    pub fn present_first(
+        &mut self,
+        shown: &mut Shown,
+        frame: FrameMemory,
+    ) -> Result<(), DisplayError> {
+        let expected = usize::try_from(shown.size.pixels()).unwrap_or(usize::MAX).saturating_mul(4);
+        if frame.len() != expected {
+            return Err(DisplayError::FrameSize { expected, actual: frame.len() });
+        }
+        let background = ChangeWindowAttributesAux::new().background_pixmap(shown.pixmap);
+        self.conn.change_window_attributes(shown.window, &background)?;
+        if self.compositor {
+            self.conn.clear_area(false, shown.window, 0, 0, 0, 0)?;
+            self.conn.delete_property(shown.window, self.atoms._NET_WM_WINDOW_OPACITY)?;
+        } else {
+            self.conn.map_window(shown.window)?;
+        }
+        self.conn.flush()?;
+        shown.presented = Some(frame);
+        Ok(())
+    }
+
+    /// The next thing the user asked for. Blocks.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn next_event(&mut self, shown: &Shown) -> Result<UiEvent, DisplayError> {
+        loop {
+            let event = self.conn.wait_for_event()?;
+            if let Event::KeyPress(k) = event {
+                let keysym = self.keysym(k.detail)?;
+                // q, w, Q, W, with or without Ctrl (docs/plan.md §4.5).
+                if matches!(keysym, 0x71 | 0x77 | 0x51 | 0x57) {
+                    return Ok(UiEvent::Close);
+                }
+            } else if let Event::ClientMessage(c) = event {
+                if c.window == shown.window
+                    && c.type_ == self.atoms.WM_PROTOCOLS
+                    && c.data.as_data32().first() == Some(&self.atoms.WM_DELETE_WINDOW)
+                {
+                    return Ok(UiEvent::Close);
+                }
+            } else if let Event::MappingNotify(_) = event {
+                self.keymap = None;
+            }
+            // Everything else needs nothing: the background pixmap repaints exposed areas.
+        }
+    }
+
+    fn keysym(&mut self, keycode: Keycode) -> Result<Keysym, DisplayError> {
+        if self.keymap.is_none() {
+            let setup = self.conn.setup();
+            let (min, max) = (setup.min_keycode, setup.max_keycode);
+            let count = max.saturating_sub(min).saturating_add(1);
+            let reply = self.conn.get_keyboard_mapping(min, count)?.reply()?;
+            self.keymap =
+                Some(Keymap { min, per: reply.keysyms_per_keycode, keysyms: reply.keysyms });
+        }
+        Ok(self.keymap.as_ref().map_or(0, |m| m.unshifted(keycode)))
+    }
+}
+
+#[derive(Debug)]
+struct Keymap {
+    min: Keycode,
+    per: u8,
+    keysyms: Vec<Keysym>,
+}
+
+impl Keymap {
+    /// The first (unshifted) keysym of `keycode`; 0 (`NoSymbol`) if there is none.
+    fn unshifted(&self, keycode: Keycode) -> Keysym {
+        let index =
+            usize::from(keycode.saturating_sub(self.min)).saturating_mul(usize::from(self.per));
+        self.keysyms.get(index).copied().unwrap_or(0)
+    }
+}
+
+/// The current desktop's work area from `_NET_WORKAREA` (x, y, w, h per desktop), or the whole
+/// screen when the window manager publishes none.
+fn work_area_of(area: &[u32], desktop: u32, screen: (u32, u32)) -> (i32, i32, u32, u32) {
+    let start = usize::try_from(desktop).ok().and_then(|d| d.checked_mul(4));
+    let entry = start.and_then(|s| area.get(s..s.checked_add(4)?)).or_else(|| area.get(0..4));
+    match entry {
+        Some([x, y, w, h]) if *w > 0 && *h > 0 => {
+            (i32::try_from(*x).unwrap_or(0), i32::try_from(*y).unwrap_or(0), *w, *h)
+        }
+        _ => (0, 0, screen.0, screen.1),
+    }
+}
+
+fn wait_readable(conn: &RustConnection, timeout: Duration) -> Result<(), DisplayError> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::os::fd::AsFd as _;
+    let fd = conn.stream().as_fd();
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    let timeout = Timespec::try_from(timeout).ok();
+    poll(&mut fds, timeout.as_ref()).map_err(DisplayError::Memory)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::work_area_of;
+
+    #[test]
+    fn the_current_desktops_work_area_is_used() {
+        let area = [0, 33, 1920, 1047, 0, 0, 1000, 800];
+        assert_eq!(work_area_of(&area, 0, (1920, 1080)), (0, 33, 1920, 1047));
+        assert_eq!(work_area_of(&area, 1, (1920, 1080)), (0, 0, 1000, 800));
+    }
+
+    #[test]
+    fn a_missing_or_short_entry_falls_back() {
+        assert_eq!(work_area_of(&[0, 33, 1920, 1047], 5, (1920, 1080)), (0, 33, 1920, 1047));
+        assert_eq!(work_area_of(&[], 0, (1920, 1080)), (0, 0, 1920, 1080));
+        assert_eq!(work_area_of(&[0, 0, 0, 0], 0, (640, 480)), (0, 0, 640, 480));
+    }
+}

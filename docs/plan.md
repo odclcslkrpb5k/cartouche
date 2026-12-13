@@ -721,9 +721,37 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
     abort is made non-dumpable so the host's systemd-coredump keeps nothing).
   - The pre-push stamp hook, and Galley's push and wait guards.
   - `tools/prove-checks`: 32 plants, each caught at its own step for its stated reason.
-- **M1b: the flicker gate.** The xfwm4/Composite/RECORD spike under Xvfb, a minimal window
-  showing a generated frame on the §4.1 startup path, then the protocol oracle and pixel probe
-  in the gate.
+- **M1b: the flicker gate.** *Done 2026-12-12:*
+  - **Spike:** Xvfb in the image offers Composite, Damage, Present, MIT-SHM, SYNC and RECORD.
+    xfwm4 runs as the window manager under a private `dbus-run-session` (it needs Xfconf). Its
+    compositor isn't needed: the probe plays the compositor, which keeps the gate independent of
+    xfwm4's damage rule.
+  - **The startup path in `display`** (§4.1):
+    - two pipelined batches;
+    - compositor detection through the `_NET_WM_CM_Sn` owner;
+    - frame extents only when the window manager advertises them, with a 100 ms deadline;
+    - the current desktop's work area;
+    - a window created at its final size and centred, with USPosition and USSize;
+    - the frame in an SHM pixmap from a memfd: the one `unsafe` exception, `shm.rs`;
+    - opacity 0 and an immediate map with a compositor, the background pixmap before map
+      without one;
+    - the first present as background pixmap plus ClearArea, which refuses a frame of the wrong
+      size;
+    - q, w, Ctrl+Q and Ctrl+W close the window.
+  - **`cartouche --pattern=WxH`:** a generated image on that path. A worker renders into the
+    shared frame and returns it by value before the present.
+  - **`probe/`:** its own workspace and lockfile.
+    - The RECORD protocol oracle (layer 1), with a unit test per rule.
+    - The pixel probe (layer 2): strict compositor or none, every map, damage and opacity
+      change captured and compared with `tools/reference-pattern`, an independent Python
+      rendering. M1b's first live capture differed from it in 0 pixels.
+  - **`tools/xtest`** (a gate step) runs both layers on both paths, for a pattern that fills its
+    window and one that sits in the 128×128 floor.
+  - **Six flicker plants** (source patches), each caught by the layer meant to catch it.
+  - **A known limit:** the pattern renders in milliseconds, so the pixel probe's captures all
+    follow the present. The hidden-window states it is built to watch become observable with
+    M2's real decode times. Until then, ordering is proven by the oracle alone, which is
+    deterministic.
 - **M1 (as planned): scaffold and gate.** Delete `spikes/` behind a tag. Workspace, lints, canary, Dockerfile,
   `./check`, `prove-checks`, cargo-deny, structural checks, CP-3. The xfwm4/Composite/RECORD
   spike under Xvfb, then the protocol oracle and pixel probe in the gate.

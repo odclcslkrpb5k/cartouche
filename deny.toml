@@ -42,6 +42,7 @@ wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
     { crate = "anyhow", reason = "errors are typed enums in our own words (docs/plan.md §7)" },
+    { crate = "x11rb", wrappers = ["cartouche-display", "cartouche-probe"], reason = "only display speaks X (docs/plan.md §3); the probe is test tooling in its own workspace" },
 ]
 
 [sources]

@@ -14,8 +14,10 @@
     clippy::unimplemented
 )]
 
+mod layout;
 mod orientation;
 mod size;
 
+pub use layout::PixelLayout;
 pub use orientation::Orientation;
 pub use size::Size;

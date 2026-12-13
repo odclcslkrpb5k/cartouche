@@ -68,6 +68,17 @@ tests() {
   tools/check-test-floor
 }
 
+# The probe lives outside the workspace (its own lockfile and features); held to the same checks.
+probe_checks() {
+  local m=probe/Cargo.toml t=.cache/probe-target log=.cache/probe-clippy.log
+  cargo fmt --manifest-path "$m" --check
+  cargo clippy --manifest-path "$m" --target-dir "$t" --all-targets --locked -- -D warnings 2>&1 |
+    tee "$log"
+  if grep -q '^warning' "$log"; then printf 'clippy printed warnings (see above)\n'; return 1; fi
+  cargo test --manifest-path "$m" --target-dir "$t" --locked --quiet
+  cargo deny --manifest-path "$m" --config deny.toml --locked check
+}
+
 release_build() {
   cargo build --release --locked -p cartouche
   local version
@@ -97,6 +108,8 @@ step "third-party notices" tools/third-party --check
 step "tests" tests
 step "release build" release_build
 step "panic and overflow behaviour (CP-3)" tools/cp3
+step "probe (format, clippy, tests, cargo-deny)" probe_checks
+step "display (Xvfb flicker gate)" tools/xtest 3
 printf '\n== all checks passed\n'
 if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then
   mkdir -p .cache/gate

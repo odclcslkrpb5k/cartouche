@@ -1,5 +1,6 @@
 //! The command line, parsed once into a [`Command`] (BD-1).
 
+use cartouche_format::Size;
 use std::ffi::OsString;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -8,6 +9,8 @@ pub(crate) enum Command {
     Version,
     /// Show the clipboard's image (docs/plan.md §4.8, M8).
     FromClipboard,
+    /// Show a generated test image of this size (the gate's display tests, docs/plan.md §6).
+    Pattern(Size),
     /// Show these files; a file name is bytes, never assumed UTF-8.
     Open(Vec<OsString>),
 }
@@ -18,6 +21,13 @@ pub(crate) enum ArgError {
     NothingToShow,
     /// `--from-clipboard` together with files.
     ClipboardAndFiles,
+    /// `--pattern=` without a valid `WIDTHxHEIGHT`.
+    BadPattern(String),
+}
+
+fn parse_size(text: &str) -> Option<Size> {
+    let (w, h) = text.split_once('x')?;
+    Size::new(w.parse().ok()?, h.parse().ok()?)
 }
 
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgError> {
@@ -34,6 +44,12 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
             Some("--version") => return Ok(Command::Version),
             Some("--from-clipboard") => from_clipboard = true,
             Some("--") => options_done = true,
+            Some(option) if option.starts_with("--pattern=") => {
+                let value = option.trim_start_matches("--pattern=");
+                return parse_size(value)
+                    .map(Command::Pattern)
+                    .ok_or_else(|| ArgError::BadPattern(value.to_owned()));
+            }
             Some(option) if option.starts_with('-') && option != "-" => {
                 return Err(ArgError::UnknownOption(option.to_owned()));
             }
@@ -70,6 +86,14 @@ mod tests {
             run(&["a.jpg", "b.png"]),
             Ok(Command::Open(vec!["a.jpg".into(), "b.png".into()]))
         );
+    }
+
+    #[test]
+    fn pattern_sizes() {
+        let size = cartouche_format::Size::new(640, 480).unwrap();
+        assert_eq!(run(&["--pattern=640x480"]), Ok(Command::Pattern(size)));
+        assert_eq!(run(&["--pattern=0x480"]), Err(ArgError::BadPattern("0x480".into())));
+        assert_eq!(run(&["--pattern=big"]), Err(ArgError::BadPattern("big".into())));
     }
 
     #[test]

@@ -50,10 +50,10 @@ plant_x11rb_outside_display() {
 plant_expired_waiver() {
   sed -i 's/^ignore = \[\]$/ignore = [\n    { id = "RUSTSEC-2020-0071", reason = "expires 2020-01-01: planted" },\n]/' deny.toml
 }
-# rustix contains unsafe; linking it into the binary must wait for a review in
-# docs/dependencies.md. It is already in the lockfile (crates/cp3), so --locked holds.
+# proptest contains unsafe and is in the lockfile (a dev-dependency), so --locked holds once the
+# workspace edges are updated; linking it into the binary must wait for a review.
 plant_unreviewed_shipped_dependency() {
-  sed -i 's/^cartouche-pipeline.workspace = true$/cartouche-pipeline.workspace = true\nrustix.workspace = true/' \
+  sed -i 's/^cartouche-pipeline.workspace = true$/cartouche-pipeline.workspace = true\nproptest.workspace = true/' \
     crates/app/Cargo.toml
   cargo update --workspace --quiet
 }
@@ -146,11 +146,39 @@ plant_panic_abort() {
   sed -i 's/^panic = "unwind"$/panic = "abort"/' Cargo.toml
 }
 
+# --- the flicker gate (docs/plan.md §6): source patches, never runtime flags ------------------
+plant_flicker_background_pixel() {
+  sed -i 's/^            .background_pixmap(x11rb::NONE)$/            .background_pixmap(x11rb::NONE)\n            .background_pixel(0x00ff_ffff)/' \
+    crates/display/src/x11.rs
+}
+# The compositor path maps without hiding the window first.
+plant_flicker_no_opacity() {
+  perl -0777 -i -pe 's/        if self\.compositor \{\n            self\.conn\.change_property32\(.*?\)\?;\n            self\.conn\.map_window\(window\)\?;/        if self.compositor {\n            self.conn.map_window(window)?;/s' \
+    crates/display/src/x11.rs
+}
+# The no-compositor path maps before the frame is the background.
+plant_flicker_map_before_frame() {
+  perl -0777 -i -pe 's/(            self\.conn\.map_window\(window\)\?;\n        \})/$1 else {\n            self.conn.map_window(window)?;\n        }/s' \
+    crates/display/src/x11.rs
+}
+plant_flicker_configure_after_map() {
+  perl -0777 -i -pe 's/(        self\.conn\.flush\(\)\?;\n        shown\.presented = Some\(frame\);)/        self.conn.configure_window(shown.window, \&ConfigureWindowAux::new().x(0))?;\n$1/s' \
+    crates/display/src/x11.rs
+}
+# No unit test covers the app's margin colour; only the pixel probe's floor scenario can see it.
+plant_flicker_wrong_background() {
+  sed -i 's/^const BACKGROUND: \[u8; 3\] = \[0, 0, 0\];$/const BACKGROUND: [u8; 3] = [0, 0, 1];/' crates/app/src/view.rs
+}
+# The oracle stops judging the map: the probe's own tests must notice.
+plant_probe_rule_disabled() {
+  sed -i 's/^                if compositor \&\& !hidden {$/                if compositor \&\& hidden {/' probe/src/oracle.rs
+}
+
 # name | the gate step it must fail at | an extended regex its log must match, so a plant that
 # fails for another reason (no network, an unrelated advisory) is not counted as proof
 plants=(
   "unsafe_call|structure|unsafe outside the allowed files"
-  "unsafe_exception|structure|expected 0 unsafe_code exception"
+  "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"
   "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
   "member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest"
@@ -178,9 +206,15 @@ plants=(
   "advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071"
   "stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date"
   "failing_test|tests|planted"
-  "deleted_test|tests|cartouche-format has 8 tests, floor is 9"
+  "deleted_test|tests|cartouche-format has [0-9]+ tests, floor is [0-9]+"
   "overflow_checks_off|panic and overflow behaviour (CP-3)|overflow +exit 44, wanted 101"
   "panic_abort|panic and overflow behaviour (CP-3)|contained +exit 134, wanted 0"
+  "flicker_background_pixel|display (Xvfb flicker gate)|VIOLATION: the window was created with a background pixel"
+  "flicker_no_opacity|display (Xvfb flicker gate)|VIOLATION: mapped without opacity 0 while a compositor runs"
+  "flicker_map_before_frame|display (Xvfb flicker gate)|VIOLATION: mapped before its frame was its background"
+  "flicker_configure_after_map|display (Xvfb flicker gate)|VIOLATION: the window was moved or resized after map"
+  "flicker_wrong_background|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference"
+  "probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED"
 )
 
 shard=""

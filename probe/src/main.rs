@@ -1,0 +1,153 @@
+//! The flicker gate's probe (docs/plan.md §6).
+//!
+//!   cartouche-probe oracle [--compositor] -- APP ARGS...
+//!   cartouche-probe pixel  [--compositor] --expect REF.ppm [--runs N] -- APP ARGS...
+//!
+//! Exits 0 when every rule held, 1 when one broke (each printed), 2 on a usage or setup error.
+
+mod oracle;
+mod pixel;
+mod requests;
+
+use std::process::{Command, ExitCode};
+use std::time::Duration;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+use x11rb::wrapper::ConnectionExt as _;
+
+/// Takes `_NET_WM_CM_Sn`, so the viewer sees a compositing manager (ICCCM selection ownership,
+/// with a window of the probe's own as the owner).
+pub(crate) fn own_cm_selection(
+    conn: &impl Connection,
+    screen: usize,
+    root: u32,
+) -> Result<(), String> {
+    let owner = conn.generate_id().map_err(|e| e.to_string())?;
+    conn.create_window(
+        0,
+        owner,
+        root,
+        -1,
+        -1,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_ONLY,
+        0,
+        &CreateWindowAux::new(),
+    )
+    .map_err(|e| e.to_string())?;
+    let name = format!("_NET_WM_CM_S{screen}");
+    let atom = conn
+        .intern_atom(false, name.as_bytes())
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .atom;
+    conn.set_selection_owner(owner, atom, x11rb::CURRENT_TIME).map_err(|e| e.to_string())?;
+    conn.sync().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+struct Args {
+    mode: String,
+    compositor: bool,
+    expect: Option<String>,
+    runs: u32,
+    app: Vec<String>,
+}
+
+fn parse(args: Vec<String>) -> Option<Args> {
+    let mut it = args.into_iter();
+    let mode = it.next()?;
+    let mut a = Args { mode, compositor: false, expect: None, runs: 1, app: Vec::new() };
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--compositor" => a.compositor = true,
+            "--expect" => a.expect = Some(it.next()?),
+            "--runs" => a.runs = it.next()?.parse().ok()?,
+            "--" => {
+                a.app = it.collect();
+                break;
+            }
+            _ => return None,
+        }
+    }
+    (!a.app.is_empty()).then_some(a)
+}
+
+#[expect(clippy::disallowed_methods, reason = "the probe's report is its stdout")]
+fn report(line: &str) {
+    use std::io::Write as _;
+    if writeln!(std::io::stdout().lock(), "{line}").is_err() {}
+}
+
+fn main() -> ExitCode {
+    let Some(args) = parse(std::env::args().skip(1).collect()) else {
+        report(
+            "usage: cartouche-probe oracle|pixel [--compositor] [--expect REF.ppm] [--runs N] -- APP...",
+        );
+        return ExitCode::from(2);
+    };
+    let path = if args.compositor { "compositor" } else { "no compositor" };
+    let Some((program, app_args)) = args.app.split_first() else { return ExitCode::from(2) };
+    let spawn = || Command::new(program).args(app_args).spawn();
+    match args.mode.as_str() {
+        "oracle" => match oracle::record(
+            spawn,
+            args.compositor,
+            Duration::from_secs(5),
+            Duration::from_millis(300),
+        ) {
+            Ok(v) => {
+                report(&format!(
+                    "oracle ({path}): {} requests, presented: {}",
+                    v.requests, v.presented
+                ));
+                for m in &v.violations {
+                    report(&format!("oracle ({path}): VIOLATION: {m}"));
+                }
+                if v.violations.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+            }
+            Err(e) => {
+                report(&format!("oracle ({path}): error: {e}"));
+                ExitCode::from(2)
+            }
+        },
+        "pixel" => {
+            let Some(reference) = args.expect.as_deref().map(std::fs::read) else {
+                report("pixel: --expect REF.ppm is required");
+                return ExitCode::from(2);
+            };
+            let reference =
+                match reference.map_err(|e| e.to_string()).and_then(|b| pixel::read_ppm(&b)) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        report(&format!("pixel: cannot read the reference: {e}"));
+                        return ExitCode::from(2);
+                    }
+                };
+            let mut failed = false;
+            for i in 0..args.runs {
+                match pixel::watch(spawn, args.compositor, &reference, Duration::from_millis(300)) {
+                    Ok(run) => {
+                        report(&format!(
+                            "pixel ({path}) run {i}: {} captures, {} visible, reference shown: {}",
+                            run.captures, run.visible, run.reached_reference
+                        ));
+                        for m in &run.violations {
+                            report(&format!("pixel ({path}) run {i}: VIOLATION: {m}"));
+                        }
+                        failed |= !run.violations.is_empty();
+                    }
+                    Err(e) => {
+                        report(&format!("pixel ({path}) run {i}: error: {e}"));
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            if failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
+        }
+        _ => ExitCode::from(2),
+    }
+}

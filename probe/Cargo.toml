@@ -1,0 +1,30 @@
+# The flicker gate's probe (docs/plan.md §6): a test-only X client, outside the workspace with its
+# own lockfile, so its x11rb features (composite, damage, record) never reach the viewer's build.
+# The gate formats, lints, denies and tests it like the workspace.
+# Its own workspace: never a member of the viewer's.
+[workspace]
+
+[package]
+name = "cartouche-probe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "MIT"
+
+[dependencies]
+x11rb = { version = "=0.14.0", default-features = false, features = ["composite", "damage", "record", "xfixes"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unknown_lints = { level = "deny", priority = -100 }
+unused_must_use = "deny"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+indexing_slicing = "deny"
+dbg_macro = "deny"
+
+[profile.release]
+overflow-checks = true

@@ -16,7 +16,9 @@
 )]
 
 mod contain;
+mod pattern;
 mod plan;
 
 pub use contain::{Panicked, contain};
+pub use pattern::{FrameSizeMismatch, frame_len, pattern_rgb, render_pattern};
 pub use plan::{MinSize, Plan, fit, plan, stored_target};

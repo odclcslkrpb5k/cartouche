@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# The flicker gate under Xvfb (docs/plan.md §6, layers 1 and 2). Runs inside the build container.
+#
+# xfwm4 frames windows with its compositor off; the probe plays the compositor where a scenario
+# needs one. For each scenario and both startup paths (a compositor running, and none):
+#   layer 1, the protocol oracle (X RECORD): the startup requests obey the rules;
+#   layer 2, the pixel probe: every visible capture equals the independent reference.
+#   tools/xtest [RUNS]      (pixel runs per scenario and path; default 3)
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+runs=${1:-3}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/.cache/target}
+probe_target=$PWD/.cache/probe-target
+out=.cache/xtest
+mkdir -p "$out"
+
+cargo build --release --locked -p cartouche --quiet
+(cd probe && CARGO_TARGET_DIR=$probe_target cargo build --release --locked --quiet)
+app=$CARGO_TARGET_DIR/release/cartouche
+probe=$probe_target/release/cartouche-probe
+
+display=:93
+Xvfb "$display" -screen 0 1920x1080x24 -nolisten tcp +extension RECORD >"$out/xvfb.log" 2>&1 &
+xvfb=$!
+export DISPLAY=$display
+cleanup() { kill "$xvfb" 2>/dev/null || true; }
+trap cleanup EXIT
+tools/wait-for 10 xdpyinfo >/dev/null 2>&1 || { printf 'xtest: Xvfb did not start\n'; exit 1; }
+
+# The window manager needs Xfconf, which needs a session bus: a private one for this run.
+# shellcheck disable=SC2016 # expanded by the inner shell
+dbus-run-session -- bash -c '
+  set -euo pipefail
+  out=$1 runs=$2 app=$3 probe=$4
+  xfwm4 --compositor=off >"$out/xfwm4.log" 2>&1 &
+  tools/wait-for 10 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window" ||
+    { printf "xtest: xfwm4 did not start\n"; exit 1; }
+  fail=0
+  # name | pattern size | window size the planner must choose (the 128 floor for the small one)
+  for scenario in "fills|640x400|640x400" "floor|50x30|128x128"; do
+    IFS="|" read -r name image window <<<"$scenario"
+    ref=$out/$name.ppm
+    tools/reference-pattern "${window%x*}" "${window#*x}" "${image%x*}" "${image#*x}" "$ref"
+    for path in "--compositor" ""; do
+      label=$name${path:+ (compositor)}
+      # shellcheck disable=SC2086 # $path is empty or one flag
+      if ! "$probe" oracle $path -- "$app" "--pattern=$image"; then
+        printf "xtest: FAILED oracle: %s\n" "$label"; fail=1
+      fi
+      # shellcheck disable=SC2086
+      if ! "$probe" pixel $path --expect "$ref" --runs "$runs" -- "$app" "--pattern=$image"; then
+        printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+      fi
+    done
+  done
+  exit "$fail"
+' xtest "$out" "$runs" "$app" "$probe"
+printf 'xtest: every scenario passed\n'

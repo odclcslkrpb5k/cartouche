@@ -2,6 +2,7 @@
 
 mod args;
 mod output;
+mod view;
 
 use std::process::ExitCode;
 
@@ -14,6 +15,7 @@ const VERSION: &str = match option_env!("CARTOUCHE_VERSION") {
 const HELP: &str = "\
 usage: cartouche FILE...
        cartouche --from-clipboard
+       cartouche --pattern=WIDTHxHEIGHT   a generated test image (the gate's display tests)
 
 Shows images. Keys: q, w, Ctrl+Q or Ctrl+W close the window; Escape leaves fullscreen.
 (Viewing arrives in milestone M2; see docs/plan.md.)";
@@ -33,6 +35,10 @@ fn main() -> ExitCode {
         Ok(args::Command::Version) => {
             output::out(&format!("cartouche {VERSION}")).map(|()| ExitCode::SUCCESS)
         }
+        Ok(args::Command::Pattern(size)) => match view::show_pattern(size) {
+            Ok(()) => Ok(ExitCode::SUCCESS),
+            Err(e) => output::err(&e.to_string()).map(|()| ExitCode::FAILURE),
+        },
         Ok(args::Command::Open(_) | args::Command::FromClipboard) => {
             output::err("viewing is not built yet (milestone M2)").map(|()| ExitCode::from(2))
         }
@@ -42,6 +48,7 @@ fn main() -> ExitCode {
             args::ArgError::ClipboardAndFiles => {
                 "--from-clipboard takes no files; see --help".to_owned()
             }
+            args::ArgError::BadPattern(v) => format!("--pattern needs WIDTHxHEIGHT, not {v}"),
         })
         .map(|()| ExitCode::from(2)),
     };
