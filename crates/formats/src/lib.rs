@@ -21,7 +21,8 @@ pub fn mime_types() -> Vec<&'static str> {
     ALL.iter().flat_map(|f| f.mime_types().iter().copied()).collect()
 }
 
-// The conformance suite in tests/ uses proptest; unit tests see dev-dependencies too.
+// The conformance suite in tests/ uses proptest (mutated fixtures); unit tests see
+// dev-dependencies too.
 #[cfg(test)]
 use proptest as _;
 

@@ -35,18 +35,37 @@ fn transparency(value: &str) -> Option<Transparency> {
     if value.starts_with('#') {
         return colour(value).map(Transparency::Colour);
     }
-    if let Some(rest) = value.strip_prefix("~/") {
-        let home = std::env::var_os("HOME")?;
-        return Some(Transparency::Image(PathBuf::from(home).join(rest)));
-    }
-    let path = PathBuf::from(value);
-    path.is_absolute().then_some(Transparency::Image(path))
+    // A path is checked once built: an empty or relative HOME would make `~/x` relative (M2
+    // review). Its length is bounded so the decode helper's message always fits.
+    let path = match value.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+        None => PathBuf::from(value),
+    };
+    (path.is_absolute() && path.as_os_str().len() <= MAX_PATH).then_some(Transparency::Image(path))
 }
 
-/// Why the file was refused: the line, for the title (never the file's contents, DP-3).
+/// The longest transparency image path accepted: `PATH_MAX`.
+const MAX_PATH: usize = 4096;
+
+/// Why the file was refused, for the title (never the file's contents, DP-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ConfigError {
-    pub(crate) line: usize,
+pub(crate) enum ConfigError {
+    /// A line that is not a known `key = value`.
+    Line(usize),
+    /// The file exists but cannot be read (M2 review: this fell back to the defaults silently).
+    Unreadable,
+    /// The file is not UTF-8 (M2 review: this was reported as "line 0").
+    NotUtf8,
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Line(line) => write!(f, "line {line}"),
+            Self::Unreadable => f.write_str("cannot be read"),
+            Self::NotUtf8 => f.write_str("not UTF-8 text"),
+        }
+    }
 }
 
 /// A side in pixels, or blank for no floor (`Ok(None)`); at most 16 384.
@@ -70,6 +89,8 @@ fn colour(value: &str) -> Option<[u8; 3]> {
 
 pub(crate) fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut config = Config::default();
+    // A byte-order mark is not part of the first key (M2 review: it made line 1 fail).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw) in text.lines().enumerate() {
         let line = index.saturating_add(1);
         // Comments are whole lines: a colour value starts with `#` too, so a trailing comment
@@ -78,16 +99,18 @@ pub(crate) fn parse(text: &str) -> Result<Config, ConfigError> {
         if content.is_empty() || content.starts_with('#') {
             continue;
         }
-        let (key, value) = content.split_once('=').ok_or(ConfigError { line })?;
+        let (key, value) = content.split_once('=').ok_or(ConfigError::Line(line))?;
         let value = value.trim();
         match key.trim() {
-            "min_width" => config.min.width = side(value).map_err(|()| ConfigError { line })?,
-            "min_height" => config.min.height = side(value).map_err(|()| ConfigError { line })?,
-            "background" => config.background = colour(value).ok_or(ConfigError { line })?,
-            "transparency" => {
-                config.transparency = transparency(value).ok_or(ConfigError { line })?;
+            "min_width" => config.min.width = side(value).map_err(|()| ConfigError::Line(line))?,
+            "min_height" => {
+                config.min.height = side(value).map_err(|()| ConfigError::Line(line))?;
             }
-            _ => return Err(ConfigError { line }),
+            "background" => config.background = colour(value).ok_or(ConfigError::Line(line))?,
+            "transparency" => {
+                config.transparency = transparency(value).ok_or(ConfigError::Line(line))?;
+            }
+            _ => return Err(ConfigError::Line(line)),
         }
     }
     Ok(config)
@@ -104,10 +127,13 @@ fn path() -> Option<PathBuf> {
 /// The configuration, or the defaults and why the file was refused. A missing file is the
 /// defaults, not an error.
 pub(crate) fn load() -> (Config, Option<ConfigError>) {
-    let Some(text) = path().and_then(|p| std::fs::read(p).ok()) else {
-        return (Config::default(), None);
+    let Some(path) = path() else { return (Config::default(), None) };
+    let text = match std::fs::read(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Config::default(), None),
+        Err(_e) => return (Config::default(), Some(ConfigError::Unreadable)),
     };
-    match std::str::from_utf8(&text).map_err(|_e| ConfigError { line: 0 }).and_then(parse) {
+    match std::str::from_utf8(&text).map_err(|_e| ConfigError::NotUtf8).and_then(parse) {
         Ok(config) => (config, None),
         Err(e) => (Config::default(), Some(e)),
     }
@@ -149,16 +175,43 @@ mod tests {
             Transparency::Image(p) if p.ends_with("tile.png") && p.is_absolute()
         ));
         // A relative path is ambiguous (relative to what?), and refused.
-        assert_eq!(parse("transparency = tile.png"), Err(ConfigError { line: 1 }));
-        assert_eq!(parse("transparency = #12"), Err(ConfigError { line: 1 }));
+        assert_eq!(parse("transparency = tile.png"), Err(ConfigError::Line(1)));
+        assert_eq!(parse("transparency = #12"), Err(ConfigError::Line(1)));
     }
 
     #[test]
     fn any_bad_line_refuses_the_whole_file() {
-        assert_eq!(parse("min_width = 100\nmin_widht = 5\n"), Err(ConfigError { line: 2 }));
-        assert_eq!(parse("background = red"), Err(ConfigError { line: 1 }));
-        assert_eq!(parse("min_height = -3"), Err(ConfigError { line: 1 }));
-        assert_eq!(parse("min_height = 99999"), Err(ConfigError { line: 1 }));
-        assert_eq!(parse("just words"), Err(ConfigError { line: 1 }));
+        assert_eq!(parse("min_width = 100\nmin_widht = 5\n"), Err(ConfigError::Line(2)));
+        assert_eq!(parse("background = red"), Err(ConfigError::Line(1)));
+        assert_eq!(parse("min_height = -3"), Err(ConfigError::Line(1)));
+        assert_eq!(parse("min_height = 99999"), Err(ConfigError::Line(1)));
+        assert_eq!(parse("just words"), Err(ConfigError::Line(1)));
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::{ConfigError, Transparency, parse};
+
+    #[test]
+    fn a_byte_order_mark_is_not_part_of_the_first_key() {
+        assert!(parse("\u{feff}min_width = 10\n").is_ok());
+    }
+
+    #[test]
+    fn an_overlong_path_is_refused_so_the_helper_message_always_fits() {
+        let long = format!("transparency = /{}", "a".repeat(5000));
+        assert_eq!(parse(&long), Err(ConfigError::Line(1)));
+        assert_eq!(
+            parse("transparency = /tiles/a.png").unwrap().transparency,
+            Transparency::Image("/tiles/a.png".into())
+        );
+    }
+
+    #[test]
+    fn errors_name_the_line_or_the_reason() {
+        assert_eq!(ConfigError::Line(3).to_string(), "line 3");
+        assert_eq!(ConfigError::Unreadable.to_string(), "cannot be read");
+        assert_eq!(ConfigError::NotUtf8.to_string(), "not UTF-8 text");
     }
 }

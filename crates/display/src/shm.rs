@@ -8,18 +8,27 @@
 //! gives it back through a channel, or the decode helper process (docs/plan.md §7) maps its own
 //! view of the same memfd through [`FrameMemory::map`]. The viewer does not touch its own
 //! mapping until the helper has said it is done, or has been killed and reaped. The server reads
-//! the segment only after that, so no two parties ever write, or write and read, at once. Mapping
-//! a memfd only ever yields plain memory: a peer can change its bytes but never make this
-//! mapping unsound.
+//! the segment only after that, so no two parties ever write, or write and read, at once.
+//!
+//! A peer holding the memfd can change its bytes, which are plain memory, but not its size: every
+//! frame memfd is sealed against shrinking and growing at creation (`F_SEAL_SHRINK`, `GROW`,
+//! `SEAL`), and [`FrameMemory::map`] refuses one without those seals. Without them, a compromised
+//! helper could `ftruncate` the memfd and turn the viewer's next access into a SIGBUS (M2 review).
 #![expect(
     unsafe_code,
     reason = "mmap/munmap of the shared frame segment; the safety argument is above"
 )]
 
 use rustix::fd::OwnedFd;
-use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
+use rustix::fs::{
+    MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, ftruncate, memfd_create,
+};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use std::ptr::NonNull;
+
+/// The seals every frame memfd carries: fixed size, and no further seals (so none can be removed
+/// or added to turn it writable-only or similar).
+const REQUIRED_SEALS: SealFlags = SealFlags::SHRINK.union(SealFlags::GROW).union(SealFlags::SEAL);
 
 /// A frame's bytes, mapped from a memfd that the X server also maps.
 #[derive(Debug)]
@@ -40,8 +49,11 @@ impl FrameMemory {
     /// # Errors
     /// The system call's error, if the memfd cannot be made, sized or mapped.
     pub fn new(len: usize) -> rustix::io::Result<(Self, OwnedFd)> {
-        let fd = memfd_create("cartouche-frame", MemfdFlags::CLOEXEC)?;
+        let fd = memfd_create("cartouche-frame", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
         ftruncate(&fd, u64::try_from(len).map_err(|_e| rustix::io::Errno::INVAL)?)?;
+        // Sealed at its size: no holder of the memfd (the helper, the server) can shrink it
+        // under a mapping, which would make the next access a SIGBUS (M2 review).
+        fcntl_add_seals(&fd, REQUIRED_SEALS)?;
         let for_server = rustix::io::dup(&fd)?;
         Ok((Self::map(fd, len)?, for_server))
     }
@@ -57,6 +69,10 @@ impl FrameMemory {
         let size = rustix::fs::fstat(&fd)?.st_size;
         if u64::try_from(size).ok() != u64::try_from(len).ok() || len == 0 {
             return Err(rustix::io::Errno::INVAL);
+        }
+        // Only a memfd sealed at this size is mapped: then no one can shrink it later.
+        if !fcntl_get_seals(&fd)?.contains(REQUIRED_SEALS) {
+            return Err(rustix::io::Errno::PERM);
         }
         // SAFETY: `fd` is a memfd of exactly `len` bytes (checked above), mapped shared and
         // read-write; the kernel picks the address, so nothing else lives there.
@@ -119,6 +135,18 @@ mod tests {
         let mut other = FrameMemory::map(frame.share().unwrap(), 4096).unwrap();
         other.bytes_mut().fill(9);
         assert!(frame.bytes_mut().iter().all(|&b| b == 9));
+    }
+
+    #[test]
+    fn frames_are_sealed_against_resizing_and_unsealed_memfds_are_refused() {
+        use rustix::fs::{MemfdFlags, SealFlags, fcntl_get_seals, ftruncate, memfd_create};
+        let (frame, _fd) = FrameMemory::new(4096).unwrap();
+        let shared = frame.share().unwrap();
+        assert!(fcntl_get_seals(&shared).unwrap().contains(SealFlags::SHRINK | SealFlags::GROW));
+        assert!(ftruncate(&shared, 0).is_err(), "a sealed frame cannot be shrunk");
+        let bare = memfd_create("unsealed", MemfdFlags::CLOEXEC).unwrap();
+        ftruncate(&bare, 4096).unwrap();
+        assert!(FrameMemory::map(bare, 4096).is_err(), "an unsealed memfd is not mapped");
     }
 
     #[test]

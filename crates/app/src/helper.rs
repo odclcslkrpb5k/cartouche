@@ -30,7 +30,7 @@ use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The largest message either side accepts.
 const MAX_MESSAGE: usize = 1 << 16;
@@ -241,22 +241,54 @@ fn send_with_fd(stream: &mut UnixStream, payload: &[u8], fd: &OwnedFd) -> std::i
     stream.write_all(bytes.get(sent..).unwrap_or_default())
 }
 
-fn read_payload(stream: &mut UnixStream, first: &[u8]) -> std::io::Result<Vec<u8>> {
+/// Fills `buf`, by `deadline` if there is one. The deadline is absolute: the time left is set
+/// before every read, so a peer that trickles a byte at a time cannot stretch it (M2 review: a
+/// per-read timeout let a helper sending a byte every few seconds run for ever).
+fn read_all(
+    stream: &mut UnixStream,
+    buf: &mut [u8],
+    deadline: Option<Instant>,
+) -> std::io::Result<()> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        if let Some(deadline) = deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            stream.set_read_timeout(Some(left))?;
+        }
+        match stream.read(buf.get_mut(filled..).unwrap_or_default()) {
+            Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => filled = filled.saturating_add(n),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn read_payload(
+    stream: &mut UnixStream,
+    first: &[u8],
+    deadline: Option<Instant>,
+) -> std::io::Result<Vec<u8>> {
     let mut header = [0u8; 4];
     let (have, need) = header.split_at_mut(first.len().min(4));
     have.copy_from_slice(first.get(..have.len()).unwrap_or_default());
-    stream.read_exact(need)?;
+    read_all(stream, need, deadline)?;
     let len = usize::try_from(u32::from_le_bytes(header)).unwrap_or(usize::MAX);
     if len > MAX_MESSAGE {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "message too long"));
     }
     let mut payload = vec![0u8; len];
-    stream.read_exact(&mut payload)?;
+    read_all(stream, &mut payload, deadline)?;
     Ok(payload)
 }
 
-fn recv(stream: &mut UnixStream) -> std::io::Result<Vec<u8>> {
-    read_payload(stream, &[])
+/// One whole message, by `deadline`.
+fn recv(stream: &mut UnixStream, deadline: Instant) -> std::io::Result<Vec<u8>> {
+    read_payload(stream, &[], Some(deadline))
 }
 
 /// Receives a message and the one descriptor attached to it.
@@ -281,7 +313,7 @@ fn recv_with_fd(stream: &mut UnixStream) -> std::io::Result<(Vec<u8>, Option<Own
     if got.bytes == 0 {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
-    let payload = read_payload(stream, first.get(..got.bytes).unwrap_or_default())?;
+    let payload = read_payload(stream, first.get(..got.bytes).unwrap_or_default(), None)?;
     Ok((payload, fd))
 }
 
@@ -302,7 +334,8 @@ fn failure(e: &std::io::Error) -> HelperFailure {
 /// A running helper. Dropping it kills and reaps the process if it has not exited.
 #[derive(Debug)]
 pub(crate) struct Helper {
-    child: Child,
+    /// `None` once dropped (it may then be reaped on a thread of its own).
+    child: Option<Child>,
     stream: UnixStream,
     /// [`PROBE_DEADLINE`] and [`RENDER_DEADLINE`]; tests shorten them.
     deadlines: (Duration, Duration),
@@ -329,7 +362,7 @@ impl Helper {
     pub(crate) fn start(mut cmd: Command) -> std::io::Result<Self> {
         let (ours, theirs) = UnixStream::pair()?;
         let child = cmd.stdin(Stdio::from(OwnedFd::from(theirs))).stdout(Stdio::null()).spawn()?;
-        Ok(Self { child, stream: ours, deadlines: (PROBE_DEADLINE, RENDER_DEADLINE) })
+        Ok(Self { child: Some(child), stream: ours, deadlines: (PROBE_DEADLINE, RENDER_DEADLINE) })
     }
 
     /// The helper's probe result.
@@ -337,8 +370,8 @@ impl Helper {
     /// # Errors
     /// Why there is none.
     pub(crate) fn probed(&mut self) -> Result<Probed, HelperFailure> {
-        self.stream.set_read_timeout(Some(self.deadlines.0)).map_err(|_e| HelperFailure::Died)?;
-        let bytes = recv(&mut self.stream).map_err(|e| failure(&e))?;
+        let bytes =
+            recv(&mut self.stream, Instant::now() + self.deadlines.0).map_err(|e| failure(&e))?;
         decode_probed(&bytes).ok_or(HelperFailure::Garbled)
     }
 
@@ -366,20 +399,31 @@ impl Helper {
         let fd = frame.share().map_err(|_e| HelperFailure::Died)?;
         send_with_fd(&mut self.stream, &encode_params(params), &fd)
             .map_err(|_e| HelperFailure::Died)?;
-        self.stream.set_read_timeout(Some(self.deadlines.1)).map_err(|_e| HelperFailure::Died)?;
-        let bytes = recv(&mut self.stream).map_err(|e| failure(&e))?;
+        let bytes =
+            recv(&mut self.stream, Instant::now() + self.deadlines.1).map_err(|e| failure(&e))?;
         decode_outcome(&bytes).ok_or(HelperFailure::Garbled)
     }
 }
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        // Killing an exited child fails harmlessly, and its error says nothing useful here;
-        // reaping always runs, so no zombie remains.
-        if self.child.try_wait().ok().flatten().is_none() {
-            drop(self.child.kill());
+        let Some(mut child) = self.child.take() else { return };
+        if child.try_wait().ok().flatten().is_some() {
+            return; // exited, and reaped by try_wait
         }
-        drop(self.child.wait());
+        // Killing can fail only if it exited meanwhile, which the reap below handles.
+        drop(child.kill());
+        // A killed process normally goes within microseconds. One stuck in the kernel (a hard
+        // NFS mount) cannot be reaped yet; the viewer must not block on it (M2 review), so a
+        // detached thread reaps it later. A process that has been sent SIGKILL never runs user
+        // code again, so it cannot write to the frame meanwhile.
+        for _ in 0..20 {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(std::thread::spawn(move || drop(child.wait())));
     }
 }
 
@@ -440,6 +484,7 @@ mod tests {
     use cartouche_format::{PixelLayout, Size};
     use cartouche_pipeline::Plan;
     use std::process::Command;
+    use std::time::{Duration, Instant};
 
     fn params(transparency: Transparency) -> JobParams {
         let s = Size::new(64, 48).unwrap();
@@ -512,6 +557,20 @@ mod tests {
         drop(h);
         // The deadline held, and dropping killed and reaped the stand-in at once.
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_helper_that_trickles_bytes_is_still_stopped_at_its_deadline() {
+        // A length of 2^24 (too long, but read a byte at a time first), one byte every 100 ms:
+        // every read succeeds, and the answer never completes within the 400 ms deadline.
+        let mut h = stand_in(
+            "for b in 1 2 3; do printf '\\000' >&0; sleep 0.1; done; printf '\\001' >&0; exec sleep 30",
+        );
+        h.deadlines = (Duration::from_millis(250), Duration::from_millis(250));
+        let started = Instant::now();
+        assert!(h.probed().is_err());
+        drop(h);
+        assert!(started.elapsed() < Duration::from_secs(3), "the deadline is absolute");
     }
 
     #[test]

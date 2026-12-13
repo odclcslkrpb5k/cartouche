@@ -26,12 +26,15 @@ impl Magic {
 pub struct Limits {
     pub max_side: u32,
     pub max_pixels: u64,
+    /// The largest file read at all (docs/plan.md §5): checked against its size before reading.
+    pub max_bytes: u64,
 }
 
 impl Default for Limits {
-    /// 65 535 per side (JPEG's own limit) and 200 MP: an RGBA raster of 800 MB at worst.
+    /// 65 535 per side (JPEG's own limit), 200 MP (an RGBA raster of 800 MB at worst), and files
+    /// of up to 512 MiB.
     fn default() -> Self {
-        Self { max_side: 65_535, max_pixels: 200_000_000 }
+        Self { max_side: 65_535, max_pixels: 200_000_000, max_bytes: 512 << 20 }
     }
 }
 

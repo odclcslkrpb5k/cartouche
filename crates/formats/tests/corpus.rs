@@ -10,7 +10,7 @@ const DECODED_FLOOR: usize = 26;
 #[test]
 fn the_corpus_replays_and_decodes() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/decode");
-    let limits = Limits { max_side: 4096, max_pixels: 4_000_000 };
+    let limits = Limits { max_side: 4096, max_pixels: 4_000_000, max_bytes: 1 << 20 };
     let mut decoded = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let data = std::fs::read(entry.unwrap().path()).unwrap();

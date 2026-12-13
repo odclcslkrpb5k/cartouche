@@ -48,3 +48,22 @@ proptest! {
         prop_assert!(p.window.height() >= mh.unwrap_or(0).min(ah));
     }
 }
+
+proptest! {
+    /// The decode hint in stored axes (docs/plan.md §4.3): the stored raster at that size, turned
+    /// by its orientation, is the shown target; and fitting the stored image to it agrees with
+    /// fitting the shown image to the window.
+    #[test]
+    fn the_stored_target_turned_is_the_shown_target(
+        w in 1u32..60_000, h in 1u32..60_000, bw in 1u32..8_000, bh in 1u32..8_000, o in 0usize..8,
+    ) {
+        use cartouche_format::Orientation;
+        use cartouche_pipeline::stored_target;
+        let o = Orientation::ALL[o];
+        let stored = Size::new(w, h).unwrap();
+        let shown_target = fit(o.display_size(stored), Size::new(bw, bh).unwrap());
+        let hint = stored_target(shown_target, o);
+        prop_assert_eq!(o.display_size(hint), shown_target);
+        prop_assert!(hint.width() <= w && hint.height() <= h, "never larger than stored");
+    }
+}

@@ -156,6 +156,25 @@ plant_helper_codec_accepts_trailing_bytes() {
     crates/app/src/helper.rs
 }
 
+# --- decoders ---------------------------------------------------------------------------------
+# jpeg-decoder's own either-axis scale choice, as before the M2 review: the conformance suite's
+# one-axis hints must catch it.
+plant_jpeg_either_axis_scale() {
+  sed -i 's/            .scale(clamp(scaled(sw, eighths)), clamp(scaled(sh, eighths)))/            .scale(clamp(hint.width()), clamp(hint.height()))/' crates/format-jpeg/src/lib.rs
+  # The full-size fallback disabled too (an output side is never below 1).
+  sed -i 's/hint.width().min(sw)/eighths.min(1)/; s/hint.height().min(sh)/eighths.min(1)/' \
+    crates/format-jpeg/src/lib.rs
+  cargo fmt --all
+}
+
+# The image centred by its stored size, not its shown size: right for half the orientations.
+plant_placement_uses_stored_axes() {
+  sed -i 's/    let (ox, oy) = (ww.saturating_sub(shown.width()) \/ 2, wh.saturating_sub(shown.height()) \/ 2);/    let (ox, oy) = (ww.saturating_sub(stored.width()) \/ 2, wh.saturating_sub(stored.height()) \/ 2);/' \
+    crates/pipeline/src/render.rs
+  sed -i '/^pub fn render_image(/,/let (ox, oy)/ s/^    let shown = orientation.display_size(stored);$/    let _shown = orientation.display_size(stored);/' \
+    crates/pipeline/src/render.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -249,6 +268,8 @@ plants=(
   "helper_not_started|display (Xvfb flicker gate)|the viewer decoded without its helper process"
   "helper_kill_disabled|tests|a_helper_that_hangs_is_killed_at_its_deadline"
   "helper_codec_accepts_trailing_bytes|tests|truncated_padded_and_garbage_messages_are_refused"
+  "placement_uses_stored_axes|tests|inside_margins_and_over_the_underlay"
+  "jpeg_either_axis_scale|tests|at hint [0-9]+x1 decoded [0-9]+x[0-9]+"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

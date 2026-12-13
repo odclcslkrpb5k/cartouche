@@ -8,7 +8,7 @@ use cartouche_format::{Limits, Size};
 use libfuzzer_sys::fuzz_target;
 
 /// Tight enough that the fuzzer explores logic, not allocation (the default allows 200 MP).
-const LIMITS: Limits = Limits { max_side: 4096, max_pixels: 4_000_000 };
+const LIMITS: Limits = Limits { max_side: 4096, max_pixels: 4_000_000, max_bytes: 1 << 20 };
 
 fuzz_target!(|data: &[u8]| {
     let Some(format) = cartouche_formats::sniff(data) else { return };

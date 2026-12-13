@@ -155,22 +155,26 @@ fn reduced_decodes_cover_the_hint_and_never_exceed_the_image() {
         for e in expects {
             let data = std::fs::read(dir.join(&e.name)).unwrap();
             let info = format.probe(&data, Limits::default()).unwrap();
-            for div in [2, 3, 4, 8, 9] {
-                let hint = Size::new(
-                    (info.stored.width() / div).max(1),
-                    (info.stored.height() / div).max(1),
-                )
-                .unwrap();
+            let (w, h) = (info.stored.width(), info.stored.height());
+            // Proportional hints, and extreme ones that keep only one axis (M2 review: a decoder
+            // that accepts a scale when either axis covers the hint passed the proportional ones).
+            let mut hints: Vec<(u32, u32)> =
+                [2, 3, 4, 8, 9].iter().map(|d| ((w / d).max(1), (h / d).max(1))).collect();
+            hints.extend([(w, 1), (1, h), (w, (h / 9).max(1)), ((w / 9).max(1), h)]);
+            for (hw, hh) in hints {
+                let hint = Size::new(hw, hh).unwrap();
                 let r = format.decode(&data, &info, hint, Limits::default()).unwrap();
                 assert!(
                     r.size.width() >= hint.width() && r.size.height() >= hint.height(),
-                    "{} /{div}",
-                    e.name
+                    "{} at hint {hw}x{hh} decoded {}x{}",
+                    e.name,
+                    r.size.width(),
+                    r.size.height()
                 );
                 assert!(
                     r.size.width() <= info.stored.width()
                         && r.size.height() <= info.stored.height(),
-                    "{} /{div}",
+                    "{} at hint {hw}x{hh}",
                     e.name
                 );
                 assert_eq!(r.pixels.len() as u64, r.size.pixels() * r.channels.count() as u64);
@@ -215,7 +219,7 @@ fn rasters_are_rgb_or_rgba_of_the_stated_size() {
 
 #[test]
 fn oversized_dimensions_are_refused_at_probe() {
-    let tiny = Limits { max_side: 32, max_pixels: 1000 };
+    let tiny = Limits { max_side: 32, max_pixels: 1000, max_bytes: 1 << 20 };
     for format in ALL {
         let (dir, expects) = fixtures(*format);
         let data = std::fs::read(dir.join(&expects[0].name)).unwrap();
@@ -224,5 +228,62 @@ fn oversized_dimensions_are_refused_at_probe() {
             "{}: a 64x48 image passed a 32-pixel limit",
             format.name()
         );
+    }
+}
+
+#[test]
+fn lossless_jpeg_is_refused_by_name_not_shown_as_noise() {
+    // A baseline fixture with its frame marker rewritten SOF0 -> SOF3 (lossless). The refusal
+    // happens at the frame header, before any scan is read (M2 review: jpeg-decoder ignores
+    // DCT scaling for lossless and returns native-endian 16-bit samples).
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jpeg");
+    // grey.jpg: one component on quantisation table 0, the only one a lossless frame may name.
+    let mut data = std::fs::read(dir.join("grey.jpg")).unwrap();
+    let at = data.windows(2).position(|w| w == [0xff, 0xc0]).expect("a SOF0 marker");
+    if let Some(b) = data.get_mut(at + 1) {
+        *b = 0xc3;
+    }
+    // The scan header's spectral range becomes a lossless predictor: Ss 0 -> 1, Se 63 -> 0.
+    let sos = data.windows(2).position(|w| w == [0xff, 0xda]).expect("a SOS marker");
+    let ns = usize::from(*data.get(sos + 4).unwrap());
+    let ss = sos + 5 + 2 * ns;
+    data.splice(ss..ss + 2, [1, 0]);
+    let format = sniff(&data).expect("still sniffs as JPEG");
+    assert_eq!(
+        format.probe(&data, Limits::default()).err(),
+        Some(FormatError::Unsupported("lossless JPEG"))
+    );
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
+    /// Fixtures with up to 16 bytes overwritten never panic through the registry: the answer is
+    /// a raster or an error (a cheap, deterministic floor under the fuzzer, tools/fuzz).
+    #[test]
+    fn mutated_fixtures_never_panic(
+        pick in proptest::prelude::any::<proptest::sample::Index>(),
+        edits in proptest::collection::vec(
+            (proptest::prelude::any::<proptest::sample::Index>(), proptest::prelude::any::<u8>()),
+            1..16,
+        ),
+    ) {
+        let all: Vec<PathBuf> = ALL
+            .iter()
+            .flat_map(|f| {
+                let (dir, expects) = fixtures(*f);
+                expects.into_iter().map(move |e| dir.join(e.name))
+            })
+            .collect();
+        let mut data = std::fs::read(pick.get(&all)).unwrap();
+        for (at, byte) in edits {
+            let i = at.index(data.len());
+            data[i] = byte;
+        }
+        let small = Limits { max_side: 1024, max_pixels: 1 << 20, max_bytes: 1 << 20 };
+        if let Some(format) = sniff(&data)
+            && let Ok(info) = format.probe(&data, small)
+        {
+            let _decoded = format.decode(&data, &info, info.stored, small);
+        }
     }
 }

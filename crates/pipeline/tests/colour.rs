@@ -58,7 +58,11 @@ fn an_embedded_profile_is_converted_like_lcms2_does() {
     }
     let mean_milli = total * 1000 / reference.len() as u64;
     // The conversion must actually change the pixels, or this test would pass on a no-op.
-    assert!(changed > frame.len() / 8, "only {changed} pixels changed: was the profile applied?");
+    // frame.len() is bytes (4 per pixel): an eighth of the pixels must change.
+    assert!(
+        changed > frame.len() / 4 / 8,
+        "only {changed} pixels changed: was the profile applied?"
+    );
     assert!(
         worst <= 2 && mean_milli <= 100,
         "moxcms against lcms2: max {worst}, mean {mean_milli}/1000"

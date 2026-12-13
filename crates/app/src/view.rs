@@ -48,7 +48,14 @@ impl From<DisplayError> for ViewError {
 /// helper cannot be started.
 enum Decoder {
     Helper(Helper),
-    Thread { probed: mpsc::Receiver<Probed>, job: mpsc::Sender<Job>, done: mpsc::Receiver<Done> },
+    Thread {
+        probed: mpsc::Receiver<Probed>,
+        job: mpsc::Sender<Job>,
+        done: mpsc::Receiver<Done>,
+    },
+    /// The probe failed: nothing will be decoded, and no helper ever sees the frame (M2
+    /// review: a helper that had failed its probe was still sent the frame).
+    Failed,
 }
 
 /// A frame to render, sent to the worker thread.
@@ -89,12 +96,18 @@ impl Decoder {
 
     /// What the window must hold; a decoder that failed is a probe that failed.
     fn probed(&mut self) -> Probed {
-        match self {
+        let answer = match self {
             Self::Helper(h) => h.probed().unwrap_or_else(|f| Probed::Failed(f.reason().into())),
             Self::Thread { probed, .. } => probed
                 .recv()
                 .unwrap_or_else(|_e| Probed::Failed("the decoding thread failed".into())),
+            Self::Failed => Probed::Failed("nothing to decode".into()),
+        };
+        if matches!(answer, Probed::Failed(_)) {
+            // Dropping a helper kills and reaps it; a thread ends with its channels.
+            *self = Self::Failed;
         }
+        answer
     }
 
     /// Renders into `frame` and gives it back. Whatever went wrong, the frame returned is safe to
@@ -114,6 +127,11 @@ impl Decoder {
                 let d = done.recv().map_err(|_e| ViewError::Worker)?;
                 frame = d.frame;
                 d.outcome
+            }
+            // The probe's failure is already the title; the frame is only the background.
+            Self::Failed => {
+                render_background(layout, margin, frame.bytes_mut());
+                Outcome::default()
             }
         };
         if outcome.failed.is_some() {
@@ -188,6 +206,7 @@ pub(crate) fn show(
     timeline.decoder = match decoder {
         Decoder::Helper(_) => "helper",
         Decoder::Thread { .. } => "thread",
+        Decoder::Failed => "none",
     };
 
     let mut display = Display::connect()?;
@@ -207,7 +226,7 @@ pub(crate) fn show(
         }
     };
     if let Some(e) = config_error {
-        caption = format!("{caption} — config error: line {}", e.line);
+        caption = format!("{caption} — config error: {e}");
     }
     display.rename_pending(&pending, &caption)?;
     let (mut shown, frame) = display.show(pending, planned.window)?;
@@ -237,4 +256,68 @@ pub(crate) fn show(
     // Close is the only request until M4 adds the view keys.
     let UiEvent::Close = display.next_event(&shown)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Decoder;
+    use crate::config::Transparency;
+    use crate::decode::{JobParams, Probed};
+    use crate::helper::Helper;
+    use cartouche_display::FrameMemory;
+    use cartouche_format::{PixelLayout, Size};
+    use cartouche_pipeline::Plan;
+    use std::process::Command;
+
+    fn stand_in(script: &str) -> Decoder {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(script);
+        Decoder::Helper(Helper::start(cmd).unwrap())
+    }
+
+    /// A 64x48 frame full of garbage, as a helper that died mid-render could leave it.
+    fn garbage_frame() -> FrameMemory {
+        let (mut frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
+        frame.bytes_mut().fill(0xab);
+        frame
+    }
+
+    fn params() -> JobParams {
+        let s = Size::new(64, 48).unwrap();
+        JobParams {
+            plan: Plan { window: s, image: s },
+            layout: PixelLayout::Bgrx,
+            margin: [1, 2, 3],
+            transparency: Transparency::Checker,
+        }
+    }
+
+    fn is_background(frame: &mut FrameMemory) -> bool {
+        frame.bytes_mut().as_chunks::<4>().0.iter().all(|px| *px == [3, 2, 1, 0xff])
+    }
+
+    #[test]
+    fn a_failed_probe_never_reaches_the_helper_and_the_frame_is_the_background() {
+        // A garbled probe answer; the stand-in would then wait for the frame for 30 s.
+        let mut d = stand_in("printf '\\001\\000\\000\\000\\377' >&0; exec sleep 30");
+        assert!(matches!(d.probed(), Probed::Failed(_)));
+        assert!(matches!(d, Decoder::Failed), "the helper is gone after a failed probe");
+        let started = std::time::Instant::now();
+        let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(outcome.failed.is_none(), "the probe's failure is already the title");
+        assert!(is_background(&mut frame));
+    }
+
+    #[test]
+    fn a_helper_that_dies_mid_render_leaves_the_background_not_its_scribbles() {
+        // A valid probe answer (64x48), then exit instead of rendering.
+        let mut d = stand_in(
+            "printf '\\011\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000' >&0; exit 0",
+        );
+        assert!(matches!(d.probed(), Probed::Image { .. }));
+        let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();
+        assert_eq!(outcome.failed.as_deref(), Some("the decoder crashed"));
+        assert!(is_background(&mut frame));
+    }
 }

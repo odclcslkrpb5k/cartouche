@@ -101,7 +101,7 @@ def png_fixtures():
     deep = Image.frombytes("I;16B", base.size, b"".join(struct.pack(">H", v * 257) for v in grey.tobytes()))
     w.add("grey16.png", encode(deep, "PNG"), grey.convert("RGB"))
     # Pillow cannot write Adam7 interlacing; ImageMagick can.
-    adam7 = subprocess.run(["magick", "png:-", "-interlace", "PNG", "png:-"], input=encode(base, "PNG"),
+    adam7 = subprocess.run(["magick", "png:-", "-interlace", "PNG", "-define", "png:exclude-chunks=date,time", "png:-"], input=encode(base, "PNG"),
                            capture_output=True, check=True).stdout
     w.add("interlaced.png", adam7, base)
     odd = pattern(65, 47)
@@ -203,8 +203,23 @@ def colour_fixtures():
     w.finish()
 
 
+
+def large_fixtures():
+    """12 MP images for the peak-memory test (crates/formats/tests/peak.rs): small files that
+    decode large, one per format, with no references (only memory is measured)."""
+    out = os.path.join(ROOT, "large")
+    os.makedirs(out, exist_ok=True)
+    img = Image.linear_gradient("L").resize((4000, 3000)).convert("RGB")
+    with open(os.path.join(out, "large.png"), "wb") as f:
+        f.write(encode(img, "PNG", optimize=True))
+    with open(os.path.join(out, "large.jpg"), "wb") as f:
+        f.write(encode(img, "JPEG", quality=50))
+    with open(os.path.join(out, "large-progressive.jpg"), "wb") as f:
+        f.write(encode(img, "JPEG", quality=50, progressive=True))
+
 if __name__ == "__main__":
     png_fixtures()
     jpeg_fixtures()
     colour_fixtures()
+    large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

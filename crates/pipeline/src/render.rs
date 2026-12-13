@@ -36,6 +36,30 @@ pub struct Rendered {
     pub colour_managed: bool,
 }
 
+/// `raster` turned to its display orientation, pixel for pixel: for images that are used as they
+/// are, such as the transparency underlay (M2 review: it ignored its own EXIF orientation).
+/// `None` only if the raster's own size and pixels disagree.
+#[must_use]
+pub fn orient(raster: &Raster, orientation: Orientation) -> Option<Raster> {
+    if orientation == Orientation::Identity {
+        return Some(raster.clone());
+    }
+    let stored = raster.size;
+    let shown = orientation.display_size(stored);
+    let n = raster.channels.count();
+    let mut out = vec![0u8; raster.pixels.len()];
+    for (i, px) in raster.pixels.chunks_exact(n).enumerate() {
+        let i = u32::try_from(i).ok()?;
+        let (x, y) = (i.checked_rem(stored.width())?, i.checked_div(stored.width())?);
+        let (dx, dy) = orientation.map_pixel(stored, x, y)?;
+        let at = u64::from(dy).checked_mul(u64::from(shown.width()))?.checked_add(u64::from(dx))?;
+        let at = usize::try_from(at).ok()?;
+        let start = at.checked_mul(n)?;
+        out.get_mut(start..start.checked_add(n)?)?.copy_from_slice(px);
+    }
+    Raster::new(shown, raster.channels, out).ok()
+}
+
 /// Renders `raster` (stored axes) for `plan`, shown with `orientation` (the file's, composed with
 /// the view's), on `background`, into `frame`.
 ///
@@ -245,9 +269,27 @@ fn write(
     reason = "test arithmetic on small, known values"
 )]
 mod tests {
-    use super::{Backdrop, Underlay, over, render_image};
+    use super::{Backdrop, Underlay, orient, over, render_image};
     use crate::{MinSize, plan};
     use cartouche_format::{Channels, Orientation, PixelLayout, Raster, Size};
+
+    #[test]
+    fn orient_moves_every_pixel_where_map_pixel_says() {
+        let stored = Size::new(3, 2).unwrap();
+        let pixels: Vec<u8> = (0..6u8).flat_map(|v| [v, v, v]).collect();
+        let raster = Raster::new(stored, Channels::Rgb, pixels).unwrap();
+        for o in Orientation::ALL {
+            let out = orient(&raster, o).unwrap();
+            assert_eq!(out.size, o.display_size(stored));
+            for y in 0..2 {
+                for x in 0..3 {
+                    let (dx, dy) = o.map_pixel(stored, x, y).unwrap();
+                    let at = ((dy * out.size.width() + dx) * 3) as usize;
+                    assert_eq!(out.pixels[at], (y * 3 + x) as u8, "{o:?} ({x},{y})");
+                }
+            }
+        }
+    }
 
     fn s(w: u32, h: u32) -> Size {
         Size::new(w, h).unwrap()
@@ -282,6 +324,49 @@ mod tests {
                     let at = ((dy * shown.width() + dx) * 4) as usize;
                     let i = (y * 3 + x) as u8;
                     assert_eq!(frame[at..at + 3], [i, 255 - i * 40, i * 40], "{o:?} pixel {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_orientation_lands_each_pixel_inside_margins_and_over_the_underlay() {
+        // Margins, a non-identity orientation and alpha together (M2 review: each was tested
+        // only alone, so swapping shown for stored in the placement would have passed).
+        // Pixel alpha alternates 255 and 0: opaque pixels keep their colour, clear ones show
+        // the underlay colour.
+        let px: Vec<u8> = (0u8..6)
+            .flat_map(|i| [i * 40, 7, i, if i.is_multiple_of(2) { 255 } else { 0 }])
+            .collect();
+        let r = Raster::new(s(3, 2), Channels::Rgba, px).unwrap();
+        let backdrop = Backdrop { margin: [1, 2, 3], underlay: Underlay::Colour([200, 201, 202]) };
+        for o in Orientation::ALL {
+            let shown = o.display_size(s(3, 2));
+            // A floor of 13x9: the margins are uneven on the two axes.
+            let p = plan(shown, s(100, 100), MinSize { width: Some(13), height: Some(9) });
+            let (ox, oy) = ((13 - shown.width()) / 2, (9 - shown.height()) / 2);
+            let mut frame = vec![0u8; (p.window.pixels() * 4) as usize];
+            render_image(&r, None, o, p, PixelLayout::Bgrx, &backdrop, &mut frame).unwrap();
+            let rgb = |x: u32, y: u32| {
+                let at = ((y * 13 + x) * 4) as usize;
+                [frame[at + 2], frame[at + 1], frame[at]]
+            };
+            for y in 0..2u32 {
+                for x in 0..3u32 {
+                    let (dx, dy) = o.map_pixel(s(3, 2), x, y).unwrap();
+                    let i = (y * 3 + x) as u8;
+                    let want = if i.is_multiple_of(2) { [i * 40, 7, i] } else { [200, 201, 202] };
+                    assert_eq!(rgb(ox + dx, oy + dy), want, "{o:?} pixel {x},{y}");
+                }
+            }
+            let inside = |x: u32, y: u32| {
+                (ox..ox + shown.width()).contains(&x) && (oy..oy + shown.height()).contains(&y)
+            };
+            for y in 0..9 {
+                for x in 0..13 {
+                    if !inside(x, y) {
+                        assert_eq!(rgb(x, y), [1, 2, 3], "{o:?} margin at {x},{y}");
+                    }
                 }
             }
         }

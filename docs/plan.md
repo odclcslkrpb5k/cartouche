@@ -502,9 +502,15 @@ pub struct ImageInfo {
   first 4 KiB (BOM, XML declaration and comments allowed), and SVGZ is gzip plus that check. TGA,
   which has no magic, is accepted only when the extension says `.tga` and the full header
   validates. A format without magic is exempt from "refuses every other format's fixtures".
-- **Limits** cap dimensions, pixels and bytes. `probe` refuses before any allocation. A counting
-  allocator in tests and the fuzz target asserts peak allocation stays within `Limits`, because
-  third-party decoders don't all honour the limits they're given.
+- **Limits** cap dimensions, pixels and bytes. The file is refused before it is read if it is
+  not a regular file or is over `max_bytes` (512 MiB), and `probe` refuses before any
+  allocation. Third-party decoders don't all honour the limits they're given, so what they use
+  is measured: `formats/tests/peak.rs` decodes a 12 MP file per format and holds its peak
+  resident memory under a measured ceiling per output pixel (PNG 4, baseline JPEG 6,
+  progressive JPEG 9 bytes). It reads `VmHWM` after resetting it through
+  `/proc/self/clear_refs`, so it needs no `unsafe`: a counting allocator would be a second
+  exception. Each new format adds a large fixture and a ceiling. In the viewer, the helper's
+  `RLIMIT_AS` (8 GiB) absorbs a decoder that runs away anyway (Protect).
 
 ## 6. Measurement
 
