@@ -40,15 +40,20 @@ In priority order:
 Goal 2 limits how goal 1 is met. A progressive "show something, then refine" approach is ruled
 out by design (§4.3), not by tuning.
 
-Budgets are medians and p90s from `exec` to visible, measured on an idle host with n ≥ 30. They
-are reports, not gates (§6). M0 values came from a loaded host.
+Budgets are medians and p90s from `exec` to visible, measured by `m0b-idle.sh`-style runs: an
+idle host, n ≥ 30, interleaved, probe on. They're reports, not gates (§6). The baseline is the
+M0b idle run (perf-baseline.md). Targets are for M2's real pipeline. Above the floor, everything
+is decode-bound, so the targets come from removing work measured there: no Lanczos for small
+reductions, a vectorised oriented write, less CPU contention during the window manager's map.
 
-| Case | M0 | Budget, median / p90 |
+| Case | M0b idle baseline, median / p90 | M2 target, median / p90 |
 |---|---|---|
-| Floor: pre-decoded image | 70 ms (xfwm4 owns ~65) | — |
-| 1080p PNG | 103 ms | ≤ 80 / 95 ms |
-| 12 MP baseline JPEG, 4:2:0, with ICC | 198 ms (on a 4:4:4 fixture) | ≤ 130 / 150 ms |
-| 16 MP real-photo progressive JPEG | not measured end to end | ≤ 300 / 350 ms |
+| Floor: pre-decoded 1280×853 | 79 / 90 ms (WM-bound) | ≤ 80 / 95 ms (hold) |
+| PNG 1920×1080 | 116 / 130 ms (WM-bound) | ≤ 105 / 120 ms |
+| 12 MP baseline JPEG, 4:2:0 | 166 / 184 ms | ≤ 150 / 170 ms |
+| Real photo 3278×5120, Adobe RGB | 176 / 188 ms | ≤ 160 / 175 ms |
+| Same photo, progressive | 499 / 516 ms | ≤ 480 / 510 ms; the stretch decoder is the real lever |
+| GTK 4 Cairo floor, for reference | 259 / 275 ms | — |
 
 **Gated work counters** are deterministic, so they gate. This is the Engineer control; wall
 clock is Protect.
@@ -178,8 +183,12 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
 
 - **The window is created at its final size and never resized at open.** It is centred on the
   monitor under the pointer with PPosition and PWinGravity, so the window manager has nothing to
-  correct. A minimum client size (for example 320×240, with grey margins) keeps the window
-  manager's minimum frame width from growing the window after map.
+  correct. A **minimum client size**, configurable per axis with a default of 128×128 (§4.9),
+  keeps a tiny image (2×2, say) from making a tiny window. It leaves room for the window
+  manager's buttons and some of the title. The image sits centred in the background colour.
+  Whether the window manager's own minimum frame width can still grow the window after map is
+  found by trial in M2. If it can, the floor is raised to that width, read from the window
+  manager where it's published.
 - **With a compositor (`_NET_WM_CM_Sn` has an owner):** map at once with
   `_NET_WM_WINDOW_OPACITY` 0, so the window manager's ~65 ms of framing overlaps the decode.
   Remove the opacity after the first draw. **The opacity guard is required on xfwm4.** M0b
@@ -223,7 +232,7 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
 - **After the first frame,** later presents use `PresentPixmap` with a target MSC: animation is
   scheduled on absolute deadlines, and the compositor never samples a half-written pixmap.
 - **Gravity.** `bit_gravity = Center` while resizing. During a resize the background is the
-  margin grey, so newly exposed areas are grey, never garbage.
+  background colour (§4.9), so newly exposed areas are that colour, never garbage.
 - **Resize.** Basic `_NET_WM_SYNC_REQUEST` (counter, 64-bit value from the ClientMessage, set
   after the frame for exactly that ConfigureNotify is drawn) only paces xfwm4's interactive
   resize. It doesn't make the compositor hold the old frame, because xfwm4 has no
@@ -268,7 +277,8 @@ target size → orientation folded into the final BGRX write into the SHM segmen
   would break goal 2.
 - **Bit depth:** 16-bit and float sources are resampled at full precision and quantised to 8 bits
   once, at the end (dithering decided in M3).
-- **Alpha** is composited over the margin grey after resampling.
+- **Alpha** is composited over the background colour (§4.9, default black) after resampling.
+  The margins around the image are the same colour.
 - **The monitor is assumed sRGB in v1.** `_ICC_PROFILE` on the root is absent on this host.
   Reading it later costs one property read.
 
@@ -295,6 +305,8 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 | Leave fullscreen | Escape | Escape doesn't close the window |
 | Flip horizontally | `m` (owner) | a view transform, not an edit: the file is never touched |
 | Flip vertically | `v` (owner) | as above; `v` and Ctrl+V are distinct by modifier |
+| Rotate 90° clockwise | `r` (owner) | a view transform, like the flips |
+| Rotate 90° counter-clockwise | `R` (Shift+r; owner) | as above |
 | Copy image | Ctrl+C (owner) | §4.8, M8 |
 | Paste image | Ctrl+V (owner) | §4.8, M8 |
 
@@ -336,15 +348,55 @@ target size → orientation folded into the final BGRX write into the SHM segmen
   - `_NET_WM_NAME` is UTF-8. `WM_NAME` gets a lossy Latin-1 copy (ICCCM `STRING`).
   - Names are sanitised: control characters and bidi overrides such as U+202E are replaced, so
     a file name can't spoof the title.
-- **Errors** go in the title. stderr gets the error's kind and code, not the path (DP-3). Where
-  no title is visible (fullscreen, or window managers that draw no decorations), the window shows
-  an embedded "broken image" glyph: a compiled-in bitmap, no font. Whether to do this is an owner
-  decision (§11). When `probe` fails, the window opens at a fixed 640×480.
-- No menus, toolbars, dialogs or config file in v1. `--help` lists the keys.
+- **Errors** (owner, 2026-12-12):
+  - The message goes in the **title**, and stderr gets the error's kind and code, not the path
+    (DP-3).
+  - The window shows **Cartouche's logo** centred on the background colour. This is
+    ImageMagick `display`'s convention (logo on error, message on the console), improved by
+    putting the message in the title.
+  - The logo is compiled in as a pre-rendered raster at a few sizes, so the error path needs no
+    SVG renderer and no font. Drawing text in the window is ruled out: it would bring in a font
+    stack.
+  - When `probe` fails, the window opens at a fixed 640×480.
+  - The logo and icon are designed in M7.
+- No menus, toolbars, dialogs or on-screen controls, animation included (owner, 2026-12-12):
+  keys only. `--help` lists the keys. The one configuration file is §4.9.
 
-- **Flips** are applied after EXIF orientation, as part of the same folded write (§4.3), so a
-  flip is a re-present from the cached screen raster, with no decode. They reset when the image
-  changes. The title shows `— flipped H`, `— flipped V` or both.
+- **Flips and rotations** form one view transform. It is one of the 8 elements of the
+  square's symmetry group, composed after EXIF orientation and applied in the same folded write
+  (§4.3). Stored as a single enum, any sequence of `m`, `v`, `r` and `R` reduces to one of 8
+  states. A property test checks the composition table, for example that `r` four times is the
+  identity and `m` then `r` equals `R` then `m`.
+  - **A flip re-presents from the cached screen raster,** with no decode.
+  - **A rotation swaps the aspect ratio,** so the image is fitted again inside the unchanged
+    window. When the cached raster is at least as large as the new fit, the frame is rendered from
+    it with the final filter. When it isn't (a landscape image in a portrait window, rotated),
+    the source is resampled again and the old frame stays until the new one is ready (goal 2).
+  - The transform resets when the image changes. The title shows it, for example
+    `— rotated 90°, flipped H`.
+  - **Ctrl+C copies the image as shown,** with the transform applied (§4.8). Flip, rotate and
+    copy cover most quick image edits without opening an editor. Cartouche still never writes a
+    file.
+
+### 4.9 Configuration (owner, 2026-12-12)
+
+- One optional file: `$XDG_CONFIG_HOME/cartouche/config` (default `~/.config/cartouche/config`),
+  `key = value` lines, `#` comments. It's parsed by a small strict parser of our own (no TOML or
+  serde dependency). Reading and parsing it costs microseconds, done on the main thread while
+  the worker probes the image.
+
+  | Key | Default | Meaning |
+  |---|---|---|
+  | `min_width` | `128` | minimum client width in pixels; **blank = no floor on that axis** |
+  | `min_height` | `128` | minimum client height in pixels; blank = no floor |
+  | `background` | `#000000` | colour of the area around and behind the image, and under transparency |
+
+- **It's outside data (BD-1), parsed all or nothing.** An unknown key, a malformed value or an
+  out-of-range number makes Cartouche ignore the whole file and use the defaults. It says so in
+  the title (`— config error: line 3`) and on stderr, and still opens the image. A typo in the
+  config shouldn't stop the viewer, and a half-applied config would be worse than none.
+- There are no other settings in v1. A key is added only when trial and error shows a default
+  can't suit everyone, as with these three.
 
 ### 4.8 Desktop integration (M8; owner, 2026-12-12)
 
@@ -644,8 +696,9 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
 - screenshots compared.
 
 - **M0: spike and decision.** *Done 2026-12-12:* x11rb chosen.
-- **M0b: measurements the red team asked for.** *Done 2026-12-12, except item 5,* on a loaded
-  host (perf-baseline, M0b): opacity guard required, two-path startup confirmed with
+- **M0b: measurements the red team asked for.** *Done 2026-12-12.* Item 5, the idle n=30
+  re-baseline, ran last: 240 runs with zero flicker, and budgets reset from it (§1). The rest ran
+  on a loaded host (perf-baseline, M0b): opacity guard required, two-path startup confirmed with
   compositing off, extents request kept, sync counter harmless, jpeg-decoder for all JPEGs.
   Item 6 became an owner decision (§11). The items:
   1. the app timeline with the probe off, against with it on;
@@ -668,11 +721,13 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   with the pyramid, title state, keyboard.
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
-- **M7: ship.** Desktop file, install, releases, README, third-party notices.
+- **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
+  releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager
   handoff), Ctrl+V paste, `--from-clipboard`. The probe's scenarios cover a drop and a paste
   with no flicker, and protocol tests run against a fake XDND source and a fake selection owner
   under Xvfb.
+- **Stretch, after v1:** our own pure-Rust JPEG entropy decoder in its own repository (§11).
 
 ## 11. Decisions from the owner
 
@@ -702,20 +757,19 @@ Added 2026-12-12 (requirements for later milestones):
   at full resolution; Ctrl+V pastes a clipboard image, titled `<clipboard>`; `--from-clipboard`
   does the same at startup. All in M8, §4.8.
 - `q`, `w`, Ctrl+Q and Ctrl+W close the window immediately. `m` flips horizontally, `v`
-  vertically. In M4, §4.5.
+  vertically, `r` rotates 90° clockwise, `R` counter-clockwise. Ctrl+C copies what is shown,
+  transform included. In M4, §4.5.
+- Sort: natural order, confirmed.
+- A copy outlives the window through the clipboard-manager handoff, confirmed.
+- **Minimum window size:** configurable per axis, default 128×128, blank meaning no floor on that
+  axis (§4.9).
+- **Background:** black by default, configurable (§4.9).
+- **Errors:** the logo on the background colour, the message in the title (§4.6).
+- **Animation:** keys only, no on-screen controls.
+- **Our own JPEG entropy decoder:** not in the MVP. A stretch goal after v1, shipped as a separate
+  crate in its own repository, since a fast pure-Rust JPEG decoder is useful beyond Cartouche.
 
-Open:
-
-1. **A size floor when a tiny first image sets the window size,** kept for next/previous:
-   proposal, at least 50% of the work area. (Blocks M2.)
-2. **Error display where no title is visible:** an embedded "broken image" glyph (a bitmap, no
-   font), or leave fullscreen on error? (Blocks M2.)
-3. **An on-screen playback control for animations,** or keys plus the title only? (Blocks M6.)
-
-4. **Our own JPEG entropy decoder** (a lookahead Huffman reader and progressive AC refinement)
-   to close libjpeg-turbo's 1.5–1.9 times instruction gap, as its own milestone after M2? Or
-   ship with `jpeg-decoder` and revisit? Expected gain for a 12 MP photo: about 30–50 ms of its
-   roughly 100 ms decode.
+Open: none.
 
 ## 12. Known risks
 

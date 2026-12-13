@@ -266,3 +266,58 @@ Wall clock at load about 8, so read the ratios, not the totals:
 - 3-channel resize: 3.5–4.9 ms;
 - the oriented BGRX write: about 1 ms for 645×1008, and 10–12 ms for an orientation-6 image of
   1344×1008, because the spike's per-pixel loop isn't tiled (a target for M2).
+
+## M0b item 5 (2026-12-12): idle re-baseline, n=30
+
+`spikes/m0b-idle.sh`, 234 s.
+- **Host:** Firefox closed. CPU 83–84% idle over a 2 s sample (Xorg, containerd and xfwm4 are
+  the residual), so the run used `FORCE=1`. Load average 1.9–2.7. Governor powersave. **CPU
+  package 83–87 °C**, so a 15 W U-series part is likely thermally throttled here.
+- **Path:** compositing on; every viewer run used `shmbg`, the plan's compositor path.
+- **Order:** configurations interleaved; probe on (overhead control below).
+- **Result: 240 runs with zero flicker, `deco_lead` 0 and no anomalous captures.** The two
+  glitches seen in the dry run on a busy desktop (2% and 6% of pixels) didn't recur, so they came
+  from other windows drawing in that area.
+
+| Case | Visible: min / median / p90 / max (ms) | WM frame map | Ready (rendered) | Drawn |
+|---|---|---|---|---|
+| Floor, pre-decoded 1280×853 | 71.6 / **79.2** / 90.2 / 111.8 | 33.3 | 7.6 | 51.4 |
+| GTK 4 Cairo, same floor | 225.4 / **258.9** / 275.1 / 298.7 | 158.5 | — | 248.2 |
+| PNG 1920×1080 | 98.8 / **115.7** / 129.9 / 146.6 | 57.0 | 62.1 | 99.5 |
+| 12 MP baseline JPEG (4:2:0) | 137.8 / **165.6** / 183.7 / 201.2 | 45.8 | 146.2 | 151.3 |
+| 12 MP, EXIF orientation 6 | 144.4 / **178.9** / 192.0 / 208.6 | 43.3 | 158.4 | 163.1 |
+| 24 MP baseline JPEG | 245.0 / **258.3** / 286.6 / 294.7 | 49.0 | 238.4 | 244.3 |
+| Real photo 3278×5120, Adobe RGB | 154.3 / **175.9** / 188.3 / 200.3 | 27.7 | 157.9 | 162.5 |
+| Same photo, progressive | 444.8 / **498.9** / 515.9 / 540.6 | 25.4 | 479.6 | 482.9 |
+
+GTK's frame showed up to 91 ms before its content (`deco_lead`), so GTK isn't flicker-free on
+xfwm4 either.
+
+**Two regimes:**
+- **Window-manager-bound, when ready before about 60 ms** (floor, PNG): the draw is held while
+  xfwm4 manages the window. The floor is ready at 8 ms but drawn at 51. The PNG is ready at
+  62 ms but drawn at 99. Visible ≈ drawn + 15–30 ms. Only a faster window manager, or less work
+  for it, helps.
+- **Decode-bound** (every JPEG above): visible ≈ ready + 5 ms to draw + 12–15 ms for the
+  compositor. Here every millisecond of decode counts.
+
+**Decode inside the viewer, against the standalone benchmark (same idle run):**
+
+| Case | In the viewer: decode / resize / write (ms) | Standalone (`spike-decode`, n=15) |
+|---|---|---|
+| PNG 1080p | 25.7 / 20.9 / 8.9 | 25.6 / 15.7 / 3.0 |
+| 12 MP | 108.3 / 26.7 / 7.4 | 80.6 / 17.8 / 2.7 |
+| 24 MP | 197.4 / 29.1 / 7.4 | 140.8 / 14.9 / 2.6 |
+| Real Adobe RGB | 135.8 / 9.1 / 3.0 (ICC 3.8) | 98.1 / 4.6 / 1.0 (ICC 2.2) |
+| Real progressive | 458.1 / 8.5 / 3.1 | 364.6 with zune ("auto"); the viewer used jpeg-decoder |
+
+Work inside the viewer runs 30–40% slower than standalone, with resize and write doubling. The
+decode shares the CPU with xfwm4, Xorg and the probe during the window manager's busiest 100 ms,
+on a throttled package. Levers for M2:
+- resize without Lanczos for small reductions (a 7% downscale of the PNG costs 16–21 ms);
+- a tiled, vectorised BGRX write (7–16 ms, and orientation 6 doubles it);
+- worker thread priority.
+
+**Probe overhead control (`--no-grab`, n=15):** 12 MP rendered at 137.5 ms against 146.2 ms with
+the probe grabbing (about 6%), and drawn at 142.6 ms against 151.3. PNG within noise (97.4
+against 99.5 ms drawn). Probe-on numbers overstate decode-bound cases by about 9 ms.
