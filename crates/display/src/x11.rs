@@ -45,6 +45,35 @@ x11rb::atom_manager! {
 /// answers in 0.8-1.0 ms on this host).
 const EXTENTS_DEADLINE: Duration = Duration::from_millis(100);
 
+/// Decorations assumed when the window manager advertises `_NET_REQUEST_FRAME_EXTENTS` but does
+/// not answer in time. They err large: a window planned a little small still fits the work area,
+/// where one planned with no decorations would be pushed or resized after map (M2 flicker review).
+/// Larger than xfwm4's default theme (5, 5, 29, 5, measured under Xvfb) and the common themes.
+const ESTIMATED_EXTENTS: Extents = Extents { left: 16, right: 16, top: 48, bottom: 16 };
+
+/// Where a window's decoration sizes came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtentsSource {
+    /// The window manager answered `_NET_REQUEST_FRAME_EXTENTS`.
+    Manager,
+    /// It did not answer in time: [`ESTIMATED_EXTENTS`].
+    Estimated,
+    /// It does not support the request: none assumed.
+    Unsupported,
+}
+
+impl ExtentsSource {
+    /// A word for the timeline.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manager => "wm",
+            Self::Estimated => "estimated",
+            Self::Unsupported => "none",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum DisplayError {
     Connect(ConnectError),
@@ -142,6 +171,15 @@ pub struct Display {
 pub struct Pending {
     window: u32,
     extents: Extents,
+    extents_source: ExtentsSource,
+}
+
+impl Pending {
+    /// Where its decoration sizes came from (for the timeline).
+    #[must_use]
+    pub fn extents_source(&self) -> ExtentsSource {
+        self.extents_source
+    }
 }
 
 /// A window with its frame pixmap.
@@ -309,12 +347,19 @@ impl Display {
             AtomEnum::CARDINAL,
             &[2],
         )?;
-        let extents =
-            if self.supports_extents { self.request_extents(window)? } else { Extents::default() };
-        Ok(Pending { window, extents })
+        let (extents, extents_source) = if self.supports_extents {
+            match self.request_extents(window)? {
+                Some(e) => (e, ExtentsSource::Manager),
+                None => (ESTIMATED_EXTENTS, ExtentsSource::Estimated),
+            }
+        } else {
+            (Extents::default(), ExtentsSource::Unsupported)
+        };
+        Ok(Pending { window, extents, extents_source })
     }
 
-    fn request_extents(&mut self, window: u32) -> Result<Extents, DisplayError> {
+    /// The decorations the window manager reports, or `None` if it does not answer in time.
+    fn request_extents(&mut self, window: u32) -> Result<Option<Extents>, DisplayError> {
         let a = self.atoms;
         let ev = ClientMessageEvent::new(32, window, a._NET_REQUEST_FRAME_EXTENTS, [0u32; 5]);
         self.conn.send_event(
@@ -346,17 +391,17 @@ impl Display {
                     let v: Vec<u32> = reply.value32().map(Iterator::collect).unwrap_or_default();
                     return Ok(match v.as_slice() {
                         [left, right, top, bottom, ..] => {
-                            Extents { left: *left, right: *right, top: *top, bottom: *bottom }
+                            Some(Extents { left: *left, right: *right, top: *top, bottom: *bottom })
                         }
-                        _ => Extents::default(),
+                        _ => None,
                     });
                 }
             }
             let now = Instant::now();
             if now >= deadline {
-                // The window manager advertised the request but did not answer: no decorations
-                // known, so the window may be resized after map. Recorded, not fatal.
-                return Ok(Extents::default());
+                // The window manager advertised the request but did not answer: the caller
+                // assumes decorations that err large, and the timeline records it.
+                return Ok(None);
             }
             wait_readable(&self.conn, deadline - now)?;
         }

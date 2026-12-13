@@ -219,6 +219,29 @@ plant_flicker_configure_after_map() {
     crates/display/src/x11.rs
 }
 # No unit test covers the app's margin colour; only the pixel probe's floor scenario can see it.
+# M2 flicker review: the frame's background set, then the opacity removed with no ClearArea.
+plant_flicker_no_clear() {
+  sed -i '/            self.conn.clear_area(false, shown.window, 0, 0, 0, 0)?;/d' crates/display/src/x11.rs
+}
+
+# The final title set after the frame is shown, as before the M2 flicker review.
+plant_flicker_title_after_present() {
+  perl -0777 -pi -e 's/(    if let Some\(final_caption\) = final_title.*?\n    \}\n)(    display\.present_first\(&mut shown, frame\)\?;\n)/$2$1/s' \
+    crates/app/src/view.rs
+}
+
+# The file's orientation dropped at the final write.
+plant_orientation_ignored() {
+  sed -i 's/^                info.orientation,$/                cartouche_format::Orientation::Identity,/' crates/app/src/decode.rs
+}
+
+# The planner sizes the window as if it had no decorations: the independent size check (work
+# area and frame extents read from the server) must catch it.
+plant_planner_ignores_decorations() {
+  sed -i '/pub fn client_area(/,/^    }$/ s/        let e = pending.extents;/        let e = Extents { left: 0, right: 0, ..pending.extents };/' \
+    crates/display/src/x11.rs
+}
+
 plant_flicker_wrong_background() {
   sed -i 's/        margin: config.background,/        margin: [0, 0, 1],/' crates/app/src/view.rs
 }
@@ -280,6 +303,10 @@ plants=(
   "flicker_no_opacity|display (Xvfb flicker gate)|VIOLATION: mapped without opacity 0 while a compositor runs"
   "flicker_map_before_frame|display (Xvfb flicker gate)|VIOLATION: mapped before its frame was its background"
   "flicker_configure_after_map|display (Xvfb flicker gate)|VIOLATION: the window was moved or resized after map"
+  "flicker_no_clear|display (Xvfb flicker gate)|VIOLATION: the opacity was removed before the frame was cleared in"
+  "flicker_title_after_present|display (Xvfb flicker gate)|VIOLATION: the title changed after the first frame"
+  "orientation_ignored|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference"
+  "planner_ignores_decorations|display (Xvfb flicker gate)|xtest: FAILED: the planned photo size does not fit the work area"
   "flicker_wrong_background|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference"
   "transparency_ignored|display (Xvfb flicker gate)|pixel \\(.*\\) run 0: VIOLATION: .* differs from the reference"
   "probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED"

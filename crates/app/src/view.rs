@@ -151,12 +151,21 @@ struct Timeline {
     plan: Option<Plan>,
     /// Which decoder ran: "helper" or "thread" (the gate requires the helper).
     decoder: &'static str,
+    /// Where the decoration sizes came from: "wm", "estimated" (a timeout) or "none".
+    extents: &'static str,
 }
 
 impl Timeline {
     fn new() -> Self {
         let t0_ns = std::env::var("CARTOUCHE_TIMELINE_T0").ok().and_then(|v| v.parse().ok());
-        Self { t0_ns, start: Instant::now(), marks: Vec::new(), plan: None, decoder: "" }
+        Self {
+            t0_ns,
+            start: Instant::now(),
+            marks: Vec::new(),
+            plan: None,
+            decoder: "",
+            extents: "",
+        }
     }
 
     fn mark(&mut self, what: &'static str) {
@@ -186,7 +195,12 @@ impl Timeline {
                 p.image.height()
             )
         });
-        Some(format!("timeline main={main_us} {}{sizes} decoder={}", rest.join(" "), self.decoder))
+        Some(format!(
+            "timeline main={main_us} {}{sizes} decoder={} extents={}",
+            rest.join(" "),
+            self.decoder,
+            self.extents
+        ))
     }
 }
 
@@ -211,9 +225,11 @@ pub(crate) fn show(
 
     let mut display = Display::connect()?;
     timeline.mark("conn");
+    // The window is prepared while the helper probes: neither needs the other (M2 review).
+    let pending = display.prepare(&name)?;
+    timeline.extents = pending.extents_source().as_str();
     let probed = decoder.probed();
     timeline.mark("probed");
-    let pending = display.prepare(&name)?;
     let area = display.client_area(&pending).ok_or(ViewError::NoRoom)?;
     let (planned, mut caption, probe_failed) = match probed {
         Probed::Image { shown } => {
@@ -240,15 +256,15 @@ pub(crate) fn show(
     };
     let (frame, outcome) = decoder.render(params, frame)?;
     timeline.mark("rendered");
+    // The title is final before the frame is shown, so the window never shows a picture under a
+    // title that is about to change (M2 review; the RECORD oracle refuses a title change after
+    // the present). A decode that failed after planning: the frame is the background, and the
+    // title says why.
+    if let Some(final_caption) = final_title(&name, &caption, probe_failed, outcome) {
+        display.retitle(&shown, &final_caption)?;
+    }
     display.present_first(&mut shown, frame)?;
     timeline.mark("presented");
-    // A decode that failed after the window was planned: the frame is the background, and the
-    // title says why.
-    if let Some(reason) = outcome.failed.filter(|_| !probe_failed) {
-        display.retitle(&shown, &title::for_error(&name, &reason))?;
-    } else if let Some(note) = outcome.note {
-        display.retitle(&shown, &format!("{caption} — {note}"))?;
-    }
     if let Some(line) = timeline.line() {
         // Measurement output; nothing to do if stdout is gone.
         if crate::output::out(&line).is_err() {}
@@ -256,6 +272,14 @@ pub(crate) fn show(
     // Close is the only request until M4 adds the view keys.
     let UiEvent::Close = display.next_event(&shown)?;
     Ok(())
+}
+
+/// The title once rendering is over, if it differs from the planned `caption`.
+fn final_title(name: &str, caption: &str, probe_failed: bool, outcome: Outcome) -> Option<String> {
+    if let Some(reason) = outcome.failed.filter(|_| !probe_failed) {
+        return Some(title::for_error(name, &reason));
+    }
+    outcome.note.map(|note| format!("{caption} — {note}"))
 }
 
 #[cfg(test)]

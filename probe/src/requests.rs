@@ -18,6 +18,9 @@ pub enum Request {
     MapWindow {
         window: u32,
     },
+    UnmapWindow {
+        window: u32,
+    },
     ConfigureWindow {
         window: u32,
     },
@@ -37,6 +40,13 @@ pub enum Request {
     Draw {
         drawable: u32,
         opcode: u8,
+    },
+    /// An extension request (major opcode 128 and up): its minor opcode and its first word,
+    /// which is the target drawable for the drawing requests the oracle judges.
+    Extension {
+        major: u8,
+        minor: u8,
+        first: u32,
     },
     Other {
         opcode: u8,
@@ -77,6 +87,7 @@ fn one(b: &[u8]) -> Request {
             Request::ChangeWindowAttributes { window: at(4), back_pixel, back_pixmap }
         }
         8 => Request::MapWindow { window: at(4) },
+        10 => Request::UnmapWindow { window: at(4) },
         12 => Request::ConfigureWindow { window: at(4) },
         18 => {
             Request::ChangeProperty { window: at(4), property: at(8), first_value: u32_at(b, 24) }
@@ -87,6 +98,11 @@ fn one(b: &[u8]) -> Request {
         62 | 63 => Request::Draw { drawable: at(8), opcode },
         // PolyPoint .. PolyFillArc, PutImage, ImageText, PolyText: the drawable comes first.
         64..=71 | 72 | 74..=77 => Request::Draw { drawable: at(4), opcode },
+        128..=255 => Request::Extension {
+            major: opcode,
+            minor: b.get(1).copied().unwrap_or(0),
+            first: at(4),
+        },
         _ => Request::Other { opcode },
     }
 }

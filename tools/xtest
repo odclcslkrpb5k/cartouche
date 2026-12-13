@@ -77,6 +77,50 @@ out.save(sys.argv[2])
       printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
     fi
   done
+  # both NAME REF CMD...: the oracle and the exact pixel probe, on both startup paths.
+  both() {
+    local name=$1 ref=$2 path label; shift 2
+    for path in "--compositor" ""; do
+      label=$name${path:+ (compositor)}
+      # shellcheck disable=SC2086 # $path is empty or one flag
+      if ! "$probe" oracle $path -- "$@"; then
+        printf "xtest: FAILED oracle: %s\n" "$label"; fail=1
+      fi
+      # shellcheck disable=SC2086
+      if ! "$probe" pixel $path --expect "$ref" --runs "$runs" -- "$@"; then
+        printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+      fi
+    done
+  }
+  # Scenarios from the M2 flicker review. The references are made here by Pillow.
+  # EXIF orientation 6: the 64x48 fixture shown turned, 48x64, centred in the 128 floor.
+  python3 -I -c "
+import sys; from PIL import Image, ImageOps
+img = ImageOps.exif_transpose(Image.open(sys.argv[1])).convert(\"RGB\")
+assert img.size == (48, 64), img.size
+out = Image.new(\"RGB\", (128, 128), (0, 0, 0)); out.paste(img, ((128 - 48) // 2, (128 - 64) // 2))
+out.save(sys.argv[2])
+" crates/formats/tests/fixtures/png/exif6.png "$out/exif6-ref.ppm"
+  both exif6 "$out/exif6-ref.ppm" "$app" crates/formats/tests/fixtures/png/exif6.png
+  # Errors: the frame is the background, black, and the title (set before the frame, which the
+  # oracle checks) says why. Not an image: the 640x480 error window.
+  printf "not an image\n" >"$out/not-an-image.jpg"
+  python3 -I -c "
+import sys; from PIL import Image
+Image.new(\"RGB\", (640, 480), (0, 0, 0)).save(sys.argv[1])
+Image.new(\"RGB\", (640, 400), (0, 0, 0)).save(sys.argv[2])
+# Probes as 640x400, then fails to decode: noise (so the image data is long), cut short.
+import io, random; random.seed(3)
+img = Image.frombytes(\"RGB\", (640, 400), bytes(random.getrandbits(8) for _ in range(640 * 400 * 3)))
+buf = io.BytesIO(); img.save(buf, \"PNG\"); data = buf.getvalue()
+open(sys.argv[3], \"wb\").write(data[: len(data) * 3 // 5])
+" "$out/error-ref.ppm" "$out/truncated-ref.ppm" "$out/truncated.png"
+  both not-an-image "$out/error-ref.ppm" "$app" "$out/not-an-image.jpg"
+  both decode-fails "$out/truncated-ref.ppm" "$app" "$out/truncated.png"
+  # A transparency image that cannot be loaded: the checker instead, and a note in the title.
+  mkdir -p "$out/config/cartouche"
+  printf "transparency = /nonexistent/tile.png\n" >"$out/config/cartouche/config"
+  both underlay-fails "$out/alpha-ref.ppm" env "XDG_CONFIG_HOME=$PWD/$out/config" "$app" "$alpha"
   # A decoded photo: 3200x1600, shown at exactly 1/2 by the DCT scale with no resampling, so the
   # decode takes long enough (tens of ms) for the hidden window to be watched. Every visible
   # capture must equal the final frame; the final frame must be close to a box downscale of
@@ -91,8 +135,28 @@ out.save(sys.argv[2])
   CARTOUCHE_TIMELINE_T0=1 "$app" "$photo" >"$out/photo-plan.txt" &
   planner=$!
   tools/wait-for 10 grep -q "^timeline" "$out/photo-plan.txt" || { printf "xtest: no plan\n"; exit 1; }
+  # The work area and the decorations of the window, from the server, not the viewer (M2 flicker
+  # review: the reference size came only from the plan the viewer reported).
+  wid=$(xprop -root _NET_CLIENT_LIST | grep -o "0x[0-9a-f]*" | tail -1)
+  extents=$(xprop -id "$wid" _NET_FRAME_EXTENTS | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*")
+  area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | head -1)
   kill "$planner"
   image=$(grep -o "image=[0-9]*x[0-9]*" "$out/photo-plan.txt" | cut -d= -f2)
+  grep -q "extents=wm" "$out/photo-plan.txt" ||
+    { printf "xtest: FAILED: the window manager did not report frame extents in time\n"; fail=1; }
+  # The planned image fits beside the decorations, touches one side, and keeps the 2:1 shape.
+  if ! python3 -I -c "
+import sys
+l, r, t, b = (int(v) for v in sys.argv[1].split(\", \"))
+_, _, aw, ah = (int(v) for v in sys.argv[2].split(\", \"))
+w, h = (int(v) for v in sys.argv[3].split(\"x\"))
+bw, bh = aw - l - r, ah - t - b
+ok = w <= bw and h <= bh and (w == bw or h == bh) and abs(w * 1600 - h * 3200) <= 3200
+print(f\"photo plan {w}x{h} in {bw}x{bh} (work area {aw}x{ah}, extents {l},{r},{t},{b})\")
+sys.exit(0 if ok else 1)
+" "$extents" "$area" "$image"; then
+    printf "xtest: FAILED: the planned photo size does not fit the work area\n"; fail=1
+  fi
   # The decode helper process must be what ran (docs/plan.md §7): the in-process thread is only a
   # fallback, and a helper that silently failed to start would otherwise go unnoticed.
   grep -q "decoder=helper" "$out/photo-plan.txt" ||

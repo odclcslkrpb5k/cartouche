@@ -20,10 +20,31 @@ pub struct Verdict {
     pub violations: Vec<String>,
 }
 
+/// The atoms and extension opcodes the rules need, from the server under test.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Names {
+    pub opacity: u32,
+    pub net_wm_name: u32,
+    /// MIT-SHM's major opcode, if the server has it: `ShmPutImage` (minor 3) draws.
+    pub shm: Option<u8>,
+    /// Present's major opcode, if the server has it: `PresentPixmap` (minor 1) draws.
+    pub present: Option<u8>,
+}
+
+/// `WM_NAME`, a predefined atom.
+const WM_NAME: u32 = 39;
+
+/// Whether a background pixmap value is a real pixmap: 0 is `None`, 1 is `ParentRelative`.
+fn is_pixmap(p: u32) -> bool {
+    p > 1
+}
+
 /// Judges `requests` for the client's top-level window (`root`'s child), given whether a
-/// compositing manager was running and the `_NET_WM_WINDOW_OPACITY` atom.
+/// compositing manager was running.
 #[must_use]
-pub fn judge(requests: &[Request], root: u32, compositor: bool, opacity: u32) -> Verdict {
+#[expect(clippy::too_many_lines, reason = "one rule per arm; splitting would scatter the state")]
+pub fn judge(requests: &[Request], root: u32, compositor: bool, names: Names) -> Verdict {
+    let opacity = names.opacity;
     let mut v = Verdict { requests: requests.len(), ..Verdict::default() };
     let Some(window) = requests.iter().find_map(|r| match r {
         Request::CreateWindow { window, parent, .. } if *parent == root => Some(*window),
@@ -33,32 +54,60 @@ pub fn judge(requests: &[Request], root: u32, compositor: bool, opacity: u32) ->
         return v;
     };
     let mut hidden = false; // opacity 0 set
-    let mut framed = false; // a background pixmap set
+    let mut framed = false; // the window's background is (now) a pixmap
+    let mut cleared = false; // a ClearArea since it became framed: the frame is in the window
     let mut mapped = false;
     for r in requests {
+        // After the first frame, nothing the user can see may change (M2 flicker review).
+        if v.presented {
+            match *r {
+                Request::ChangeProperty { window: w, property, .. }
+                    if w == window && (property == WM_NAME || property == names.net_wm_name) =>
+                {
+                    v.violations.push("the title changed after the first frame".into());
+                }
+                Request::ChangeProperty { window: w, property, .. }
+                | Request::DeleteProperty { window: w, property }
+                    if w == window && property == opacity =>
+                {
+                    v.violations.push("the opacity changed after the first frame".into());
+                }
+                Request::UnmapWindow { window: w } if w == window => {
+                    v.violations.push("the window was unmapped after the first frame".into());
+                }
+                _ => {}
+            }
+        }
         match *r {
             Request::CreateWindow { window: w, back_pixel, back_pixmap, .. } if w == window => {
                 if back_pixel {
                     v.violations.push("the window was created with a background pixel".into());
                 }
-                framed |= back_pixmap.is_some_and(|p| p != 0);
+                framed = back_pixmap.is_some_and(is_pixmap);
             }
             Request::ChangeWindowAttributes { window: w, back_pixel, back_pixmap }
                 if w == window =>
             {
                 if back_pixel {
                     v.violations.push("the window was given a background pixel".into());
+                    framed = false;
                 }
-                framed |= back_pixmap.is_some_and(|p| p != 0);
+                if let Some(p) = back_pixmap {
+                    framed = is_pixmap(p);
+                    cleared = false;
+                }
             }
             Request::ChangeProperty { window: w, property, first_value }
                 if w == window && property == opacity =>
             {
                 if first_value == Some(0) {
                     hidden = true;
-                } else if mapped && compositor {
+                } else if mapped && compositor && !v.presented {
                     if !framed {
                         v.violations.push("the opacity was raised before the frame was set".into());
+                    } else if !cleared {
+                        v.violations
+                            .push("the opacity was raised before the frame was cleared in".into());
                     }
                     v.presented = true;
                 }
@@ -66,10 +115,13 @@ pub fn judge(requests: &[Request], root: u32, compositor: bool, opacity: u32) ->
             Request::DeleteProperty { window: w, property }
                 if w == window && property == opacity =>
             {
-                if mapped && compositor {
+                if mapped && compositor && !v.presented {
                     if !framed {
                         v.violations
                             .push("the opacity was removed before the frame was set".into());
+                    } else if !cleared {
+                        v.violations
+                            .push("the opacity was removed before the frame was cleared in".into());
                     }
                     v.presented = true;
                 }
@@ -91,10 +143,24 @@ pub fn judge(requests: &[Request], root: u32, compositor: bool, opacity: u32) ->
             Request::ConfigureWindow { window: w } if w == window && mapped => {
                 v.violations.push("the window was moved or resized after map".into());
             }
-            Request::ClearArea { window: w } | Request::Draw { drawable: w, .. }
-                if w == window && !framed =>
-            {
+            Request::ClearArea { window: w } if w == window => {
+                if framed {
+                    cleared = true;
+                } else {
+                    v.violations.push("drew into the window before its frame was set".into());
+                }
+            }
+            Request::Draw { drawable: w, .. } if w == window && !framed => {
                 v.violations.push("drew into the window before its frame was set".into());
+            }
+            // Extension drawing straight into the window: the frame must reach it only as its
+            // background (docs/plan.md §6).
+            Request::Extension { major, minor, first }
+                if first == window
+                    && ((Some(major) == names.shm && minor == 3)
+                        || (Some(major) == names.present && minor == 1)) =>
+            {
+                v.violations.push("drew into the window through an extension".into());
             }
             _ => {}
         }
@@ -118,7 +184,12 @@ pub fn record(
     let (control, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
     let (data, _) = x11rb::connect(None).map_err(|e| e.to_string())?;
     let root = control.setup().roots.get(screen).ok_or("no screen")?.root;
-    let opacity = intern(&control, "_NET_WM_WINDOW_OPACITY")?;
+    let names = Names {
+        opacity: intern(&control, "_NET_WM_WINDOW_OPACITY")?,
+        net_wm_name: intern(&control, "_NET_WM_NAME")?,
+        shm: extension(&control, "MIT-SHM")?,
+        present: extension(&control, "Present")?,
+    };
     if compositor {
         crate::own_cm_selection(&control, screen, root)?;
     }
@@ -130,6 +201,11 @@ pub fn record(
     let context = control.generate_id().map_err(|e| e.to_string())?;
     let range = record::Range {
         core_requests: record::Range8 { first: 1, last: 127 },
+        // Extension requests too (M2 review: only core ones were recorded).
+        ext_requests: record::ExtRange {
+            major: record::Range8 { first: 128, last: 255 },
+            minor: record::Range16 { first: 0, last: u16::MAX },
+        },
         client_died: true,
         ..record::Range::default()
     };
@@ -171,7 +247,7 @@ pub fn record(
             // Category 1: FromClient, the client's own requests.
             Ok((1, bytes)) => {
                 requests.extend(parse(&bytes));
-                if presented_at.is_none() && judge(&requests, root, compositor, opacity).presented {
+                if presented_at.is_none() && judge(&requests, root, compositor, names).presented {
                     presented_at = Some(Instant::now());
                 }
             }
@@ -188,7 +264,16 @@ pub fn record(
     if reader.join().is_err() {
         return Err("the RECORD reader panicked".into());
     }
-    Ok(judge(&requests, root, compositor, opacity))
+    Ok(judge(&requests, root, compositor, names))
+}
+
+fn extension(conn: &impl x11rb::connection::Connection, name: &str) -> Result<Option<u8>, String> {
+    let reply = conn
+        .query_extension(name.as_bytes())
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
+    Ok(reply.present.then_some(reply.major_opcode))
 }
 
 fn intern(conn: &impl x11rb::connection::Connection, name: &str) -> Result<u32, String> {
@@ -202,15 +287,30 @@ fn intern(conn: &impl x11rb::connection::Connection, name: &str) -> Result<u32, 
 
 #[cfg(test)]
 mod tests {
-    use super::judge;
+    use super::{Names, judge};
     use crate::requests::Request::{
         ChangeProperty, ChangeWindowAttributes, ClearArea, ConfigureWindow, CreateWindow,
-        DeleteProperty, Draw, MapWindow,
+        DeleteProperty, Draw, Extension, MapWindow, UnmapWindow,
     };
 
     const ROOT: u32 = 0x1e2;
     const W: u32 = 0x40_0001;
     const OPACITY: u32 = 300;
+    const NET_WM_NAME: u32 = 301;
+    const NAMES: Names =
+        Names { opacity: OPACITY, net_wm_name: NET_WM_NAME, shm: Some(130), present: Some(140) };
+
+    /// The compositor path up to and including the present.
+    fn presented() -> Vec<crate::requests::Request> {
+        vec![
+            create(false),
+            ChangeProperty { window: W, property: OPACITY, first_value: Some(0) },
+            MapWindow { window: W },
+            ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(0x40_0005) },
+            ClearArea { window: W },
+            DeleteProperty { window: W, property: OPACITY },
+        ]
+    }
 
     fn create(back_pixel: bool) -> crate::requests::Request {
         CreateWindow { window: W, parent: ROOT, back_pixel, back_pixmap: Some(0) }
@@ -226,7 +326,7 @@ mod tests {
             ClearArea { window: W },
             DeleteProperty { window: W, property: OPACITY },
         ];
-        let v = judge(&seq, ROOT, true, OPACITY);
+        let v = judge(&seq, ROOT, true, NAMES);
         assert!(v.presented && v.violations.is_empty(), "{:?}", v.violations);
     }
 
@@ -237,7 +337,7 @@ mod tests {
             ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(0x40_0005) },
             MapWindow { window: W },
         ];
-        let v = judge(&seq, ROOT, false, OPACITY);
+        let v = judge(&seq, ROOT, false, NAMES);
         assert!(v.presented && v.violations.is_empty(), "{:?}", v.violations);
     }
 
@@ -261,8 +361,55 @@ mod tests {
             (&[create(false)], false, "never presented"),
         ];
         for (seq, compositor, want) in cases {
-            let v = judge(seq, ROOT, compositor, OPACITY);
+            let v = judge(seq, ROOT, compositor, NAMES);
             assert!(v.violations.iter().any(|m| m.contains(want)), "{want}: {:?}", v.violations);
         }
+    }
+
+    #[test]
+    fn the_rules_added_by_the_m2_review_bite() {
+        let after = |extra: &[crate::requests::Request]| {
+            let mut seq = presented();
+            seq.extend_from_slice(extra);
+            judge(&seq, ROOT, true, NAMES).violations
+        };
+        assert_eq!(after(&[]), Vec::<String>::new());
+        let has = |v: Vec<String>, want: &str| v.iter().any(|m| m.contains(want));
+        for title in [39, NET_WM_NAME] {
+            let v = after(&[ChangeProperty { window: W, property: title, first_value: None }]);
+            assert!(has(v, "title changed after the first frame"));
+        }
+        let v = after(&[ChangeProperty { window: W, property: OPACITY, first_value: Some(0) }]);
+        assert!(has(v, "opacity changed after the first frame"));
+        assert!(has(after(&[UnmapWindow { window: W }]), "unmapped after the first frame"));
+        // No ClearArea between framing and the opacity removal.
+        let mut seq = presented();
+        seq.retain(|r| *r != ClearArea { window: W });
+        assert!(has(judge(&seq, ROOT, true, NAMES).violations, "before the frame was cleared in"));
+        // A pixmap then None: no longer framed.
+        let seq = [
+            create(false),
+            ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(0x40_0005) },
+            ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(0) },
+            MapWindow { window: W },
+        ];
+        assert!(has(judge(&seq, ROOT, false, NAMES).violations, "mapped before its frame"));
+        // ParentRelative is not a frame.
+        let seq = [
+            create(false),
+            ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(1) },
+            MapWindow { window: W },
+        ];
+        assert!(has(judge(&seq, ROOT, false, NAMES).violations, "mapped before its frame"));
+        // ShmPutImage and PresentPixmap into the window.
+        for (major, minor) in [(130, 3), (140, 1)] {
+            let mut seq = presented();
+            seq.insert(3, Extension { major, minor, first: W });
+            assert!(has(judge(&seq, ROOT, true, NAMES).violations, "through an extension"));
+        }
+        // ShmCreatePixmap names the pixmap first, and is fine.
+        let mut seq = presented();
+        seq.insert(3, Extension { major: 130, minor: 5, first: 0x40_0005 });
+        assert_eq!(judge(&seq, ROOT, true, NAMES).violations, Vec::<String>::new());
     }
 }
