@@ -21,6 +21,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "byteorder-lite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
+
+[[package]]
 name = "cartouche-format"
 version = "0.1.0"
 
@@ -29,6 +35,14 @@ name = "cartouche-format-bmp"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
+]
+
+[[package]]
+name = "cartouche-format-gif"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+ "gif",
 ]
 
 [[package]]
@@ -80,17 +94,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "cartouche-format-webp"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+ "cartouche-metadata",
+ "image-webp",
+]
+
+[[package]]
 name = "cartouche-formats"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
  "cartouche-format-bmp",
+ "cartouche-format-gif",
  "cartouche-format-ico",
  "cartouche-format-jpeg",
  "cartouche-format-png",
  "cartouche-format-pnm",
  "cartouche-format-qoi",
  "cartouche-format-tga",
+ "cartouche-format-webp",
 ]
 
 [[package]]
@@ -174,6 +199,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "weezl",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
+]
+
+[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -239,6 +283,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-error"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+
+[[package]]
 name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -255,6 +305,12 @@ name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "zlib-rs"

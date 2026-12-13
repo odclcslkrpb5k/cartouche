@@ -1,0 +1,7 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+lossless-rgb.webp 1 64 48 0 0
+lossless-rgba.webp 1 64 48 0 0
+lossy.webp 1 64 48 0 0
+lossy-alpha.webp 1 64 48 0 0
+exif6.webp 6 64 48 0 0
+animated.webp 1 64 48 0 0

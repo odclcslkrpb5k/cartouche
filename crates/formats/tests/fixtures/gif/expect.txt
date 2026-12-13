@@ -1,0 +1,6 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+palette.gif 1 64 48 0 0
+interlaced.gif 1 64 48 0 0
+transparent.gif 1 64 48 0 0
+animated.gif 1 64 48 0 0
+offset-frame.gif 1 64 48 0 0

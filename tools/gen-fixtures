@@ -109,6 +109,9 @@ def png_fixtures():
     ex = Image.Exif()
     ex[0x0112] = 6
     w.add("exif6.png", encode(base, "PNG", exif=ex.tobytes()), base, orientation=6)
+    # APNG: the default image (IDAT) is the first frame, and is what shows until M6 animates.
+    second = base.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    w.add("animated.png", encode(base, "PNG", save_all=True, append_images=[second], duration=100), base)
     w.finish()
 
 
@@ -286,6 +289,52 @@ def ico_fixtures():
     w.finish()
 
 
+def gif_fixtures():
+    """Pillow and ImageMagick encode; the reference is the source (GIF is lossless once the
+    palette exists, so the sources are palette images already)."""
+    w = Writer("gif")
+    pal = pattern(64, 48).convert("P", palette=Image.Palette.ADAPTIVE, colors=200)
+    w.add("palette.gif", encode(pal, "GIF"), pal.convert("RGB"))
+    w.add("interlaced.gif", encode(pal, "GIF", interlace=True), pal.convert("RGB"))
+    # A transparent index: the palette image above, with index 255 (black) transparent where
+    # the pattern's alpha is below half. Built as a palette image, so nothing is quantised.
+    alpha = pattern(64, 48, alpha=True).getchannel("A")
+    holed = pal.copy()
+    palette = holed.getpalette()[: 200 * 3] + [0, 0, 0] * 56
+    holed.putpalette(palette)
+    holed.paste(255, mask=alpha.point(lambda a: 255 if a < 128 else 0))
+    holed.info["transparency"] = 255
+    w.add("transparent.gif", encode(holed, "GIF", transparency=255), holed.convert("RGBA"))
+    # Two frames: the first is shown until M6.
+    second = pal.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    w.add("animated.gif", encode(pal, "GIF", save_all=True, append_images=[second], duration=100, loop=0), pal.convert("RGB"))
+    # A 32x24 frame at (10, 8) on a 64x48 logical screen: transparent around it.
+    small = pattern(32, 24).convert("P", palette=Image.Palette.ADAPTIVE, colors=100)
+    canvas = Image.new("RGBA", (64, 48), (0, 0, 0, 0))
+    canvas.paste(small.convert("RGBA"), (10, 8))
+    w.add("offset-frame.gif", magick(small.convert("RGB"), "gif:-", "-repage", "64x48+10+8"), canvas)
+    w.finish()
+
+
+def webp_fixtures():
+    """Pillow (libwebp 1.5) encodes. Lossless references are the sources; lossy ones are
+    libwebp's own decode, an independent decoder, within a measured tolerance."""
+    w = Writer("webp")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    w.add("lossless-rgb.webp", encode(rgb, "WEBP", lossless=True), rgb)
+    w.add("lossless-rgba.webp", encode(rgba, "WEBP", lossless=True, exact=True), rgba)
+    lossy = encode(rgb, "WEBP", quality=90)
+    w.add("lossy.webp", lossy, decoded(lossy, "RGB"), max_diff=0, mean_milli=0)
+    lossy_alpha = encode(rgba, "WEBP", quality=90)
+    w.add("lossy-alpha.webp", lossy_alpha, decoded(lossy_alpha, "RGBA"), max_diff=0, mean_milli=0)
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    w.add("exif6.webp", encode(rgb, "WEBP", lossless=True, exif=exif.tobytes()), rgb, orientation=6)
+    second = rgb.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    w.add("animated.webp", encode(rgb, "WEBP", lossless=True, save_all=True, append_images=[second], duration=100), rgb)
+    w.finish()
+
+
 def large_fixtures():
     """12 MP images for the peak-memory test (crates/formats/tests/peak.rs): small files that
     decode large, one per format, with no references (only memory is measured)."""
@@ -304,6 +353,10 @@ def large_fixtures():
         f.write(encode(img, "QOI"))
     with open(os.path.join(out, "large.tga"), "wb") as f:
         f.write(encode(img, "TGA", compression="tga_rle"))
+    with open(os.path.join(out, "large.gif"), "wb") as f:
+        f.write(encode(img.convert("P", palette=Image.Palette.ADAPTIVE, colors=256), "GIF"))
+    with open(os.path.join(out, "large.webp"), "wb") as f:
+        f.write(encode(img, "WEBP", quality=80))
     # 24 MP, for the same ceiling at twice the size.
     huge = Image.linear_gradient("L").resize((6000, 4000)).convert("RGB")
     with open(os.path.join(out, "huge.png"), "wb") as f:
@@ -318,5 +371,7 @@ if __name__ == "__main__":
     bmp_fixtures()
     tga_fixtures()
     ico_fixtures()
+    gif_fixtures()
+    webp_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

@@ -326,6 +326,7 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 | Flip vertically | `v` (owner) | as above; `v` and Ctrl+V are distinct by modifier |
 | Rotate 90° clockwise | `r` (owner) | a view transform, like the flips |
 | Rotate 90° counter-clockwise | `R` (Shift+r; owner) | as above |
+| Tile | `t` (owner, 2026-12-13) | toggles a tiled view, for images under `tile_max` (below); M4 |
 | Copy image | Ctrl+C (owner) | §4.8, M8 |
 | Paste image | Ctrl+V (owner) | §4.8, M8 |
 
@@ -353,6 +354,19 @@ target size → orientation folded into the final BGRX write into the SHM segmen
     only once the count is known.
   - A file deleted between listing and open is skipped and noted. The folder is listed again on
     wrap-around.
+- **Tiling (owner, 2026-12-13; M4).** `t` toggles the image repeated edge to edge, for
+  textures and patterns:
+  - offered only for images smaller than `tile_max` (default 1024×1024) on both axes;
+  - turning it on doubles the window on both axes, to show a 2×2 grid; growing the window shows
+    more tiles, and maximising or fullscreen fills the screen with them;
+  - tiles are at 1:1, anchored at the window's top-left corner, so the grid never moves while
+    the window grows.
+
+  Proposed until the owner says otherwise: a doubled window that would not fit the work area is
+  sized to fit instead; `t` again restores the window to its size before tiling; on an image at
+  or above `tile_max`, `t` does nothing and the title says why for a moment. Transparent pixels
+  show the transparency underlay, as untiled. View transforms (`m`, `v`, `r`, `R`) apply to each
+  tile. Every tiled frame is still presented whole (goal 2).
 - **Keyboard without xkbcommon.** ICCCM keysym selection covers Shift, Lock, NumLock with the
   keypad, and group/Mode_switch. Under a non-Latin group, group 1 is the fallback for letters.
   The table is refreshed on MappingNotify. Keys are bound by keysym, so `.`/`,` work on any
@@ -409,6 +423,7 @@ target size → orientation folded into the final BGRX write into the SHM segmen
   | `min_width` | `128` | minimum client width in pixels; **blank = no floor on that axis** |
   | `min_height` | `128` | minimum client height in pixels; blank = no floor |
   | `background` | `#000000` | colour of the margins around the image |
+  | `tile_max` | `1024x1024` | the largest image `t` tiles (§4.5): smaller on both axes (owner, 2026-12-13; M4) |
   | `transparency` | `checker` | what shows through transparent pixels: `checker` (black and white 16-pixel squares anchored at the image's top-left, which is white), `#rrggbb`, or an image file tiled at 1:1 from the image's corner (an absolute path or `~/...`; read only when an image has alpha; if it can't be opened, the checker, and the title says why) |
 
 - **It's outside data (BD-1), parsed all or nothing.** An unknown key, a malformed value or an
@@ -810,7 +825,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   where a new process runs 3–4 times slower from before `main` (CPU clocking on an idle
   `powersave` machine, not the viewer).
 - **M3: the remaining still formats,** each proving the drop-in rule.
-- **M4: window behaviour.** Resize per the owner's decision, pre-staged fullscreen, zoom and pan
+- **M4: window behaviour.** Tiling with `t` (§4.5). Resize per the owner's decision, pre-staged fullscreen, zoom and pan
   with the pyramid, title state, keyboard.
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.

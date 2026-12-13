@@ -134,3 +134,17 @@ fn bmp_decode_peak_stays_within_its_ceiling() {
     // Measured 3: the output raster alone (after streaming, M3).
     assert!(per <= 4, "{per} bytes a pixel");
 }
+
+#[test]
+fn gif_decode_peak_stays_within_its_ceiling() {
+    // Measured 4: the canvas as RGBA, decoded into directly (it was 11 before) (M3).
+    let per = peak_per_pixel("large.gif");
+    assert!(per <= 5, "{per} bytes a pixel");
+}
+
+#[test]
+fn webp_decode_peak_stays_within_its_ceiling() {
+    // Measured 4: its RGB or RGBA buffer plus its own working rows (M3).
+    let per = peak_per_pixel("large.webp");
+    assert!(per <= 5, "{per} bytes a pixel");
+}

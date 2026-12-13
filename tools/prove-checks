@@ -199,6 +199,18 @@ plant_ico_ignores_hint() {
     crates/format-ico/src/lib.rs
 }
 
+# GIF: a first frame past the logical screen is cut instead of growing the canvas.
+plant_gif_canvas_not_grown() {
+  sed -i 's/    Size::new(u32::from(screen.0).max(right), u32::from(screen.1).max(bottom))/    Size::new(u32::from(screen.0).max(right.min(1)), u32::from(screen.1).max(bottom.min(1)))/' \
+    crates/format-gif/src/lib.rs
+}
+
+# WebP claimed on RIFF alone: WAV and AVI files would be sent to the WebP decoder.
+plant_webp_riff_only() {
+  sed -i 's/head.starts_with(b"RIFF") \&\& head.get(8..12) == Some(b"WEBP".as_slice())/head.starts_with(b"RIFF") || head.get(8..12) == Some(b"WEBP".as_slice())/' \
+    crates/format-webp/src/lib.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -332,6 +344,8 @@ plants=(
   "bmp_rows_never_flipped|tests|rows_are_bottom_up_unless_the_height_is_negative"
   "pnm_16bit_as_bytes|tests|grey_and_colour_scale_to_eight_bits"
   "ico_ignores_hint|tests|the_smallest_entry_covering_the_hint_wins"
+  "gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas"
+  "webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

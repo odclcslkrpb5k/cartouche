@@ -15,9 +15,12 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `jpeg-decoder` | `=0.3.2`, no default features (no rayon) | JPEG with DCT-scaled decoding (`crates/format-jpeg`); M0b chose it over zune-jpeg by instruction count |
 | `fast_image_resize` | `=6.2.0`, `std` only | Lanczos3 resampling with premultiplied alpha (`crates/pipeline`) |
 | `moxcms` | `=0.9.3`, default features | ICC profile to sRGB at the target size (`crates/pipeline`) |
+| `gif` | `=0.14.2`, `std` only (no encoder colour quantiser) | GIF decoding (`crates/format-gif`); `#![forbid(unsafe_code)]`; image-rs project |
+| `image-webp` | `=0.2.5`, no default features | WebP decoding, lossy, lossless and animated (`crates/format-webp`); `#![forbid(unsafe_code)]`; image-rs project. Measured: lossy output identical to libwebp 1.5's |
 
 They pull in `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
-`miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `thiserror` and
+`miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `weezl` (GIF's LZW,
+`forbid(unsafe_code)`); `byteorder-lite` and `quick-error` (image-webp's); `thiserror` and
 `document-features` (fast_image_resize's errors and docs); `pxfm` and `num-traits` (moxcms's
 maths).
 
@@ -63,6 +66,8 @@ Reviewed 2026-12-12 (M1b):
 - `syn`: compile-time only (the parser proc macros use).
 - `unicode-ident`: compile-time only (identifier tables for syn).
 - `thiserror-impl`: compile-time only (thiserror's derive).
+- `byteorder-lite`: `#![forbid(unsafe_code)]`; the matches are in its documentation (reviewed
+  2026-12-13, M3).
 <!-- reviewed-unsafe: end -->
 
 ### Reviewed: crates with build scripts or proc macros

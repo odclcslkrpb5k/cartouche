@@ -12,7 +12,9 @@ pub static ALL: &[&dyn Format] = &[
     &cartouche_format_png::Png,
     &cartouche_format_jpeg::Jpeg,
     &cartouche_format_qoi::Qoi,
+    &cartouche_format_gif::Gif,
     // Content checks.
+    &cartouche_format_webp::Webp,
     &cartouche_format_bmp::Bmp,
     &cartouche_format_ico::Ico,
     &cartouche_format_pnm::Pnm,
@@ -63,7 +65,8 @@ mod tests {
     fn sniffing_is_by_content() {
         assert_eq!(sniff(b"\x89PNG\r\n\x1a\nrest").map(Format::name), Some("png"));
         assert_eq!(sniff(b"\xff\xd8\xff\xe0rest").map(Format::name), Some("jpeg"));
-        assert!(sniff(b"GIF89a").is_none());
+        assert_eq!(sniff(b"GIF89a").map(Format::name), Some("gif"));
+        assert!(sniff(b"RIFF\0\0\0\0WAVE").is_none());
         assert!(sniff(b"").is_none());
     }
 
