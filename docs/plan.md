@@ -615,10 +615,28 @@ memory-mapped fonts, and endless loops. So:
   (ER-5). This is Protect.
 - A decode past its deadline is abandoned. It keeps its buffer, the abandoned threads are counted
   and capped, and the viewer exits with an error past the cap.
-- **M2 measures a decode helper process:** `posix_spawn` of the binary itself, with `RLIMIT_AS`
-  and kill on deadline, results in shared memory. It is the only control that contains aborts,
-  stack overflow and endless loops. It is adopted if its startup cost fits the §1 budgets
-  (Substitute). This is decided on numbers, not "if it proves real".
+- **The decode helper process: adopted in M2** (Substitute; owner, 2026-12-12, on the numbers).
+  - **Cost:** spawning the binary measured 1.6-2.3 ms at load 12. It starts at the top of
+    `main`, so its start overlaps the X connection; the main thread pays 0.23 ms. Desktop medians
+    with it, at load about 3: floor 74 ms, PNG 1080p 110 ms, 12 MP JPEG 152 ms, the Adobe RGB
+    photo 148 ms. That's no regression.
+  - **As built** (`crates/app/src/helper.rs`): `cartouche --decode-helper file PATH` (or
+    `pattern WxH`), its stdin one end of a Unix socket pair.
+    - The helper sends the probe result.
+    - The viewer sends the plan, with the frame's memfd as an `SCM_RIGHTS` descriptor.
+    - The helper maps it (checked against the file's real size), renders, and answers done.
+  - **Messages:** length-prefixed, at most 64 KiB, parsed all or nothing.
+  - **Containment:**
+    - the helper caps its address space at 8 GiB and dies with the viewer (`PR_SET_PDEATHSIG`);
+    - the viewer gives the probe 10 s and the render 30 s;
+    - a helper that dies, hangs or answers garbage is killed and reaped before the frame is
+      touched, and the image shows as the background with the reason in the title.
+  - **Fallback:** if the helper can't be started, a worker thread decodes (panics contained,
+    the rest not). The gate's flicker step requires the timeline's `decoder=helper`, so a helper
+    that silently stopped starting fails the gate.
+  - **Tests:** unit tests with stand-in helpers that abort, hang, answer garbage and die
+    mid-render. Plants: `helper_not_started`, `helper_kill_disabled`,
+    `helper_codec_accepts_trailing_bytes`.
 - **The panic hook** prints the location and our own messages, never a foreign panic's payload
   (ER-5, DP-3).
 - **CP-3:** `crates/cp3` is a release-profile binary that drives `pipeline`'s real worker

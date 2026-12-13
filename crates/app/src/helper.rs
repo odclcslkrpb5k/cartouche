@@ -1,0 +1,534 @@
+//! The decode helper process (docs/plan.md §7, "Panics and containment").
+//!
+//! The viewer starts itself again as `cartouche --decode-helper file PATH` (or `pattern WxH`) at
+//! the top of `main`, so the start overlaps the X connection (M2: spawning the binary took
+//! 1.6-2.3 ms). The two talk over a Unix socket pair, which is the helper's stdin:
+//!
+//! 1. helper → viewer: the probe result;
+//! 2. viewer → helper: the plan, with the frame's memfd passed as a descriptor (`SCM_RIGHTS`);
+//! 3. helper → viewer: done; the helper rendered straight into the shared frame.
+//!
+//! What a thread cannot contain, a process does: an allocation failure, a stack overflow, a panic
+//! while unwinding, or a decoder that never returns. The helper caps its own address space and
+//! dies with the viewer; the viewer gives each answer a deadline, and a helper that dies, hangs
+//! or answers garbage is killed and reaped, and the image fails, not the viewer.
+//!
+//! Every message is a 4-byte little-endian length and a payload of at most [`MAX_MESSAGE`] bytes,
+//! parsed all or nothing (BD-1): the peer is our own binary, but a corrupted helper is the case
+//! this exists for.
+
+use crate::config::Transparency;
+use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
+use cartouche_display::FrameMemory;
+use cartouche_format::{PixelLayout, Size};
+use cartouche_pipeline::{Plan, frame_len};
+use rustix::fd::OwnedFd;
+use std::ffi::OsString;
+use std::io::{Read as _, Write as _};
+use std::os::fd::AsFd as _;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::Duration;
+
+/// The largest message either side accepts.
+const MAX_MESSAGE: usize = 1 << 16;
+/// How long the probe may take: headers only, so seconds are generous.
+const PROBE_DEADLINE: Duration = Duration::from_secs(10);
+/// How long decoding and rendering may take: a 200 MP progressive JPEG fits comfortably.
+const RENDER_DEADLINE: Duration = Duration::from_secs(30);
+/// The helper's address-space cap: an 800 MB raster at the 200 MP limit, its resampled copy, and
+/// the decoder's own buffers fit; a decompression bomb that slips past `Limits` does not.
+const ADDRESS_SPACE: u64 = 8 << 30;
+
+/// Why the helper's answer is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HelperFailure {
+    /// It exited or crashed (a closed socket).
+    Died,
+    /// It did not answer within the deadline.
+    TimedOut,
+    /// It answered something that does not parse.
+    Garbled,
+}
+
+impl HelperFailure {
+    /// The reason, for the title.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Died => "the decoder crashed",
+            Self::TimedOut => "the decoder took too long",
+            Self::Garbled => "the decoder failed",
+        }
+    }
+}
+
+// --- the codec ---------------------------------------------------------------------------------
+
+/// A bounds-checked reader over one message.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> Option<&[u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1)?.first().copied()
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn bytes(&mut self) -> Option<Vec<u8>> {
+        let n = usize::try_from(self.u32()?).ok()?;
+        Some(self.take(n)?.to_vec())
+    }
+    fn text(&mut self) -> Option<String> {
+        String::from_utf8(self.bytes()?).ok()
+    }
+    fn size(&mut self) -> Option<Size> {
+        Size::new(self.u32()?, self.u32()?)
+    }
+    fn rgb(&mut self) -> Option<[u8; 3]> {
+        self.take(3)?.try_into().ok()
+    }
+    /// Nothing may follow the last field.
+    fn end<T>(self, value: T) -> Option<T> {
+        self.0.is_empty().then_some(value)
+    }
+}
+
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    put_u32(out, u32::try_from(b.len()).unwrap_or(u32::MAX));
+    out.extend_from_slice(b);
+}
+
+fn put_size(out: &mut Vec<u8>, s: Size) {
+    put_u32(out, s.width());
+    put_u32(out, s.height());
+}
+
+fn put_text(out: &mut Vec<u8>, t: Option<&str>) {
+    match t {
+        Some(t) => {
+            out.push(1);
+            put_bytes(out, t.as_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+/// An optional text: `Ok(None)` for an absent one, `Err` for one that does not parse.
+fn get_text(r: &mut Reader<'_>) -> Result<Option<String>, ()> {
+    match r.u8().ok_or(())? {
+        0 => Ok(None),
+        1 => r.text().map(Some).ok_or(()),
+        _ => Err(()),
+    }
+}
+
+pub(crate) fn encode_probed(p: &Probed) -> Vec<u8> {
+    let mut out = Vec::new();
+    match p {
+        Probed::Image { shown } => {
+            out.push(1);
+            put_size(&mut out, *shown);
+        }
+        Probed::Failed(reason) => {
+            out.push(2);
+            put_bytes(&mut out, reason.as_bytes());
+        }
+    }
+    out
+}
+
+pub(crate) fn decode_probed(b: &[u8]) -> Option<Probed> {
+    let mut r = Reader(b);
+    let p = match r.u8()? {
+        1 => Probed::Image { shown: r.size()? },
+        2 => Probed::Failed(r.text()?),
+        _ => return None,
+    };
+    r.end(p)
+}
+
+pub(crate) fn encode_params(p: &JobParams) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_size(&mut out, p.plan.window);
+    put_size(&mut out, p.plan.image);
+    out.push(match p.layout {
+        PixelLayout::Bgrx => 0,
+        PixelLayout::Xrgb => 1,
+    });
+    out.extend_from_slice(&p.margin);
+    match &p.transparency {
+        Transparency::Checker => out.push(0),
+        Transparency::Colour(c) => {
+            out.push(1);
+            out.extend_from_slice(c);
+        }
+        Transparency::Image(path) => {
+            out.push(2);
+            put_bytes(&mut out, path.as_os_str().as_bytes());
+        }
+    }
+    out
+}
+
+pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
+    let mut r = Reader(b);
+    let plan = Plan { window: r.size()?, image: r.size()? };
+    let layout = match r.u8()? {
+        0 => PixelLayout::Bgrx,
+        1 => PixelLayout::Xrgb,
+        _ => return None,
+    };
+    let margin = r.rgb()?;
+    let transparency = match r.u8()? {
+        0 => Transparency::Checker,
+        1 => Transparency::Colour(r.rgb()?),
+        2 => Transparency::Image(PathBuf::from(OsString::from_vec(r.bytes()?))),
+        _ => return None,
+    };
+    r.end(JobParams { plan, layout, margin, transparency })
+}
+
+pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_text(&mut out, o.failed.as_deref());
+    put_text(&mut out, o.note.as_deref());
+    out
+}
+
+pub(crate) fn decode_outcome(b: &[u8]) -> Option<Outcome> {
+    let mut r = Reader(b);
+    let failed = get_text(&mut r).ok()?;
+    let note = get_text(&mut r).ok()?;
+    r.end(Outcome { failed, note })
+}
+
+// --- the transport ---------------------------------------------------------------------------
+
+fn framed(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len().saturating_add(4));
+    put_bytes(&mut out, payload);
+    out
+}
+
+fn send(stream: &mut UnixStream, payload: &[u8]) -> std::io::Result<()> {
+    stream.write_all(&framed(payload))
+}
+
+/// Sends `payload` with `fd` attached to its first byte.
+fn send_with_fd(stream: &mut UnixStream, payload: &[u8], fd: &OwnedFd) -> std::io::Result<()> {
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+    let bytes = framed(payload);
+    let fds = [fd.as_fd()];
+    let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
+        return Err(std::io::Error::other("descriptor buffer too small"));
+    }
+    let sent =
+        sendmsg(&*stream, &[std::io::IoSlice::new(&bytes)], &mut control, SendFlags::empty())?;
+    // A stream socket may take part of it; the rest follows as plain bytes.
+    stream.write_all(bytes.get(sent..).unwrap_or_default())
+}
+
+fn read_payload(stream: &mut UnixStream, first: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut header = [0u8; 4];
+    let (have, need) = header.split_at_mut(first.len().min(4));
+    have.copy_from_slice(first.get(..have.len()).unwrap_or_default());
+    stream.read_exact(need)?;
+    let len = usize::try_from(u32::from_le_bytes(header)).unwrap_or(usize::MAX);
+    if len > MAX_MESSAGE {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "message too long"));
+    }
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload)?;
+    Ok(payload)
+}
+
+fn recv(stream: &mut UnixStream) -> std::io::Result<Vec<u8>> {
+    read_payload(stream, &[])
+}
+
+/// Receives a message and the one descriptor attached to it.
+fn recv_with_fd(stream: &mut UnixStream) -> std::io::Result<(Vec<u8>, Option<OwnedFd>)> {
+    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+    let mut first = [0u8; 4];
+    let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut control = RecvAncillaryBuffer::new(&mut space);
+    let got = recvmsg(
+        &*stream,
+        &mut [std::io::IoSliceMut::new(&mut first)],
+        &mut control,
+        RecvFlags::CMSG_CLOEXEC,
+    )?;
+    let mut fd = None;
+    for message in control.drain() {
+        if let RecvAncillaryMessage::ScmRights(fds) = message {
+            // The first descriptor; any others close as the iterator drops them.
+            fd = fds.into_iter().next().or(fd);
+        }
+    }
+    if got.bytes == 0 {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    let payload = read_payload(stream, first.get(..got.bytes).unwrap_or_default())?;
+    Ok((payload, fd))
+}
+
+fn failure(e: &std::io::Error) -> HelperFailure {
+    // io::ErrorKind is non-exhaustive: anything else is a helper that is gone.
+    let kind = e.kind();
+    if kind == std::io::ErrorKind::WouldBlock || kind == std::io::ErrorKind::TimedOut {
+        HelperFailure::TimedOut
+    } else if kind == std::io::ErrorKind::InvalidData {
+        HelperFailure::Garbled
+    } else {
+        HelperFailure::Died
+    }
+}
+
+// --- the viewer's side -------------------------------------------------------------------------
+
+/// A running helper. Dropping it kills and reaps the process if it has not exited.
+#[derive(Debug)]
+pub(crate) struct Helper {
+    child: Child,
+    stream: UnixStream,
+    /// [`PROBE_DEADLINE`] and [`RENDER_DEADLINE`]; tests shorten them.
+    deadlines: (Duration, Duration),
+}
+
+impl Helper {
+    /// Starts the helper for `source` (this binary, again).
+    ///
+    /// # Errors
+    /// The binary cannot be found or started; the viewer then decodes in a thread.
+    pub(crate) fn spawn(source: &Source) -> std::io::Result<Self> {
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.arg("--decode-helper");
+        match source {
+            Source::File(path) => cmd.arg("file").arg(path),
+            Source::Pattern(size) => {
+                cmd.arg("pattern").arg(format!("{}x{}", size.width(), size.height()))
+            }
+        };
+        Self::start(cmd)
+    }
+
+    /// Starts `cmd` as a helper, its stdin the socket. Tests start stand-ins that misbehave.
+    pub(crate) fn start(mut cmd: Command) -> std::io::Result<Self> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let child = cmd.stdin(Stdio::from(OwnedFd::from(theirs))).stdout(Stdio::null()).spawn()?;
+        Ok(Self { child, stream: ours, deadlines: (PROBE_DEADLINE, RENDER_DEADLINE) })
+    }
+
+    /// The helper's probe result.
+    ///
+    /// # Errors
+    /// Why there is none.
+    pub(crate) fn probed(&mut self) -> Result<Probed, HelperFailure> {
+        self.stream.set_read_timeout(Some(self.deadlines.0)).map_err(|_e| HelperFailure::Died)?;
+        let bytes = recv(&mut self.stream).map_err(|e| failure(&e))?;
+        decode_probed(&bytes).ok_or(HelperFailure::Garbled)
+    }
+
+    /// Has the helper render `params` into `frame`. On any failure the helper is killed and
+    /// reaped before this returns, so nothing writes to `frame` afterwards.
+    ///
+    /// # Errors
+    /// Why there is no outcome.
+    pub(crate) fn render(
+        mut self,
+        params: &JobParams,
+        frame: &FrameMemory,
+    ) -> Result<Outcome, HelperFailure> {
+        let outcome = self.exchange(params, frame);
+        // Done or not, the helper's part is over: it exits after answering, and is killed if not.
+        drop(self);
+        outcome
+    }
+
+    fn exchange(
+        &mut self,
+        params: &JobParams,
+        frame: &FrameMemory,
+    ) -> Result<Outcome, HelperFailure> {
+        let fd = frame.share().map_err(|_e| HelperFailure::Died)?;
+        send_with_fd(&mut self.stream, &encode_params(params), &fd)
+            .map_err(|_e| HelperFailure::Died)?;
+        self.stream.set_read_timeout(Some(self.deadlines.1)).map_err(|_e| HelperFailure::Died)?;
+        let bytes = recv(&mut self.stream).map_err(|e| failure(&e))?;
+        decode_outcome(&bytes).ok_or(HelperFailure::Garbled)
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        // Killing an exited child fails harmlessly, and its error says nothing useful here;
+        // reaping always runs, so no zombie remains.
+        if self.child.try_wait().ok().flatten().is_none() {
+            drop(self.child.kill());
+        }
+        drop(self.child.wait());
+    }
+}
+
+// --- the helper's side -------------------------------------------------------------------------
+
+/// `cartouche --decode-helper file PATH | pattern WxH`.
+fn parse_source(args: &[OsString]) -> Option<Source> {
+    match args {
+        [kind, path] if kind == "file" => Some(Source::File(PathBuf::from(path))),
+        [kind, size] if kind == "pattern" => {
+            let (w, h) = size.to_str()?.split_once('x')?;
+            Some(Source::Pattern(Size::new(w.parse().ok()?, h.parse().ok()?)?))
+        }
+        _ => None,
+    }
+}
+
+/// The helper process's whole life. Its exit status is for diagnostics only: the viewer judges it
+/// by its answers.
+pub(crate) fn main(args: &[OsString]) -> ExitCode {
+    use rustix::process::{Resource, Rlimit, Signal, set_parent_process_death_signal, setrlimit};
+    // Die with the viewer; cap the address space. Failing either leaves a weaker helper, not a
+    // broken one, so neither is fatal.
+    let _dies_with_viewer = set_parent_process_death_signal(Some(Signal::KILL));
+    let _address_space_capped = setrlimit(
+        Resource::As,
+        Rlimit { current: Some(ADDRESS_SPACE), maximum: Some(ADDRESS_SPACE) },
+    );
+    let Some(source) = parse_source(args) else { return ExitCode::from(2) };
+    let Ok(fd) = std::io::stdin().as_fd().try_clone_to_owned() else { return ExitCode::from(3) };
+    let mut stream = UnixStream::from(fd);
+
+    let (loaded, probed) = load(&source);
+    let failed_probe = matches!(probed, Probed::Failed(_));
+    if send(&mut stream, &encode_probed(&probed)).is_err() || failed_probe {
+        return ExitCode::SUCCESS;
+    }
+    let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else { return ExitCode::from(4) };
+    let Some(params) = decode_params(&bytes) else { return ExitCode::from(5) };
+    let Some(len) = frame_len(params.plan) else { return ExitCode::from(5) };
+    let Ok(mut frame) = FrameMemory::map(fd, len) else { return ExitCode::from(6) };
+    let outcome = render(&loaded, &params, &mut frame);
+    if send(&mut stream, &encode_outcome(&outcome)).is_err() {
+        return ExitCode::from(7);
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Helper, HelperFailure, decode_outcome, decode_params, decode_probed, encode_outcome,
+        encode_params, encode_probed,
+    };
+    use crate::config::Transparency;
+    use crate::decode::{JobParams, Outcome, Probed};
+    use cartouche_display::FrameMemory;
+    use cartouche_format::{PixelLayout, Size};
+    use cartouche_pipeline::Plan;
+    use std::process::Command;
+
+    fn params(transparency: Transparency) -> JobParams {
+        let s = Size::new(64, 48).unwrap();
+        JobParams {
+            plan: Plan { window: s, image: s },
+            layout: PixelLayout::Bgrx,
+            margin: [1, 2, 3],
+            transparency,
+        }
+    }
+
+    #[test]
+    fn every_message_round_trips() {
+        for p in [
+            Probed::Image { shown: Size::new(4000, 3000).unwrap() },
+            Probed::Failed("corrupt: x".into()),
+        ] {
+            assert_eq!(decode_probed(&encode_probed(&p)), Some(p));
+        }
+        for t in [
+            Transparency::Checker,
+            Transparency::Colour([9, 8, 7]),
+            Transparency::Image("/a/b c.png".into()),
+        ] {
+            let p = params(t);
+            assert_eq!(decode_params(&encode_params(&p)), Some(p));
+        }
+        for o in
+            [Outcome::default(), Outcome { failed: Some("bad".into()), note: Some("n".into()) }]
+        {
+            assert_eq!(decode_outcome(&encode_outcome(&o)), Some(o));
+        }
+    }
+
+    #[test]
+    fn truncated_padded_and_garbage_messages_are_refused() {
+        let good = encode_params(&params(Transparency::Image("/x".into())));
+        for cut in 0..good.len() {
+            assert_eq!(decode_params(&good[..cut]), None, "cut at {cut}");
+        }
+        let mut padded = good.clone();
+        padded.push(0);
+        assert_eq!(decode_params(&padded), None);
+        assert_eq!(decode_probed(&[9]), None);
+        assert_eq!(decode_probed(&[1, 0, 0, 0, 0, 1, 0, 0, 0]), None, "a zero width is no size");
+        assert_eq!(decode_outcome(&[2]), None);
+    }
+
+    /// A stand-in helper that runs `script` in a shell instead of answering. Like the real one it
+    /// talks on its stdin (the socket), so the scripts write with `>&0`.
+    fn stand_in(script: &str) -> Helper {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(script);
+        Helper::start(cmd).unwrap()
+    }
+
+    #[test]
+    fn a_helper_that_aborts_is_a_failed_image_not_a_crash() {
+        let mut h = stand_in("kill -ABRT $$");
+        assert_eq!(h.probed(), Err(HelperFailure::Died));
+    }
+
+    #[test]
+    fn a_helper_that_hangs_is_killed_at_its_deadline() {
+        let mut h = stand_in("exec sleep 30");
+        h.deadlines =
+            (std::time::Duration::from_millis(200), std::time::Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        assert_eq!(h.probed(), Err(HelperFailure::TimedOut));
+        drop(h);
+        // The deadline held, and dropping killed and reaped the stand-in at once.
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_helper_that_answers_garbage_is_refused() {
+        // A length of 3, then three bytes that are no probe result.
+        let mut h = stand_in("printf '\\003\\000\\000\\000xyz' >&0; exec sleep 5");
+        assert_eq!(h.probed(), Err(HelperFailure::Garbled));
+    }
+
+    #[test]
+    fn a_helper_that_dies_mid_render_leaves_the_viewer_standing() {
+        // A valid probe answer (an image of 64x48), then exit before rendering.
+        let mut h = stand_in(
+            "printf '\\011\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000' >&0; exit 0",
+        );
+        assert_eq!(h.probed(), Ok(Probed::Image { shown: Size::new(64, 48).unwrap() }));
+        let (frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
+        assert_eq!(h.render(&params(Transparency::Checker), &frame), Err(HelperFailure::Died));
+    }
+}

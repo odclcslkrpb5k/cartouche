@@ -139,6 +139,23 @@ plant_stale_third_party_notices() {
   sed -i 's/^# Third-party notices$/# Third party notices/' THIRD-PARTY-NOTICES.md
 }
 
+# --- the decode helper (docs/plan.md §7) ----------------------------------------------------
+# The helper cannot be found: the viewer quietly decodes in a thread, which only the gate's
+# decoder=helper check notices.
+plant_helper_not_started() {
+  sed -i 's|Command::new(std::env::current_exe()?)|Command::new(std::path::PathBuf::from("/nonexistent/cartouche"))|' \
+    crates/app/src/helper.rs
+}
+# Dropping a helper no longer kills it: a hung helper would hang the viewer.
+plant_helper_kill_disabled() {
+  sed -i 's/            drop(self.child.kill());/            let _not_killed = self.child.id();/' crates/app/src/helper.rs
+}
+# The codec stops refusing trailing bytes.
+plant_helper_codec_accepts_trailing_bytes() {
+  sed -i 's/self.0.is_empty().then_some(value)/(self.0.len() < usize::MAX).then_some(value)/' \
+    crates/app/src/helper.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -229,6 +246,9 @@ plants=(
   "disallowed_license_in_dev_dependency|dependencies (cargo-deny, whole graph)|MPL-2.0"
   "advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071"
   "stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date"
+  "helper_not_started|display (Xvfb flicker gate)|the viewer decoded without its helper process"
+  "helper_kill_disabled|tests|a_helper_that_hangs_is_killed_at_its_deadline"
+  "helper_codec_accepts_trailing_bytes|tests|truncated_padded_and_garbage_messages_are_refused"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

@@ -1,0 +1,162 @@
+//! Probe, decode and render: the work that runs in the decode helper process (docs/plan.md §7),
+//! or in a worker thread when the helper cannot be started. Panics are caught here too (ER-5);
+//! the helper process additionally contains aborts, stack overflows and hangs.
+
+use crate::config::Transparency;
+use cartouche_display::FrameMemory;
+use cartouche_format::{Channels, Format, ImageInfo, Limits, PixelLayout, Size};
+use cartouche_pipeline::{
+    Backdrop, Plan, Underlay, contain, render_background, render_image, render_pattern,
+    stored_target,
+};
+use std::path::PathBuf;
+
+/// What to show.
+#[derive(Debug, Clone)]
+pub(crate) enum Source {
+    File(PathBuf),
+    /// A generated test image (the gate's display tests, docs/plan.md §6).
+    Pattern(Size),
+}
+
+/// The first answer: what the window must hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Probed {
+    /// The image's size as shown.
+    Image {
+        shown: Size,
+    },
+    Failed(String),
+}
+
+/// Everything about the frame to render but the frame itself (which is shared memory).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JobParams {
+    pub(crate) plan: Plan,
+    pub(crate) layout: PixelLayout,
+    pub(crate) margin: [u8; 3],
+    pub(crate) transparency: Transparency,
+}
+
+/// The second answer: the error that replaced the image, if any, and a note for the title.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Outcome {
+    pub(crate) failed: Option<String>,
+    /// Something the title should mention though the image showed (an unusable underlay).
+    pub(crate) note: Option<String>,
+}
+
+/// Everything held between probe and render.
+pub(crate) enum Loaded {
+    Image { format: &'static dyn Format, data: Vec<u8>, info: ImageInfo },
+    Pattern,
+    Failed,
+}
+
+/// The largest underlay image Cartouche tiles (it is decoded whole, at its own size).
+const UNDERLAY_LIMITS: Limits = Limits { max_side: 4096, max_pixels: 16_000_000 };
+
+/// A kind, never the path the system quoted (DP-3).
+pub(crate) fn io_reason(e: &std::io::Error) -> String {
+    // io::ErrorKind is non-exhaustive: everything else is one generic reason.
+    let kind = e.kind();
+    if kind == std::io::ErrorKind::NotFound {
+        "no such file".into()
+    } else if kind == std::io::ErrorKind::PermissionDenied {
+        "permission denied".into()
+    } else if kind == std::io::ErrorKind::IsADirectory {
+        "a folder, not a file".into()
+    } else {
+        "the file cannot be read".into()
+    }
+}
+
+pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
+    match source {
+        Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size }),
+        Source::File(path) => {
+            let data = match std::fs::read(path) {
+                Ok(d) => d,
+                Err(e) => return (Loaded::Failed, Probed::Failed(io_reason(&e))),
+            };
+            let Some(format) = cartouche_formats::sniff(&data) else {
+                return (Loaded::Failed, Probed::Failed("not an image Cartouche knows".into()));
+            };
+            match contain(|| format.probe(&data, Limits::default())) {
+                Ok(Ok(info)) => {
+                    let shown = info.display_size();
+                    (Loaded::Image { format, data, info }, Probed::Image { shown })
+                }
+                Ok(Err(e)) => (Loaded::Failed, Probed::Failed(e.to_string())),
+                Err(panicked) => (Loaded::Failed, Probed::Failed(panicked.to_string())),
+            }
+        }
+    }
+}
+
+/// The underlay for a raster with alpha, loading an image underlay if one is configured; an
+/// image that cannot be used falls back to the checker, with a note for the title.
+fn underlay(transparency: &Transparency) -> (Underlay, Option<String>) {
+    match transparency {
+        Transparency::Checker => (Underlay::Checker, None),
+        Transparency::Colour(c) => (Underlay::Colour(*c), None),
+        Transparency::Image(path) => {
+            let loaded = std::fs::read(path).map_err(|e| io_reason(&e)).and_then(|data| {
+                let format =
+                    cartouche_formats::sniff(&data).ok_or_else(|| "not an image".to_owned())?;
+                let info = format.probe(&data, UNDERLAY_LIMITS).map_err(|e| e.to_string())?;
+                format.decode(&data, &info, info.stored, UNDERLAY_LIMITS).map_err(|e| e.to_string())
+            });
+            match loaded {
+                Ok(raster) => (Underlay::Image(raster), None),
+                Err(reason) => (Underlay::Checker, Some(format!("transparency image: {reason}"))),
+            }
+        }
+    }
+}
+
+/// Renders the frame for `params` into `frame`.
+pub(crate) fn render(loaded: &Loaded, params: &JobParams, frame: &mut FrameMemory) -> Outcome {
+    let mut note = None;
+    let rendered = contain(|| match loaded {
+        Loaded::Pattern => {
+            render_pattern(params.plan, params.layout, params.margin, frame.bytes_mut())
+                .map_err(|e| e.to_string())
+        }
+        Loaded::Image { format, data, info } => {
+            let hint = stored_target(params.plan.image, info.orientation);
+            let raster =
+                format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
+            // The underlay is only resolved (an image only read) when something shows through.
+            let under = if raster.channels == Channels::Rgba {
+                let (under, why) = underlay(&params.transparency);
+                note = why;
+                under
+            } else {
+                Underlay::Checker
+            };
+            let backdrop = Backdrop { margin: params.margin, underlay: under };
+            render_image(
+                &raster,
+                info.icc.as_deref(),
+                info.orientation,
+                params.plan,
+                params.layout,
+                &backdrop,
+                frame.bytes_mut(),
+            )
+            .map(|_rendered| ())
+            .map_err(|e| e.to_string())
+        }
+        Loaded::Failed => Ok(()),
+    });
+    let failed = match rendered {
+        Ok(Ok(())) => None,
+        Ok(Err(reason)) => Some(reason),
+        Err(panicked) => Some(panicked.to_string()),
+    };
+    if failed.is_some() || matches!(loaded, Loaded::Failed) {
+        render_background(params.layout, params.margin, frame.bytes_mut());
+    }
+    Outcome { failed, note }
+}

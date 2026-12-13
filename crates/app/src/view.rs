@@ -1,21 +1,19 @@
 //! One window, from connection to close (docs/plan.md §4.1): the startup path the gate's display
 //! tests watch.
 //!
-//! A worker reads and probes the file while the main thread connects to X; once the window's size
-//! is planned, the worker decodes at the scaled size and renders into the shared frame, and hands
-//! the frame back by value before it is presented (§4.2), so the server never reads memory still
-//! being written. A decoder panic is caught at the worker boundary (ER-5).
+//! The decode helper process (§7) reads and probes the file while the main thread connects to X;
+//! once the window's size is planned, it decodes at the scaled size and renders into the shared
+//! frame, and answers before the frame is presented (§4.2), so the server never reads memory still
+//! being written. A helper that dies, hangs or answers garbage fails the image, not the viewer.
 
-use crate::config::{Config, ConfigError, Transparency};
+use crate::config::{Config, ConfigError};
+use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
+use crate::helper::Helper;
 use crate::title;
 use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
-use cartouche_format::{Channels, Format, ImageInfo, Limits, PixelLayout, Size};
-use cartouche_pipeline::{
-    Backdrop, Plan, Underlay, contain, plan, render_background, render_image, render_pattern,
-    stored_target,
-};
+use cartouche_format::Size;
+use cartouche_pipeline::{Plan, plan, render_background};
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -26,7 +24,7 @@ const ERROR_WINDOW: (u32, u32) = (640, 480);
 pub(crate) enum ViewError {
     Display(DisplayError),
     NoRoom,
-    /// The worker vanished (it panicked outside the contained decode).
+    /// The worker thread vanished (it panicked outside the contained decode).
     Worker,
 }
 
@@ -46,150 +44,83 @@ impl From<DisplayError> for ViewError {
     }
 }
 
-/// What to show.
-#[derive(Debug)]
-pub(crate) enum Source {
-    File(PathBuf),
-    /// A generated test image (the gate's display tests, docs/plan.md §6).
-    Pattern(Size),
+/// Where decoding happens: the helper process (docs/plan.md §7), or a worker thread when the
+/// helper cannot be started.
+enum Decoder {
+    Helper(Helper),
+    Thread { probed: mpsc::Receiver<Probed>, job: mpsc::Sender<Job>, done: mpsc::Receiver<Done> },
 }
 
-/// The worker's first answer: what the window must hold.
-enum Probed {
-    /// The image's size as shown, and its own size for the title.
-    Image {
-        shown: Size,
-    },
-    Failed(String),
+/// A frame to render, sent to the worker thread.
+struct Job {
+    params: JobParams,
+    frame: FrameMemory,
 }
 
-/// The worker's second answer: the finished frame, and the error that replaced the image if any.
+/// The worker thread's answer: the frame back, and how rendering went.
 struct Done {
     frame: FrameMemory,
-    failed: Option<String>,
-    /// Something the title should mention though the image showed (an unusable underlay).
-    note: Option<String>,
+    outcome: Outcome,
 }
 
-struct Job {
-    plan: Plan,
-    layout: PixelLayout,
-    margin: [u8; 3],
-    transparency: Transparency,
-    frame: FrameMemory,
-}
-
-/// The largest underlay image Cartouche tiles (it is decoded whole, at its own size).
-const UNDERLAY_LIMITS: Limits = Limits { max_side: 4096, max_pixels: 16_000_000 };
-
-/// The underlay for a raster with alpha, loading an image underlay if one is configured; an
-/// image that cannot be used falls back to the checker, with a note for the title.
-fn underlay(transparency: &Transparency) -> (Underlay, Option<String>) {
-    match transparency {
-        Transparency::Checker => (Underlay::Checker, None),
-        Transparency::Colour(c) => (Underlay::Colour(*c), None),
-        Transparency::Image(path) => {
-            let loaded = std::fs::read(path).map_err(|e| io_reason(&e)).and_then(|data| {
-                let format =
-                    cartouche_formats::sniff(&data).ok_or_else(|| "not an image".to_owned())?;
-                let info = format.probe(&data, UNDERLAY_LIMITS).map_err(|e| e.to_string())?;
-                format.decode(&data, &info, info.stored, UNDERLAY_LIMITS).map_err(|e| e.to_string())
-            });
-            match loaded {
-                Ok(raster) => (Underlay::Image(raster), None),
-                Err(reason) => (Underlay::Checker, Some(format!("transparency image: {reason}"))),
+impl Decoder {
+    fn spawn(source: Source) -> Self {
+        if let Ok(helper) = Helper::spawn(&source) {
+            return Self::Helper(helper);
+        }
+        let (probed_tx, probed) = mpsc::channel::<Probed>();
+        let (job, job_rx) = mpsc::channel::<Job>();
+        let (done_tx, done) = mpsc::channel::<Done>();
+        // Detached on purpose: it ends with its channels, and a hang in it is the thread path's
+        // known limit (the helper process exists for that).
+        drop(std::thread::spawn(move || {
+            let (loaded, answer) = load(&source);
+            if probed_tx.send(answer).is_err() {
+                return;
             }
-        }
-    }
-}
-
-/// Everything the worker holds between probe and render.
-enum Loaded {
-    Image { format: &'static dyn Format, data: Vec<u8>, info: ImageInfo },
-    Pattern,
-    Failed,
-}
-
-fn load(source: &Source) -> (Loaded, Probed) {
-    match source {
-        Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size }),
-        Source::File(path) => {
-            let data = match std::fs::read(path) {
-                Ok(d) => d,
-                Err(e) => return (Loaded::Failed, Probed::Failed(io_reason(&e))),
-            };
-            let Some(format) = cartouche_formats::sniff(&data) else {
-                return (Loaded::Failed, Probed::Failed("not an image Cartouche knows".into()));
-            };
-            match contain(|| format.probe(&data, Limits::default())) {
-                Ok(Ok(info)) => {
-                    let shown = info.display_size();
-                    (Loaded::Image { format, data, info }, Probed::Image { shown })
-                }
-                Ok(Err(e)) => (Loaded::Failed, Probed::Failed(e.to_string())),
-                Err(panicked) => (Loaded::Failed, Probed::Failed(panicked.to_string())),
+            if let Ok(mut job) = job_rx.recv() {
+                let outcome = render(&loaded, &job.params, &mut job.frame);
+                // A failed send means the main thread is gone, and nothing is left to tell.
+                if done_tx.send(Done { frame: job.frame, outcome }).is_err() {}
             }
+        }));
+        Self::Thread { probed, job, done }
+    }
+
+    /// What the window must hold; a decoder that failed is a probe that failed.
+    fn probed(&mut self) -> Probed {
+        match self {
+            Self::Helper(h) => h.probed().unwrap_or_else(|f| Probed::Failed(f.reason().into())),
+            Self::Thread { probed, .. } => probed
+                .recv()
+                .unwrap_or_else(|_e| Probed::Failed("the decoding thread failed".into())),
         }
     }
-}
 
-/// A kind, never the path the system quoted (DP-3).
-fn io_reason(e: &std::io::Error) -> String {
-    // io::ErrorKind is non-exhaustive: everything else is one generic reason.
-    let kind = e.kind();
-    if kind == std::io::ErrorKind::NotFound {
-        "no such file".into()
-    } else if kind == std::io::ErrorKind::PermissionDenied {
-        "permission denied".into()
-    } else if kind == std::io::ErrorKind::IsADirectory {
-        "a folder, not a file".into()
-    } else {
-        "the file cannot be read".into()
-    }
-}
-
-/// Renders the job's frame: the failure that replaced the image, and a note for the title.
-fn render(loaded: &Loaded, job: &mut Job) -> (Option<String>, Option<String>) {
-    let mut note = None;
-    let rendered = contain(|| match loaded {
-        Loaded::Pattern => render_pattern(job.plan, job.layout, job.margin, job.frame.bytes_mut())
-            .map_err(|e| e.to_string()),
-        Loaded::Image { format, data, info } => {
-            let hint = stored_target(job.plan.image, info.orientation);
-            let raster =
-                format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
-            // The underlay is only resolved (an image only read) when something shows through.
-            let under = if raster.channels == Channels::Rgba {
-                let (under, why) = underlay(&job.transparency);
-                note = why;
-                under
-            } else {
-                Underlay::Checker
-            };
-            let backdrop = Backdrop { margin: job.margin, underlay: under };
-            render_image(
-                &raster,
-                info.icc.as_deref(),
-                info.orientation,
-                job.plan,
-                job.layout,
-                &backdrop,
-                job.frame.bytes_mut(),
-            )
-            .map(|_rendered| ())
-            .map_err(|e| e.to_string())
+    /// Renders into `frame` and gives it back. Whatever went wrong, the frame returned is safe to
+    /// present: nothing writes to it any more, and on failure it is the background.
+    fn render(
+        self,
+        params: JobParams,
+        mut frame: FrameMemory,
+    ) -> Result<(FrameMemory, Outcome), ViewError> {
+        let (layout, margin) = (params.layout, params.margin);
+        let outcome = match self {
+            Self::Helper(h) => h
+                .render(&params, &frame)
+                .unwrap_or_else(|f| Outcome { failed: Some(f.reason().into()), note: None }),
+            Self::Thread { job, done, .. } => {
+                job.send(Job { params, frame }).map_err(|_e| ViewError::Worker)?;
+                let d = done.recv().map_err(|_e| ViewError::Worker)?;
+                frame = d.frame;
+                d.outcome
+            }
+        };
+        if outcome.failed.is_some() {
+            render_background(layout, margin, frame.bytes_mut());
         }
-        Loaded::Failed => Ok(()),
-    });
-    let failed = match rendered {
-        Ok(Ok(())) => None,
-        Ok(Err(reason)) => Some(reason),
-        Err(panicked) => Some(panicked.to_string()),
-    };
-    if failed.is_some() || matches!(loaded, Loaded::Failed) {
-        render_background(job.layout, job.margin, job.frame.bytes_mut());
+        Ok((frame, outcome))
     }
-    (failed, note)
 }
 
 /// The microseconds since `CARTOUCHE_TIMELINE_T0` (a `CLOCK_MONOTONIC` time in ns, set by the
@@ -200,12 +131,14 @@ struct Timeline {
     marks: Vec<(&'static str, u128)>,
     /// The planned window and image, so a test can render its own reference at that size.
     plan: Option<Plan>,
+    /// Which decoder ran: "helper" or "thread" (the gate requires the helper).
+    decoder: &'static str,
 }
 
 impl Timeline {
     fn new() -> Self {
         let t0_ns = std::env::var("CARTOUCHE_TIMELINE_T0").ok().and_then(|v| v.parse().ok());
-        Self { t0_ns, start: Instant::now(), marks: Vec::new(), plan: None }
+        Self { t0_ns, start: Instant::now(), marks: Vec::new(), plan: None, decoder: "" }
     }
 
     fn mark(&mut self, what: &'static str) {
@@ -235,7 +168,7 @@ impl Timeline {
                 p.image.height()
             )
         });
-        Some(format!("timeline main={main_us} {}{sizes}", rest.join(" ")))
+        Some(format!("timeline main={main_us} {}{sizes} decoder={}", rest.join(" "), self.decoder))
     }
 }
 
@@ -250,24 +183,16 @@ pub(crate) fn show(
         Source::File(p) => title::display_name(p.file_name().unwrap_or(p.as_os_str())),
         Source::Pattern(s) => format!("pattern {}×{}", s.width(), s.height()),
     };
-    let (probed_tx, probed_rx) = mpsc::channel::<Probed>();
-    let (job_tx, job_rx) = mpsc::channel::<Job>();
-    let (done_tx, done_rx) = mpsc::channel::<Done>();
-    let worker = std::thread::spawn(move || {
-        let (loaded, probed) = load(&source);
-        if probed_tx.send(probed).is_err() {
-            return;
-        }
-        if let Ok(mut job) = job_rx.recv() {
-            let (failed, note) = render(&loaded, &mut job);
-            // A failed send means the main thread is gone, and nothing is left to tell.
-            if done_tx.send(Done { frame: job.frame, failed, note }).is_err() {}
-        }
-    });
+    let mut decoder = Decoder::spawn(source);
+    timeline.mark("spawned");
+    timeline.decoder = match decoder {
+        Decoder::Helper(_) => "helper",
+        Decoder::Thread { .. } => "thread",
+    };
 
     let mut display = Display::connect()?;
     timeline.mark("conn");
-    let probed = probed_rx.recv().map_err(|_e| ViewError::Worker)?;
+    let probed = decoder.probed();
     timeline.mark("probed");
     let pending = display.prepare(&name)?;
     let area = display.client_area(&pending).ok_or(ViewError::NoRoom)?;
@@ -288,27 +213,21 @@ pub(crate) fn show(
     let (mut shown, frame) = display.show(pending, planned.window)?;
     timeline.mark("map");
     timeline.plan = Some(planned);
-    job_tx
-        .send(Job {
-            plan: planned,
-            layout: display.layout(),
-            margin: config.background,
-            transparency: config.transparency,
-            frame,
-        })
-        .map_err(|_e| ViewError::Worker)?;
-    let done = done_rx.recv().map_err(|_e| ViewError::Worker)?;
+    let params = JobParams {
+        plan: planned,
+        layout: display.layout(),
+        margin: config.background,
+        transparency: config.transparency,
+    };
+    let (frame, outcome) = decoder.render(params, frame)?;
     timeline.mark("rendered");
-    if worker.join().is_err() {
-        return Err(ViewError::Worker);
-    }
-    display.present_first(&mut shown, done.frame)?;
+    display.present_first(&mut shown, frame)?;
     timeline.mark("presented");
     // A decode that failed after the window was planned: the frame is the background, and the
     // title says why.
-    if let Some(reason) = done.failed.filter(|_| !probe_failed) {
+    if let Some(reason) = outcome.failed.filter(|_| !probe_failed) {
         display.retitle(&shown, &title::for_error(&name, &reason))?;
-    } else if let Some(note) = done.note {
+    } else if let Some(note) = outcome.note {
         display.retitle(&shown, &format!("{caption} — {note}"))?;
     }
     if let Some(line) = timeline.line() {

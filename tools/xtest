@@ -93,6 +93,10 @@ out.save(sys.argv[2])
   tools/wait-for 10 grep -q "^timeline" "$out/photo-plan.txt" || { printf "xtest: no plan\n"; exit 1; }
   kill "$planner"
   image=$(grep -o "image=[0-9]*x[0-9]*" "$out/photo-plan.txt" | cut -d= -f2)
+  # The decode helper process must be what ran (docs/plan.md §7): the in-process thread is only a
+  # fallback, and a helper that silently failed to start would otherwise go unnoticed.
+  grep -q "decoder=helper" "$out/photo-plan.txt" ||
+    { printf "xtest: FAILED: the viewer decoded without its helper process\n"; fail=1; }
   python3 -I -c "
 import sys; from PIL import Image
 w, h = (int(v) for v in sys.argv[3].split(\"x\"))

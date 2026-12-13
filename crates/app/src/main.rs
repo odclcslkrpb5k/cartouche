@@ -2,6 +2,8 @@
 
 mod args;
 mod config;
+mod decode;
+mod helper;
 mod output;
 mod title;
 mod view;
@@ -29,7 +31,7 @@ Configuration, all optional: ~/.config/cartouche/config
   transparency = checker behind transparent pixels: checker (black and white squares),
                          #rrggbb, or an image file to tile (an absolute path or ~/...)";
 
-fn run(source: view::Source) -> std::io::Result<ExitCode> {
+fn run(source: decode::Source) -> std::io::Result<ExitCode> {
     let (config, config_error) = config::load();
     match view::show(source, config, config_error) {
         Ok(()) => Ok(ExitCode::SUCCESS),
@@ -47,15 +49,23 @@ fn main() -> ExitCode {
         // Nothing more can be done if stderr is gone.
         if output::err(&format!("internal error at {place}")).is_err() {}
     }));
-    let printed = match args::parse(std::env::args_os().skip(1)) {
+    // The decode helper (docs/plan.md §7): this binary, started again by the viewer. Internal,
+    // so it is not in --help.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some((first, rest)) = argv.split_first()
+        && first == "--decode-helper"
+    {
+        return helper::main(rest);
+    }
+    let printed = match args::parse(argv) {
         Ok(args::Command::Help) => output::out(HELP).map(|()| ExitCode::SUCCESS),
         Ok(args::Command::Version) => {
             output::out(&format!("cartouche {VERSION}")).map(|()| ExitCode::SUCCESS)
         }
-        Ok(args::Command::Pattern(size)) => run(view::Source::Pattern(size)),
+        Ok(args::Command::Pattern(size)) => run(decode::Source::Pattern(size)),
         // The first file; the others, and the folder, are M5's (docs/plan.md §4.5).
         Ok(args::Command::Open(files)) => match files.into_iter().next() {
-            Some(first) => run(view::Source::File(first.into())),
+            Some(first) => run(decode::Source::File(first.into())),
             None => output::err("nothing to show; see --help").map(|()| ExitCode::from(2)),
         },
         Ok(args::Command::FromClipboard) => {

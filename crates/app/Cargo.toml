@@ -12,7 +12,7 @@ cartouche-display.workspace = true
 cartouche-format.workspace = true
 cartouche-formats.workspace = true
 cartouche-pipeline.workspace = true
-rustix = { workspace = true, features = ["time"] }
+rustix = { workspace = true, features = ["time", "net", "process"] }
 
 [lints]
 workspace = true
