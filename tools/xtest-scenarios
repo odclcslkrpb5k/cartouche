@@ -13,6 +13,11 @@ tools/wait-for 10 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window
 "$app" --pattern=64x48 &
 warm=$!
 tools/wait-for 20 bash -c "xprop -root _NET_CLIENT_LIST | grep -q 0x" || true
+# The decorations and work area, from the server (for scenarios that plan a size themselves).
+warm_id=$(xprop -root _NET_CLIENT_LIST | grep -o "0x[0-9a-f]*" | tail -1)
+tools/wait-for 10 bash -c "xprop -id $warm_id _NET_FRAME_EXTENTS | grep -q =" || true
+extents=$(xprop -id "$warm_id" _NET_FRAME_EXTENTS | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*")
+area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | head -1)
 kill "$warm" 2>/dev/null || true
 wait "$warm" 2>/dev/null || true
 fail=0
@@ -114,6 +119,36 @@ for path in "--compositor" ""; do
   # shellcheck disable=SC2086 # $path is empty or one flag
   if ! "$probe" pixel $path --expect "$out/fills.ppm" --resize 320x200 --then "$out/shrunk-ref.ppm" \
       --between "$out/cropped-ref.ppm" --runs "$runs" -- "$app" "--pattern=640x400"; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
+# Fullscreen (M4c): F11 on a 3000x2000 pattern, which is drawn smaller than itself, so the
+# fullscreen frame is a new rendering at a new scale: 1620x1080 centred on the 1920x1080 screen.
+# It is pre-staged as the background, so the resize paints it; the old picture kept centred
+# would not match. Both frames are planned here, from the work area and the decorations read
+# from the server, with the same integer rounding as the planner's fit.
+read -r start_w start_h < <(python3 -I -c "
+import sys
+l, r, t, b = (int(v) for v in sys.argv[1].split(\", \"))
+_, _, aw, ah = (int(v) for v in sys.argv[2].split(\", \"))
+def fit(w, h, bw, bh):
+    if w <= bw and h <= bh: return w, h
+    if w * bh >= h * bw: return bw, max(1, min(bh, (2 * h * bw + w) // (2 * w)))
+    return max(1, min(bw, (2 * w * bh + h) // (2 * h))), bh
+print(*fit(3000, 2000, aw - l - r, ah - t - b))
+" "$extents" "$area")
+# A margin colour that is not black (#204060): an unpainted gap during the resize (black under
+# Xvfb) must not pass for the margin colour.
+tools/reference-pattern "$start_w" "$start_h" "$start_w" "$start_h" "$out/big-ref.ppm" 32 64 96
+tools/reference-pattern 1920 1080 1620 1080 "$out/fullscreen-ref.ppm" 32 64 96
+mkdir -p "$out/blue/cartouche"
+printf "background = #204060\n" >"$out/blue/cartouche/config"
+for path in "--compositor" ""; do
+  label=fullscreen${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/big-ref.ppm" --key 0xffc8 --then "$out/fullscreen-ref.ppm" \
+      --margin 204060 --runs "$runs" -- \
+      env "XDG_CONFIG_HOME=$PWD/$out/blue" "$app" "--pattern=3000x2000"; then
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done

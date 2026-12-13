@@ -302,8 +302,15 @@ pub(crate) fn show(
         Some(shown_size) if !matches!(decoder, Decoder::Failed) => Some(shown_size),
         _ => None,
     };
-    let mut session =
-        Session { name, image, view: Orientation::Identity, config, config_error, note };
+    let mut session = Session {
+        name,
+        image,
+        view: Orientation::Identity,
+        config,
+        config_error,
+        note,
+        restore: None,
+    };
     session.run(&mut display, &mut shown, &mut decoder)
 }
 
@@ -318,6 +325,8 @@ struct Session {
     config_error: Option<ConfigError>,
     /// The underlay's note, if any, kept in the title.
     note: Option<String>,
+    /// While fullscreen, the size to return to.
+    restore: Option<Size>,
 }
 
 impl Session {
@@ -345,6 +354,7 @@ impl Session {
                 }
                 Some(UiEvent::Close) => Some(Action::Close),
                 Some(UiEvent::Key { keysym, ctrl }) => keys::action(keysym, ctrl),
+                Some(UiEvent::DoubleClick) => Some(Action::ToggleFullscreen),
                 Some(UiEvent::Resized(_)) => {
                     soft = self.reshow(display, shown, decoder, self.view, true)?;
                     continue;
@@ -355,9 +365,54 @@ impl Session {
                 Some(Action::View(key)) => {
                     soft = self.reshow(display, shown, decoder, key.apply(self.view), false)?;
                 }
-                None => {}
+                Some(Action::ToggleFullscreen) => self.fullscreen(display, shown, decoder)?,
+                Some(Action::LeaveFullscreen) if self.restore.is_some() => {
+                    self.fullscreen(display, shown, decoder)?;
+                }
+                Some(Action::LeaveFullscreen) | None => {}
             }
         }
+    }
+
+    /// Enters fullscreen, or leaves it for the size the window had: the frame for the new size is
+    /// rendered first and pre-staged as the background (docs/plan.md §4.2), so the resize itself
+    /// paints the right pixels. A render that fails changes nothing.
+    fn fullscreen(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+    ) -> Result<(), ViewError> {
+        let (target, on) = match self.restore {
+            Some(size) => (size, false),
+            None => (display.monitor_size(shown)?, true),
+        };
+        let image = match self.image {
+            Some(image) => fit(self.view.display_size(image), target),
+            None => target,
+        };
+        let params = JobParams {
+            plan: Plan { window: target, image },
+            layout: display.layout(),
+            margin: self.config.background,
+            transparency: self.config.transparency.clone(),
+            view: self.view,
+            fast: false,
+        };
+        let frame = display.stage_at(shown, target)?;
+        let (frame, outcome) = decoder.render(params, frame)?;
+        if outcome.failed.is_some() {
+            // Nothing changes: the window keeps its size and frame.
+            return Ok(());
+        }
+        if let Some(image_size) = self.image {
+            let displayed = self.view.display_size(image_size);
+            display.retitle(shown, &self.caption(displayed, image))?;
+        }
+        let before = shown.size();
+        display.present_fullscreen(shown, frame, target, on)?;
+        self.restore = on.then_some(before);
+        Ok(())
     }
 
     /// Renders and shows the image with `view` in the window at its current size; `fast` for a

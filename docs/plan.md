@@ -860,6 +860,14 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   the startup batch, so no round trip is added) and set after the frame for a resize is drawn,
   or after 30 ms of quiet if none follows. xtest shrinks the 640×400 pattern to 320×200: until
   the new frame shows, every pixel must be the old picture's or the margin colour.
+  **M4c (2026-12-13): fullscreen.** F11 or a double click toggles it; Escape leaves it and never
+  closes the window. The target is the `RandR` monitor holding the window's centre. Its frame is
+  rendered first and pre-staged as the background with forget gravity before
+  `_NET_WM_STATE_FULLSCREEN` is asked for; when the awaited ConfigureNotify comes, the margin
+  colour and centre gravity return and nothing is rendered again. Leaving is the mirror, back
+  to the size before. xtest takes a 3000×2000 pattern (planned by xtest from the work area and
+  decorations, with the planner's rounding) to a 1620×1080 rendering on the 1920×1080 screen,
+  with a non-black margin colour so that an unpainted gap cannot pass for it.
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,

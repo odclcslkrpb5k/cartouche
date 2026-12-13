@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
 use x11rb::protocol::Event;
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shm::{self, ConnectionExt as _};
 use x11rb::protocol::sync::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
@@ -41,6 +42,8 @@ x11rb::atom_manager! {
         _NET_REQUEST_FRAME_EXTENTS,
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
+        _NET_WM_STATE,
+        _NET_WM_STATE_FULLSCREEN,
     }
 }
 
@@ -156,6 +159,8 @@ pub enum UiEvent {
     /// The window's size changed (the latest of a burst); the frame on screen stays, centred,
     /// until the next present.
     Resized(Size),
+    /// A double click without movement (docs/plan.md §4.5: fullscreen).
+    DoubleClick,
     /// A key, as its keysym with Shift and Lock applied (ICCCM's selection: `R` with Shift, `r`
     /// without), and whether Ctrl was held. The app decides what each means (docs/plan.md §4.5).
     Key { keysym: u32, ctrl: bool },
@@ -186,6 +191,10 @@ pub struct Display {
     queued: std::collections::VecDeque<Event>,
     /// The graphics context frames are copied with, once the window exists.
     gc: Option<u32>,
+    /// The last button-1 press: when and where, to tell a double click.
+    last_click: Option<(Instant, i16, i16)>,
+    /// The margin colour as a pixel: the window's background after the first frame.
+    margin_pixel: u32,
 }
 
 /// A window that exists, unmapped, and knows its decorations.
@@ -218,6 +227,8 @@ pub struct Shown {
     /// The size of the frame on screen: it differs from `size` after a resize, until the next
     /// present, and is drawn centred meanwhile (bit gravity Center, plan §4.2).
     drawn: Size,
+    /// The size a pre-staged fullscreen change will bring: its frame is already the background.
+    awaiting: Option<Size>,
 }
 
 impl Shown {
@@ -312,6 +323,8 @@ impl Display {
             pending_sync: None,
             queued: std::collections::VecDeque::new(),
             gc: None,
+            last_click: None,
+            margin_pixel: 0,
         })
     }
 
@@ -345,7 +358,8 @@ impl Display {
                 EventMask::EXPOSURE
                     | EventMask::STRUCTURE_NOTIFY
                     | EventMask::PROPERTY_CHANGE
-                    | EventMask::KEY_PRESS,
+                    | EventMask::KEY_PRESS
+                    | EventMask::BUTTON_PRESS,
             );
         self.conn.create_window(
             self.depth,
@@ -553,7 +567,16 @@ impl Display {
         }
         self.conn.flush()?;
         Ok((
-            Shown { window, pixmap, segment, size, presented: None, staged: None, drawn: size },
+            Shown {
+                window,
+                pixmap,
+                segment,
+                size,
+                presented: None,
+                staged: None,
+                drawn: size,
+                awaiting: None,
+            },
             memory,
         ))
     }
@@ -588,6 +611,7 @@ impl Display {
         // Expose repaints copy them from the retained pixmap (a repaint, not a present).
         let [r, g, b] = margin;
         let pixel = u32::from_le_bytes(self.layout.encode(r, g, b));
+        self.margin_pixel = pixel;
         let colour = ChangeWindowAttributesAux::new().background_pixel(pixel);
         self.conn.change_window_attributes(shown.window, &colour)?;
         let gc = self.conn.generate_id()?;
@@ -595,6 +619,84 @@ impl Display {
         self.gc = Some(gc);
         self.conn.flush()?;
         shown.presented = Some(frame);
+        Ok(())
+    }
+
+    /// The size of the monitor the window is on (the `RandR` monitor holding its centre), the
+    /// whole screen if `RandR` says nothing: what fullscreen will be (plan §4.2).
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn monitor_size(&mut self, shown: &Shown) -> Result<Size, DisplayError> {
+        let at = self.conn.translate_coordinates(shown.window, self.root, 0, 0)?.reply()?;
+        let half = |v: u32| i32::try_from(v / 2).unwrap_or(0);
+        let (cx, cy) = (
+            i32::from(at.dst_x) + half(shown.size.width()),
+            i32::from(at.dst_y) + half(shown.size.height()),
+        );
+        let monitors =
+            self.conn.randr_get_monitors(self.root, true).ok().and_then(|c| c.reply().ok());
+        let found = monitors.iter().flat_map(|m| m.monitors.iter()).find(|m| {
+            let (x, y) = (i32::from(m.x), i32::from(m.y));
+            (x..x + i32::from(m.width)).contains(&cx) && (y..y + i32::from(m.height)).contains(&cy)
+        });
+        let size = if let Some(m) = found {
+            Size::new(u32::from(m.width), u32::from(m.height))
+        } else {
+            let screen = self.conn.setup().roots.iter().find(|r| r.root == self.root);
+            screen.and_then(|r| {
+                Size::new(u32::from(r.width_in_pixels), u32::from(r.height_in_pixels))
+            })
+        };
+        size.ok_or(DisplayError::BadSetup)
+    }
+
+    /// Pre-stages fullscreen or leaving it (plan §4.2): `frame`, rendered at the size the window
+    /// is about to have, becomes its background with forget gravity, so the server paints the
+    /// resized window with it inside the resize itself; then the window manager is asked. The
+    /// frame is the window's from here; the next resize to `size` needs no render.
+    ///
+    /// # Errors
+    /// [`DisplayError::FrameSize`] if `frame` is not `size` or nothing was staged at `size`; or
+    /// the connection fails.
+    pub fn present_fullscreen(
+        &mut self,
+        shown: &mut Shown,
+        frame: FrameMemory,
+        size: Size,
+        on: bool,
+    ) -> Result<(), DisplayError> {
+        let expected = usize::try_from(size.pixels()).unwrap_or(usize::MAX).saturating_mul(4);
+        let staged = shown.staged.take().filter(|s| frame.len() == expected && s.2 == size);
+        let Some((pixmap, segment, _)) = staged else {
+            return Err(DisplayError::FrameSize { expected, actual: frame.len() });
+        };
+        let staging = ChangeWindowAttributesAux::new()
+            .background_pixmap(pixmap)
+            .bit_gravity(Gravity::BIT_FORGET);
+        self.conn.change_window_attributes(shown.window, &staging)?;
+        let a = self.atoms;
+        // _NET_WM_STATE: 1 adds, 0 removes; source 1 is a normal application.
+        let message = ClientMessageEvent::new(
+            32,
+            shown.window,
+            a._NET_WM_STATE,
+            [u32::from(on), a._NET_WM_STATE_FULLSCREEN, 0, 1, 0],
+        );
+        self.conn.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
+            message,
+        )?;
+        self.conn.free_pixmap(shown.pixmap)?;
+        self.conn.shm_detach(shown.segment)?;
+        self.conn.flush()?;
+        shown.pixmap = pixmap;
+        shown.segment = segment;
+        shown.drawn = size;
+        shown.presented = Some(frame);
+        shown.awaiting = Some(size);
         Ok(())
     }
 
@@ -606,11 +708,20 @@ impl Display {
     /// # Errors
     /// The shared segment cannot be made or attached, or the connection fails.
     pub fn stage(&mut self, shown: &mut Shown) -> Result<FrameMemory, DisplayError> {
+        let size = shown.size;
+        self.stage_at(shown, size)
+    }
+
+    /// As [`Display::stage`], for a frame of `size`: the size the window is about to have
+    /// (fullscreen, plan §4.2).
+    ///
+    /// # Errors
+    /// As [`Display::stage`].
+    pub fn stage_at(&mut self, shown: &mut Shown, size: Size) -> Result<FrameMemory, DisplayError> {
         if let Some((pixmap, segment, _)) = shown.staged.take() {
             self.conn.free_pixmap(pixmap)?;
             self.conn.shm_detach(segment)?;
         }
-        let size = shown.size;
         let len = usize::try_from(size.pixels())
             .ok()
             .and_then(|p| p.checked_mul(4))
@@ -768,6 +879,19 @@ impl Display {
                             other => self.queued.push_back(other),
                         }
                     }
+                    if let Some(awaited) = shown.awaiting.take() {
+                        // The pre-staged change happened (or another): back to the margin colour
+                        // and centre gravity for later resizes. Its frame is already shown.
+                        let normal = ChangeWindowAttributesAux::new()
+                            .background_pixel(self.margin_pixel)
+                            .bit_gravity(Gravity::CENTER);
+                        self.conn.change_window_attributes(shown.window, &normal)?;
+                        if size == Some(awaited) {
+                            shown.size = awaited;
+                            self.answer_sync()?;
+                            continue;
+                        }
+                    }
                     if let Some(size) = size.filter(|s| *s != shown.size) {
                         shown.size = size;
                         return Ok(Some(UiEvent::Resized(size)));
@@ -776,6 +900,19 @@ impl Display {
                     self.answer_sync()?;
                 }
                 Event::Expose(e) if e.window == shown.window => self.repaint(shown, &e)?,
+                Event::ButtonPress(b) if b.event == shown.window && b.detail == 1 => {
+                    // Two presses within 400 ms, 3 pixels of each other: a double click.
+                    let now = Instant::now();
+                    let double = self.last_click.is_some_and(|(t, x, y)| {
+                        now.duration_since(t) <= Duration::from_millis(400)
+                            && (b.event_x - x).abs() <= 3
+                            && (b.event_y - y).abs() <= 3
+                    });
+                    self.last_click = if double { None } else { Some((now, b.event_x, b.event_y)) };
+                    if double {
+                        return Ok(Some(UiEvent::DoubleClick));
+                    }
+                }
                 Event::MappingNotify(_) => self.keymap = None,
                 _ => {}
             }

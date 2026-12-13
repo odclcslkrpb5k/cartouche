@@ -114,9 +114,10 @@ fn mean_milli(a: &Rgb, b: &Rgb) -> Option<u64> {
 pub struct Then<'a> {
     pub action: Action,
     pub reference: &'a Rgb,
-    /// The old picture as bit gravity keeps it at the new size, after a resize: until the new
-    /// frame shows, every pixel must be this picture's or the margin colour (newly exposed area,
-    /// plan §4.2). The old frame at its old size is held to the same rule.
+    /// The old picture as bit gravity keeps it at the new size, when the action changes the
+    /// window's size (a resize, fullscreen): until the new frame shows, every pixel must be
+    /// this picture's or the margin colour (newly exposed area, plan §4.2). The old frame at
+    /// its old size is held to the same rule. A change of the same size allows neither.
     pub between: Option<&'a Rgb>,
     /// The window's background colour, which exposed areas show during a resize.
     pub margin: [u8; 3],
@@ -321,7 +322,8 @@ pub fn watch(
                 || (*after
                     && then.is_some_and(|t| {
                         *img == *t.reference
-                            || (matches!(t.action, Action::Resize(..))
+                            || ((t.reference.width, t.reference.height)
+                                != (standard.width, standard.height)
                                 && (picture_or_margin(img, &standard, t.margin)
                                     || t.between
                                         .is_some_and(|b| picture_or_margin(img, b, t.margin))))

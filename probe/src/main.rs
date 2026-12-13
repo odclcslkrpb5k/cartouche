@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm]] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -62,6 +62,7 @@ struct Args {
     resize: Option<(u16, u16)>,
     then: Option<String>,
     between: Option<String>,
+    margin: [u8; 3],
     runs: u32,
     app: Vec<String>,
 }
@@ -78,6 +79,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
         resize: None,
         then: None,
         between: None,
+        margin: [0, 0, 0],
         runs: 1,
         app: Vec::new(),
     };
@@ -92,6 +94,11 @@ fn parse(args: Vec<String>) -> Option<Args> {
             }
             "--then" => a.then = Some(it.next()?),
             "--between" => a.between = Some(it.next()?),
+            "--margin" => {
+                let hex = u32::from_str_radix(it.next()?.trim_start_matches('#'), 16).ok()?;
+                let [_, r, g, b] = hex.to_be_bytes();
+                a.margin = [r, g, b];
+            }
             "--resize" => {
                 let (w, h) =
                     it.next()?.split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok()))?;
@@ -219,12 +226,12 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            // The margin colour exposed areas show: xtest runs with the default, black.
+            // The margin colour exposed areas show (--margin; the viewer's default is black).
             let then = step.as_ref().map(|(action, reference, between)| pixel::Then {
                 action: *action,
                 reference,
                 between: between.as_ref(),
-                margin: [0, 0, 0],
+                margin: args.margin,
             });
             let mut failed = false;
             for i in 0..args.runs {

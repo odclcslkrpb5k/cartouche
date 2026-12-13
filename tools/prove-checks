@@ -266,6 +266,11 @@ plant_resize_ignored() {
     crates/app/src/view.rs
 }
 
+# M4c: fullscreen asked for without pre-staging its frame: the resize shows the old picture.
+plant_fullscreen_not_prestaged() {
+  sed -i 's/^            .background_pixmap(pixmap)$/            .background_pixmap(x11rb::NONE)/' crates/display/src/x11.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -410,6 +415,7 @@ plants=(
   "view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the key was never shown"
   "resize_exposes_wrong_colour|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
   "resize_ignored|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown"
+  "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

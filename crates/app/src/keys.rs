@@ -10,6 +10,10 @@ pub(crate) enum Action {
     Close,
     /// `m`, `v`, `r`, `R`: a new view transform (owner, 2026-12-12).
     View(ViewKey),
+    /// F11 (and a double click): fullscreen on or off (docs/plan.md §4.5).
+    ToggleFullscreen,
+    /// Escape: leave fullscreen; it never closes the window.
+    LeaveFullscreen,
 }
 
 /// The view keys.
@@ -42,6 +46,8 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0x76, false) => Some(Action::View(ViewKey::FlipVertical)),
         (0x72, false) => Some(Action::View(ViewKey::RotateClockwise)),
         (0x52, false) => Some(Action::View(ViewKey::RotateCounterClockwise)),
+        (0xffc8, _) => Some(Action::ToggleFullscreen),
+        (0xff1b, _) => Some(Action::LeaveFullscreen),
         _ => None,
     }
 }
@@ -74,5 +80,7 @@ mod tests {
         assert_eq!(view(0x52), Some(Orientation::Rotate270), "R");
         assert_eq!(action(0x76, true), None, "Ctrl+V is paste, not a flip");
         assert_eq!(action(0x61, false), None);
+        assert_eq!(action(0xffc8, false), Some(Action::ToggleFullscreen), "F11");
+        assert_eq!(action(0xff1b, false), Some(Action::LeaveFullscreen), "Escape never closes");
     }
 }
