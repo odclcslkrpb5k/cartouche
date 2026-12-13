@@ -186,9 +186,10 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
   correct. A **minimum client size**, configurable per axis with a default of 128×128 (§4.9),
   keeps a tiny image (2×2, say) from making a tiny window. It leaves room for the window
   manager's buttons and some of the title. The image sits centred in the background colour.
-  Whether the window manager's own minimum frame width can still grow the window after map is
-  found by trial in M2. If it can, the floor is raised to that width, read from the window
-  manager where it's published.
+  Whether the window manager's own minimum frame width can still grow the window after map was
+  tried in M2 (2026-12-13, Xvfb, floor blank): xfwm4 keeps 1×1, 10×10 and 60×10 clients at
+  their planned size and draws its frame around them, so the floor never needs raising there.
+  The floor stays the owner's choice of look, not a workaround.
 - **With a compositor (`_NET_WM_CM_Sn` has an owner):** map at once with
   `_NET_WM_WINDOW_OPACITY` 0, so the window manager's ~65 ms of framing overlaps the decode.
   Remove the opacity after the first draw. **The opacity guard is required on xfwm4.** M0b
@@ -209,11 +210,14 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
 - **The sync counter is advertised at window creation.** M0b: xfwm4 sends no sync request at
   map, and visible time didn't change.
 - **The frame-extents request is kept:** it costs 0.8–1.0 ms. A wrong estimate made the window
-  manager resize the window after map. The fallback estimate, used only when the window manager
-  doesn't support the request, errs small.
+  manager resize the window after map. A window manager that advertises the request but doesn't
+  answer within 100 ms gets decorations assumed large (16, 16, 48, 16 px), so the window errs
+  small and still fits. One that doesn't support it gets none. The timeline records which
+  (`extents=wm|estimated|none`), and xtest requires `wm`.
 - **Visuals and pixel layout.** The pixel layout comes from the visual's masks and
   `image_byte_order`. Depth 24 and 32 TrueColor are supported. Depth 30 and 16 (VNC) are
-  supported or refused with a clear error, decided in M2.
+  refused with a clear error naming the visual (decided in M2; tested in `display::layout`).
+  Drawing them is a later addition if anyone asks.
 - **Nothing in the viewer draws text.** No fontconfig, no D-Bus, no locale or keymap work before
   the first frame.
 

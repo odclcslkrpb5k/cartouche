@@ -117,18 +117,27 @@ pub(crate) fn parse(text: &str) -> Result<Config, ConfigError> {
 }
 
 fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+    path_from(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
+}
+
+/// The config file's path from `XDG_CONFIG_HOME` and `HOME` (pure, for the tests).
+fn path_from(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let base = xdg
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        .or_else(|| home.map(|h| PathBuf::from(h).join(".config")))?;
     Some(base.join("cartouche").join("config"))
 }
 
 /// The configuration, or the defaults and why the file was refused. A missing file is the
 /// defaults, not an error.
 pub(crate) fn load() -> (Config, Option<ConfigError>) {
-    let Some(path) = path() else { return (Config::default(), None) };
-    let text = match std::fs::read(&path) {
+    path().map_or((Config::default(), None), |p| load_from(&p))
+}
+
+/// The configuration in `path`; see [`load`].
+fn load_from(path: &std::path::Path) -> (Config, Option<ConfigError>) {
+    let text = match std::fs::read(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Config::default(), None),
         Err(_e) => return (Config::default(), Some(ConfigError::Unreadable)),
@@ -213,5 +222,36 @@ mod review_tests {
         assert_eq!(ConfigError::Line(3).to_string(), "line 3");
         assert_eq!(ConfigError::Unreadable.to_string(), "cannot be read");
         assert_eq!(ConfigError::NotUtf8.to_string(), "not UTF-8 text");
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::{ConfigError, load_from, parse, path_from};
+    use std::path::Path;
+
+    #[test]
+    fn the_path_follows_xdg_then_home() {
+        let p = |x: Option<&str>, h: Option<&str>| path_from(x.map(Into::into), h.map(Into::into));
+        assert_eq!(p(Some("/x"), Some("/h")).unwrap(), Path::new("/x/cartouche/config"));
+        assert_eq!(p(Some(""), Some("/h")).unwrap(), Path::new("/h/.config/cartouche/config"));
+        assert_eq!(p(None, Some("/h")).unwrap(), Path::new("/h/.config/cartouche/config"));
+        assert_eq!(p(None, None), None);
+    }
+
+    #[test]
+    fn a_missing_file_is_the_defaults_and_an_unreadable_one_is_named() {
+        assert_eq!(load_from(Path::new("/nonexistent/cartouche/config")).1, None);
+        // A folder where the file should be: it exists but cannot be read as a file.
+        assert_eq!(load_from(Path::new("/")).1, Some(ConfigError::Unreadable));
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs");
+        assert!(matches!(load_from(&here).1, Some(ConfigError::Line(_))), "Rust is no config");
+    }
+
+    #[test]
+    fn a_colour_is_six_hex_digits_exactly() {
+        assert!(parse("background = #12345g").is_err(), "six characters, one not hex");
+        assert!(parse("background = #1234567").is_err());
+        assert!(parse("background = #abcdef").is_ok());
     }
 }

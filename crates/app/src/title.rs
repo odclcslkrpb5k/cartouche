@@ -59,6 +59,9 @@ mod tests {
     #[test]
     fn image_and_error_titles() {
         let image = Size::new(4032, 3024).unwrap();
+        // 335 of 1000 is 33.5%: rounded to the nearest, up.
+        let k = Size::new(1000, 10).unwrap();
+        assert_eq!(for_image("k", k, Size::new(335, 3).unwrap()), "k — 1000×10 — 34%");
         assert_eq!(
             for_image("a.jpg", image, Size::new(1344, 1008).unwrap()),
             "a.jpg — 4032×3024 — 33%"

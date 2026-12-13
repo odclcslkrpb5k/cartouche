@@ -40,6 +40,12 @@ mod tests {
     use super::{Panicked, contain};
 
     #[test]
+    fn a_result_passes_through_and_a_panic_says_so() {
+        assert_eq!(contain(|| 5), Ok(5));
+        assert_eq!(Panicked.to_string(), "the decoder panicked");
+    }
+
+    #[test]
     fn a_result_passes_through() {
         assert_eq!(contain(|| 7), Ok(7));
     }

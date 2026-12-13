@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Mutation testing for each milestone's definition of done (not in the gate: it takes minutes).
+# Runs in the build container:  ./dev tools/mutants [FILE...]   (default: the core files below)
+#
+# Two traps this wrapper exists to close (M2, 2026-12-13):
+# - CARGO_TARGET_DIR is cleared: cargo-mutants builds each scratch copy in its own target
+#   directory, and a shared one lets parallel jobs test each other's binaries (every result of
+#   that first run was meaningless).
+# - Every crate's mutants are tested against the suites that cover it, named one by one: the
+#   format crates are tested mostly by the `formats` conformance suite, and `--test-workspace`
+#   would build the lint canary, which is meant to fail.
+# Results: .cache/mutants/mutants.out/{missed,timeout,caught,unviable}.txt
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+unset CARGO_TARGET_DIR
+
+files=("$@")
+if [[ ${#files[@]} -eq 0 ]]; then
+  files=(crates/pipeline/src/*.rs crates/metadata/src/*.rs crates/format/src/*.rs
+    crates/format-jpeg/src/lib.rs crates/format-png/src/lib.rs crates/display/src/layout.rs
+    crates/app/src/helper.rs crates/app/src/config.rs crates/app/src/title.rs
+    crates/app/src/decode.rs)
+fi
+args=()
+for f in "${files[@]}"; do args+=(-f "$f"); done
+packages=(cartouche-formats cartouche-format cartouche-format-jpeg cartouche-format-png
+  cartouche-pipeline cartouche-metadata cartouche-display cartouche)
+for p in "${packages[@]}"; do args+=(--test-package "$p"); done
+
+rm -rf .cache/mutants
+cargo mutants --test-tool nextest -j 3 -o .cache/mutants "${args[@]}"

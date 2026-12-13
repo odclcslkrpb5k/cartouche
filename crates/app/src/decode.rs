@@ -226,6 +226,84 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn an_opaque_image_never_reads_the_transparency_image() {
+        use super::{JobParams, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::PixelLayout;
+        use cartouche_pipeline::Plan;
+        let png =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/rgb8.png");
+        let (loaded, probed) = load(&Source::File(png));
+        let super::Probed::Image { shown } = probed else { panic!("the fixture probes") };
+        let params = JobParams {
+            plan: Plan { window: shown, image: shown },
+            layout: PixelLayout::Bgrx,
+            margin: [0, 0, 0],
+            transparency: Transparency::Image("/nonexistent/tile.png".into()),
+        };
+        let (mut frame, _fd) =
+            FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
+        let outcome = render(&loaded, &params, &mut frame);
+        assert_eq!(outcome, super::Outcome { micros: outcome.micros, ..super::Outcome::default() });
+    }
+
+    #[test]
+    fn a_file_exactly_at_the_limit_is_read_and_one_byte_over_is_not() {
+        let this = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let len = std::fs::metadata(&this).unwrap().len();
+        assert_eq!(u64::try_from(read_limited(&this, len).unwrap().len()).unwrap(), len);
+        assert!(read_limited(&this, len - 1).is_err());
+    }
+
+    #[test]
+    fn io_errors_are_named_by_kind_never_by_path() {
+        use super::io_reason;
+        use std::io::{Error, ErrorKind};
+        assert_eq!(io_reason(&Error::from(ErrorKind::NotFound)), "no such file");
+        assert_eq!(io_reason(&Error::from(ErrorKind::PermissionDenied)), "permission denied");
+        assert_eq!(io_reason(&Error::from(ErrorKind::IsADirectory)), "a folder, not a file");
+        assert_eq!(io_reason(&Error::other("/secret/path")), "the file cannot be read");
+    }
+
+    #[test]
+    fn each_transparency_choice_gives_its_underlay() {
+        use super::underlay;
+        use crate::config::Transparency;
+        use cartouche_pipeline::Underlay;
+        assert_eq!(underlay(&Transparency::Checker), (Underlay::Checker, None));
+        assert_eq!(underlay(&Transparency::Colour([1, 2, 3])), (Underlay::Colour([1, 2, 3]), None));
+        let (fallback, note) = underlay(&Transparency::Image("/nonexistent/tile.png".into()));
+        assert_eq!(fallback, Underlay::Checker);
+        assert_eq!(note.as_deref(), Some("transparency image: no such file"));
+        let tile =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/rgb8.png");
+        let (image, note) = underlay(&Transparency::Image(tile));
+        assert!(matches!(image, Underlay::Image(_)) && note.is_none());
+    }
+
+    #[test]
+    fn a_failed_load_renders_the_background() {
+        use super::{JobParams, Loaded, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::{PixelLayout, Size};
+        use cartouche_pipeline::Plan;
+        let s = Size::new(4, 2).unwrap();
+        let params = JobParams {
+            plan: Plan { window: s, image: s },
+            layout: PixelLayout::Bgrx,
+            margin: [1, 2, 3],
+            transparency: Transparency::Checker,
+        };
+        let (mut frame, _fd) = FrameMemory::new(4 * 2 * 4).unwrap();
+        frame.bytes_mut().fill(0xab);
+        let outcome = render(&Loaded::Failed, &params, &mut frame);
+        assert_eq!(outcome.failed, None, "the probe already said why");
+        assert!(frame.bytes_mut().chunks(4).all(|px| px == [3, 2, 1, 0xff]));
+    }
+
+    #[test]
     fn devices_folders_and_oversized_files_are_refused_before_reading() {
         assert_eq!(read_limited(Path::new("/dev/zero"), 1 << 20), Err("not a regular file".into()));
         assert_eq!(read_limited(Path::new("/"), 1 << 20), Err("a folder, not a file".into()));

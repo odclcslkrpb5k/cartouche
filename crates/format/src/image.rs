@@ -170,6 +170,26 @@ mod tests {
     use crate::Size;
 
     #[test]
+    fn limits_accept_exactly_their_caps_and_refuse_one_more() {
+        let l = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0 };
+        let s = |w, h| Size::new(w, h).unwrap();
+        assert_eq!(l.check(s(100, 50)), Ok(()), "side and pixels exactly at the caps");
+        assert_eq!(l.check(s(50, 100)), Ok(()));
+        assert!(l.check(s(101, 1)).is_err());
+        assert!(l.check(s(1, 101)).is_err());
+        assert!(l.check(s(100, 51)).is_err(), "5100 pixels");
+        assert!(l.check(s(51, 99)).is_err(), "5049 pixels");
+    }
+
+    #[test]
+    fn errors_say_what_happened() {
+        assert_eq!(FormatError::Truncated.to_string(), "the file is truncated");
+        assert_eq!(FormatError::Unsupported("CMYK JPEG").to_string(), "unsupported: CMYK JPEG");
+        assert_eq!(FormatError::TooLarge { width: 3, height: 4 }.to_string(), "too large (3×4)");
+        assert_eq!(FormatError::Corrupt("bad").to_string(), "corrupt: bad");
+    }
+
+    #[test]
     fn limits_refuse_bombs() {
         let l = Limits::default();
         assert!(l.check(Size::new(6000, 4000).unwrap()).is_ok());

@@ -98,6 +98,15 @@ mod tests {
     use cartouche_format::{PixelLayout, Size};
 
     #[test]
+    fn the_checker_is_an_exclusive_or_of_square_indices() {
+        // Square (1, 1): 1 ^ 1 = 0, a dark square (an inclusive or would make it light).
+        assert_eq!(pattern_rgb(16, 16, 100, 100)[2], 0);
+        assert_eq!(pattern_rgb(16, 0, 100, 100)[2], 255);
+        let e = FrameSizeMismatch { expected: 8, actual: 4 };
+        assert_eq!(e.to_string(), "frame buffer is 4 bytes, the plan needs 8");
+    }
+
+    #[test]
     fn pattern_corners_and_checker() {
         assert_eq!(pattern_rgb(0, 0, 100, 50), [0, 0, 0]);
         // (99 / 16) ^ (49 / 16) = 6 ^ 3 is odd: a light square.

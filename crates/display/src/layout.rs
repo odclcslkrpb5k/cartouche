@@ -68,6 +68,21 @@ mod tests {
     use super::{ByteOrder, LayoutError, VisualFormat, layout_for};
     use cartouche_format::PixelLayout;
 
+    #[test]
+    fn only_depths_24_and_32_are_drawn_whatever_the_masks() {
+        // Depth 30 with 32 bits per pixel and 8-bit masks: refused by its depth alone.
+        let odd = truecolor(30, ByteOrder::LsbFirst);
+        assert_eq!(
+            layout_for(odd),
+            Err(LayoutError::Unsupported { depth: 30, bits_per_pixel: 32 })
+        );
+        assert_eq!(
+            LayoutError::Unsupported { depth: 16, bits_per_pixel: 16 }.to_string(),
+            "unsupported visual: depth 16, 16 bits per pixel (Cartouche draws 24- and 32-bit true \
+             colour)"
+        );
+    }
+
     fn truecolor(depth: u8, byte_order: ByteOrder) -> VisualFormat {
         VisualFormat {
             depth,

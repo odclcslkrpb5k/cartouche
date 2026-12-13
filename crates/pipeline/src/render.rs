@@ -336,6 +336,19 @@ mod tests {
     use cartouche_format::{Channels, Orientation, PixelLayout, Raster, Size};
 
     #[test]
+    fn resampling_gives_the_target_size_and_errors_say_what_happened() {
+        let raster =
+            Raster::new(Size::new(8, 6).unwrap(), Channels::Rgb, vec![9; 8 * 6 * 3]).unwrap();
+        let target = Size::new(4, 3).unwrap();
+        assert_eq!(super::resample(&raster, target).unwrap().len(), 4 * 3 * 3);
+        assert_eq!(super::resample(&raster, raster.size).unwrap().len(), 8 * 6 * 3);
+        assert_eq!(
+            super::RenderError::Resample.to_string(),
+            "the resampler refused the decoded image"
+        );
+    }
+
+    #[test]
     fn orient_moves_every_pixel_where_map_pixel_says() {
         let stored = Size::new(3, 2).unwrap();
         let pixels: Vec<u8> = (0..6u8).flat_map(|v| [v, v, v]).collect();

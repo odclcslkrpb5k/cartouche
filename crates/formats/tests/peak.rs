@@ -47,7 +47,7 @@ fn peak_per_pixel(name: &str) -> u64 {
     let raster = format.decode(&data, &info, info.stored, Limits::default()).unwrap();
     let used = peak_resident_bytes().saturating_sub(before);
     let pixels = raster.size.pixels();
-    assert_eq!(pixels, 12_000_000, "{name} decoded at full size");
+    assert_eq!(pixels, info.stored.pixels(), "{name} decoded at full size");
     used.saturating_sub(SLACK).div_ceil(pixels)
 }
 
@@ -70,4 +70,11 @@ fn progressive_jpeg_decode_peak_stays_within_its_ceiling() {
     // Measured 7.5: the coefficient planes as well.
     let per = peak_per_pixel("large-progressive.jpg");
     assert!(per <= 9, "{per} bytes a pixel");
+}
+
+#[test]
+fn a_24_mp_png_decodes_within_its_ceiling() {
+    // 6000x4000, 72 MB decoded: the ceiling holds at twice the size of the 12 MP fixtures.
+    let per = peak_per_pixel("huge.png");
+    assert!(per <= 4, "{per} bytes a pixel");
 }

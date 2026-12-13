@@ -216,6 +216,10 @@ def large_fixtures():
         f.write(encode(img, "JPEG", quality=50))
     with open(os.path.join(out, "large-progressive.jpg"), "wb") as f:
         f.write(encode(img, "JPEG", quality=50, progressive=True))
+    # 24 MP, for the same ceiling at twice the size.
+    huge = Image.linear_gradient("L").resize((6000, 4000)).convert("RGB")
+    with open(os.path.join(out, "huge.png"), "wb") as f:
+        f.write(encode(huge, "PNG", optimize=True))
 
 if __name__ == "__main__":
     png_fixtures()

@@ -483,26 +483,31 @@ pub(crate) fn main(args: &[OsString]) -> ExitCode {
     );
     let Some(source) = parse_source(args) else { return ExitCode::from(2) };
     let Ok(fd) = std::io::stdin().as_fd().try_clone_to_owned() else { return ExitCode::from(3) };
-    let mut stream = UnixStream::from(fd);
+    match serve(UnixStream::from(fd), &source) {
+        // Answered: exit now, without freeing the file and the mapping one by one; the viewer
+        // may be waiting to reap this process.
+        Ok(()) => std::process::exit(0),
+        Err(code) => ExitCode::from(code),
+    }
+}
 
-    let (loaded, probed) = load(&source);
+/// The helper's side of the exchange over `stream`, for `source`: probe, answer, render into the
+/// frame it is sent, answer. `Err` is an exit status for diagnostics. Separate from [`main`] so
+/// the tests can run it in-process against the real [`Helper`].
+fn serve(mut stream: UnixStream, source: &Source) -> Result<(), u8> {
+    let (loaded, probed) = load(source);
     let failed_probe = matches!(probed, Probed::Failed(_));
     if send(&mut stream, &encode_probed(&probed)).is_err() || failed_probe {
-        return ExitCode::SUCCESS;
+        return Ok(());
     }
-    let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else { return ExitCode::from(4) };
-    let Some(params) = decode_params(&bytes) else { return ExitCode::from(5) };
-    let Some(len) = frame_len(params.plan) else { return ExitCode::from(5) };
+    let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else { return Err(4) };
+    let params = decode_params(&bytes).ok_or(5u8)?;
+    let len = frame_len(params.plan).ok_or(5u8)?;
     // Mapped (and its pages populated) on a thread while this one decodes: the population costs
     // milliseconds that would otherwise come before the decode (M2 measurement).
     let mut slot = Mapping::Pending(std::thread::spawn(move || FrameMemory::map(fd, len).ok()));
     let outcome = render(&loaded, &params, &mut slot);
-    if send(&mut stream, &encode_outcome(&outcome)).is_err() {
-        return ExitCode::from(7);
-    }
-    // Answered: exit now, without freeing the file and the mapping one by one; the viewer may be
-    // waiting to reap this process.
-    std::process::exit(0)
+    send(&mut stream, &encode_outcome(&outcome)).map_err(|_e| 7u8)
 }
 
 #[cfg(test)]
@@ -531,6 +536,10 @@ mod tests {
 
     #[test]
     fn every_message_round_trips() {
+        // A big-endian server's layout too.
+        let mut xrgb = params(Transparency::Checker);
+        xrgb.layout = PixelLayout::Xrgb;
+        assert_eq!(decode_params(&encode_params(&xrgb)), Some(xrgb));
         for p in [
             Probed::Image { shown: Size::new(4000, 3000).unwrap() },
             Probed::Failed("corrupt: x".into()),
@@ -573,6 +582,64 @@ mod tests {
 
     /// A stand-in helper that runs `script` in a shell instead of answering. Like the real one it
     /// talks on its stdin (the socket), so the scripts write with `>&0`.
+    /// The real helper side (`serve`) on a thread, over a socket pair, driven by the real
+    /// [`Helper`]: the transport and the fd passing, without a process.
+    fn in_process(source: crate::decode::Source) -> Helper {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(std::thread::spawn(move || super::serve(theirs, &source)));
+        Helper {
+            child: None,
+            stream: ours,
+            deadlines: (Duration::from_secs(10), Duration::from_secs(10)),
+        }
+    }
+
+    #[test]
+    fn the_real_helper_side_renders_a_pattern_through_the_shared_frame() {
+        let size = Size::new(64, 48).unwrap();
+        let mut h = in_process(crate::decode::Source::Pattern(size));
+        assert_eq!(h.probed(), Ok(Probed::Image { shown: size }));
+        let p = params(Transparency::Checker);
+        let (mut frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
+        let (outcome, _helper) = h.render(&p, &frame).unwrap();
+        assert_eq!(outcome.failed, None);
+        let mut want = vec![0u8; 64 * 48 * 4];
+        cartouche_pipeline::render_pattern(p.plan, p.layout, p.margin, &mut want).unwrap();
+        assert!(frame.bytes_mut() == want.as_slice(), "the frame holds the pattern");
+    }
+
+    #[test]
+    fn the_real_helper_side_decodes_a_file_and_reports_its_phases() {
+        let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/png/rgb8.png");
+        let mut h = in_process(crate::decode::Source::File(png));
+        let Ok(Probed::Image { shown }) = h.probed() else { panic!("the fixture probes") };
+        let mut p = params(Transparency::Checker);
+        p.plan = Plan { window: shown, image: shown };
+        let len = usize::try_from(shown.pixels() * 4).unwrap();
+        let (mut frame, _fd) = FrameMemory::new(len).unwrap();
+        let (outcome, _helper) = h.render(&p, &frame).unwrap();
+        assert_eq!(outcome.failed, None);
+        assert!(frame.bytes_mut().iter().any(|&b| b != 0), "something was drawn");
+    }
+
+    #[test]
+    fn helper_arguments_name_a_file_or_a_pattern() {
+        use super::parse_source;
+        use crate::decode::Source;
+        let args = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert!(
+            matches!(parse_source(&args(&["file", "/x.png"])), Some(Source::File(p)) if p == std::path::Path::new("/x.png"))
+        );
+        assert!(
+            matches!(parse_source(&args(&["pattern", "3x4"])), Some(Source::Pattern(s)) if s == Size::new(3, 4).unwrap())
+        );
+        assert!(parse_source(&args(&["pattern", "3by4"])).is_none());
+        assert!(parse_source(&args(&["files", "/x.png"])).is_none());
+        assert!(parse_source(&args(&["other", "3x4"])).is_none(), "only `pattern` takes a size");
+        assert!(parse_source(&args(&["file"])).is_none());
+    }
+
     fn stand_in(script: &str) -> Helper {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c").arg(script);
