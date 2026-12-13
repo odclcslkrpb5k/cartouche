@@ -12,7 +12,7 @@ use crate::helper::Helper;
 use crate::title;
 use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
 use cartouche_format::Size;
-use cartouche_pipeline::{Plan, plan, render_background};
+use cartouche_pipeline::{Plan, plan};
 use std::fmt;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -118,7 +118,7 @@ impl Decoder {
         params: JobParams,
         mut frame: FrameMemory,
     ) -> Result<(FrameMemory, Outcome, Option<Helper>), ViewError> {
-        let (layout, margin) = (params.layout, params.margin);
+        let (layout, margin, window) = (params.layout, params.margin, params.plan.window);
         let mut finished = None;
         let outcome = match self {
             Self::Helper(h) => match h.render(&params, &frame) {
@@ -139,12 +139,12 @@ impl Decoder {
             }
             // The probe's failure is already the title; the frame is only the background.
             Self::Failed => {
-                render_background(layout, margin, frame.bytes_mut());
+                crate::logo::render(layout, margin, window, frame.bytes_mut());
                 Outcome::default()
             }
         };
         if outcome.failed.is_some() {
-            render_background(layout, margin, frame.bytes_mut());
+            crate::logo::render(layout, margin, window, frame.bytes_mut());
         }
         Ok((frame, outcome, finished))
     }

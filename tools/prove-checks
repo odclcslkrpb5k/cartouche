@@ -236,6 +236,12 @@ plant_svgz_uncapped() {
     crates/format-svg/src/lib.rs
 }
 
+# The error frame without its logo (plan §4.6): no logo ever fits.
+plant_error_logo_missing() {
+  sed -i 's/^    let room = window.width().min(window.height()).saturating_sub(32);$/    let room = window.width().min(window.height()).saturating_sub(100_000);/' \
+    crates/pipeline/src/pattern.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -375,6 +381,7 @@ plants=(
   "jpeg_both_axes_requested|tests|thin-1792x1.jpg at hint"
   "svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype"
   "svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused"
+  "error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

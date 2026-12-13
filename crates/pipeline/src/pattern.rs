@@ -9,7 +9,7 @@
 //! background colour.
 
 use crate::Plan;
-use cartouche_format::PixelLayout;
+use cartouche_format::{Channels, PixelLayout, Raster, Size};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,45 @@ pub fn pattern_rgb(x: u32, y: u32, w: u32, h: u32) -> [u8; 3] {
 pub fn render_background(layout: PixelLayout, background: [u8; 3], frame: &mut [u8]) {
     let [r, g, b] = background;
     frame.as_chunks_mut::<4>().0.fill(layout.encode(r, g, b));
+}
+
+/// The error frame (docs/plan.md §4.6): `background`, with the largest of `logos` that fits
+/// `window` with a 16-pixel margin each side centred on it, composited by its alpha. A window
+/// too small for every logo is the background alone. `frame` is `window`'s BGRX or XRGB bytes.
+pub fn render_error(
+    layout: PixelLayout,
+    background: [u8; 3],
+    window: Size,
+    logos: &[&Raster],
+    frame: &mut [u8],
+) {
+    render_background(layout, background, frame);
+    let room = window.width().min(window.height()).saturating_sub(32);
+    let fits = |r: &&&Raster| {
+        r.channels == Channels::Rgba && r.size.width() <= room && r.size.height() <= room
+    };
+    let Some(logo) = logos.iter().filter(fits).max_by_key(|r| r.size.pixels()) else { return };
+    let (lw, lh) = (logo.size.width(), logo.size.height());
+    let (ox, oy) = (window.width().saturating_sub(lw) / 2, window.height().saturating_sub(lh) / 2);
+    let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
+    let (frame_px, _rest) = frame.as_chunks_mut::<4>();
+    for (y, row) in logo.pixels.chunks_exact(to(lw).saturating_mul(4)).enumerate() {
+        let start =
+            to(oy).saturating_add(y).saturating_mul(to(window.width())).saturating_add(to(ox));
+        let Some(dst) = frame_px.get_mut(start..start.saturating_add(to(lw))) else { continue };
+        for (d, px) in dst.iter_mut().zip(row.as_chunks::<4>().0) {
+            let [r, g, b, a] = *px;
+            let [br, bg, bb] = background;
+            *d = layout.encode(over(r, br, a), over(g, bg, a), over(b, bb, a));
+        }
+    }
+}
+
+/// `colour` over `background` at `alpha`, rounded.
+fn over(colour: u8, background: u8, alpha: u8) -> u8 {
+    let (c, b, a) = (u16::from(colour), u16::from(background), u16::from(alpha));
+    let mixed = c.saturating_mul(a).saturating_add(b.saturating_mul(255u16.saturating_sub(a)));
+    u8::try_from(mixed.saturating_add(127) / 255).unwrap_or(u8::MAX)
 }
 
 /// Writes the whole frame for `plan`: the pattern centred on `background`, in `layout`.
@@ -109,6 +148,39 @@ mod tests {
         assert_eq!(pattern_rgb(16, 0, 100, 100)[2], 255);
         let e = FrameSizeMismatch { expected: 8, actual: 4 };
         assert_eq!(e.to_string(), "frame buffer is 4 bytes, the plan needs 8");
+    }
+
+    #[test]
+    fn the_error_frame_centres_the_largest_logo_that_fits() {
+        use super::render_error;
+        use cartouche_format::{Channels, Raster};
+        let n = |v: u32| usize::try_from(v).unwrap();
+        // Opaque white logos of 64 and 32 pixels, on a red background.
+        let logo = |side: u32| {
+            Raster::new(
+                Size::new(side, side).unwrap(),
+                Channels::Rgba,
+                vec![255; n(side * side * 4)],
+            )
+            .unwrap()
+        };
+        let (big, small) = (logo(64), logo(32));
+        let frame_of = |side: u32| {
+            let mut f = vec![0u8; n(side * side * 4)];
+            let window = Size::new(side, side).unwrap();
+            render_error(PixelLayout::Bgrx, [255, 0, 0], window, &[&small, &big], &mut f);
+            f
+        };
+        let white = |f: &[u8]| f.chunks(4).filter(|p| p[0] == 255 && p[1] == 255).count();
+        // 100 wide: 68 of room, so the 64 logo, centred at (18, 18).
+        let f = frame_of(100);
+        assert_eq!(white(&f), 64 * 64);
+        assert_eq!(&f[n((18 * 100 + 18) * 4)..][..3], &[255, 255, 255]);
+        assert_eq!(&f[n((17 * 100 + 17) * 4)..][..3], &[0, 0, 255], "the margin is the background");
+        // 70 wide: 38 of room, so the 32 logo.
+        assert_eq!(white(&frame_of(70)), 32 * 32);
+        // 60 wide: 28 of room, too small for either: the background alone.
+        assert_eq!(white(&frame_of(60)), 0);
     }
 
     #[test]

@@ -391,7 +391,13 @@ target size → orientation folded into the final BGRX write into the SHM segmen
     SVG renderer and no font. Drawing text in the window is ruled out: it would bring in a font
     stack.
   - When `probe` fails, the window opens at a fixed 640×480.
-  - The logo and icon are designed in M7.
+  - The logo and icon (owner-approved, 2026-12-13): `assets/logo.svg`, a cartouche around a sun
+    resting between two hills. `tools/gen-logo` renders the icon sizes (16 to 512, plus
+    scalable) for M7's install, and the 128- and 256-pixel error-state rasters compiled into
+    the app. The error frame shows the largest that fits with a 16-pixel margin, or the
+    background alone in a smaller window; xtest's error scenarios check it pixel for pixel.
+  - The GitHub social preview, `assets/banner.png` (1280×640), comes from `assets/banner.svg`
+    through `tools/gen-banner`. It is uploaded by hand: GitHub has no API for it.
 - No menus, toolbars, dialogs or on-screen controls, animation included (owner, 2026-12-12):
   keys only. `--help` lists the keys. The one configuration file is §4.9.
 

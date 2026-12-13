@@ -102,19 +102,30 @@ out = Image.new(\"RGB\", (128, 128), (0, 0, 0)); out.paste(img, ((128 - 48) // 2
 out.save(sys.argv[2])
 " crates/formats/tests/fixtures/png/exif6.png "$out/exif6-ref.ppm"
   both exif6 "$out/exif6-ref.ppm" "$app" crates/formats/tests/fixtures/png/exif6.png
-  # Errors: the frame is the background, black, and the title (set before the frame, which the
-  # oracle checks) says why. Not an image: the 640x480 error window.
+  # Errors: the frame is the logo centred on the background, black (plan §4.6), and the title
+  # (set before the frame, which the oracle checks) says why. Not an image: the 640x480 error
+  # window. The reference composites the compiled-in 256-pixel logo here, by the rule
+  # (c*a + b*(255-a) + 127) / 255, so a misplaced, wrong-sized or missing logo shows.
   printf "not an image\n" >"$out/not-an-image.jpg"
   python3 -I -c "
 import sys; from PIL import Image
-Image.new(\"RGB\", (640, 480), (0, 0, 0)).save(sys.argv[1])
-Image.new(\"RGB\", (640, 400), (0, 0, 0)).save(sys.argv[2])
+logo = open(sys.argv[4], \"rb\").read()
+def error_frame(w, h, path):
+    out = Image.new(\"RGB\", (w, h), (0, 0, 0)); px = out.load()
+    ox, oy = (w - 256) // 2, (h - 256) // 2
+    for y in range(256):
+        for x in range(256):
+            r, g, b, a = logo[(y * 256 + x) * 4:(y * 256 + x) * 4 + 4]
+            px[ox + x, oy + y] = tuple((c * a + 127) // 255 for c in (r, g, b))
+    out.save(path)
+error_frame(640, 480, sys.argv[1])
+error_frame(640, 400, sys.argv[2])
 # Probes as 640x400, then fails to decode: noise (so the image data is long), cut short.
 import io, random; random.seed(3)
 img = Image.frombytes(\"RGB\", (640, 400), bytes(random.getrandbits(8) for _ in range(640 * 400 * 3)))
 buf = io.BytesIO(); img.save(buf, \"PNG\"); data = buf.getvalue()
 open(sys.argv[3], \"wb\").write(data[: len(data) * 3 // 5])
-" "$out/error-ref.ppm" "$out/truncated-ref.ppm" "$out/truncated.png"
+" "$out/error-ref.ppm" "$out/truncated-ref.ppm" "$out/truncated.png" crates/app/assets/logo-256.rgba
   both not-an-image "$out/error-ref.ppm" "$app" "$out/not-an-image.jpg"
   both decode-fails "$out/truncated-ref.ppm" "$app" "$out/truncated.png"
   # A transparency image that cannot be loaded: the checker instead, and a note in the title.

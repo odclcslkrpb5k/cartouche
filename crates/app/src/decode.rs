@@ -6,8 +6,7 @@ use crate::config::Transparency;
 use cartouche_display::FrameMemory;
 use cartouche_format::{Channels, Format, ImageInfo, Limits, PixelLayout, Size};
 use cartouche_pipeline::{
-    Backdrop, Plan, Underlay, contain, render_background, render_image, render_pattern,
-    stored_target,
+    Backdrop, Plan, Underlay, contain, render_image, render_pattern, stored_target,
 };
 use std::path::PathBuf;
 
@@ -220,7 +219,7 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSl
     if (failed.is_some() || matches!(loaded, Loaded::Failed))
         && let Some(frame) = slot.frame()
     {
-        render_background(params.layout, params.margin, frame.bytes_mut());
+        crate::logo::render(params.layout, params.margin, params.plan.window, frame.bytes_mut());
     }
     Outcome { failed, note, micros }
 }

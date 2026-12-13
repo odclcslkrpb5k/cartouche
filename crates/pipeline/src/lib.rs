@@ -21,6 +21,8 @@ mod plan;
 mod render;
 
 pub use contain::{Panicked, contain};
-pub use pattern::{FrameSizeMismatch, frame_len, pattern_rgb, render_background, render_pattern};
+pub use pattern::{
+    FrameSizeMismatch, frame_len, pattern_rgb, render_background, render_error, render_pattern,
+};
 pub use plan::{MinSize, Plan, fit, plan, stored_target};
 pub use render::{Backdrop, CHECKER_SIDE, RenderError, Rendered, Underlay, orient, render_image};

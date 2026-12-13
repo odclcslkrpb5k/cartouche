@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <!-- Cartouche's GitHub social preview (1280x640). Fonts: Noto Serif Display Bold and Noto
+       Sans (tools/gen-banner). Original artwork for this project, MIT licensed with it. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d4688"/>
+      <stop offset="1" stop-color="#0d2246"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7d67f"/>
+      <stop offset="1" stop-color="#c38a26"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#sky)"/>
+  <!-- A low horizon across the foot, echoing the logo's hills. -->
+  <ellipse cx="300" cy="760" rx="520" ry="210" fill="#3cb5a3" opacity="0.18"/>
+  <ellipse cx="980" cy="760" rx="560" ry="200" fill="#2e9c8c" opacity="0.14"/>
+  <!-- The logo, 400 pixels tall. -->
+  <image href="logo.svg" x="110" y="120" width="400" height="400"/>
+  <!-- The name and what it is. -->
+  <text x="560" y="300" font-family="Noto Serif Display" font-weight="700" font-size="124" fill="url(#gold)">Cartouche</text>
+  <rect x="564" y="332" width="560" height="4" rx="2" fill="#c38a26" opacity="0.8"/>
+  <text x="564" y="398" font-family="Noto Sans" font-size="38" fill="#e8eef8">A fast, flicker-free image viewer</text>
+  <text x="564" y="448" font-family="Noto Sans" font-size="38" fill="#e8eef8">for Linux.</text>
+  <text x="564" y="520" font-family="Noto Sans" font-size="26" fill="#9fb4d6" letter-spacing="2">RUST · X11 · NO TOOLKIT · MIT</text>
+</svg>

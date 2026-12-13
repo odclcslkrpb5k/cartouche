@@ -4,6 +4,7 @@ mod args;
 mod config;
 mod decode;
 mod helper;
+mod logo;
 mod output;
 mod title;
 mod view;

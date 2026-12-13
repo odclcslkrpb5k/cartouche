@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The GitHub social preview, assets/banner.png (1280x640), from assets/banner.svg by librsvg.
+# Its fonts (Noto Serif Display Bold, Noto Sans) are not in the build container: copy them into
+# .cache/banner-fonts first (from a host with Noto installed), then:   ./dev tools/gen-banner
+# Upload the PNG in the repository's Settings, "Social preview" (GitHub has no API for it).
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+fonts=$PWD/.cache/banner-fonts
+[[ -n $(ls "$fonts"/*.ttf 2>/dev/null) ]] || { printf 'gen-banner: no fonts in %s\n' "$fonts"; exit 1; }
+conf=$(mktemp)
+trap 'rm -f "$conf"' EXIT
+printf '<?xml version="1.0"?>\n<fontconfig><dir>%s</dir><include ignore_missing="yes">/etc/fonts/fonts.conf</include><cachedir>%s/cache</cachedir></fontconfig>\n' \
+  "$fonts" "$fonts" >"$conf"
+FONTCONFIG_FILE=$conf rsvg-convert assets/banner.svg -o assets/banner.png
+printf 'gen-banner: assets/banner.png (%s bytes)\n' "$(stat -c %s assets/banner.png)"

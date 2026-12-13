@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The logo's rasters, from assets/logo.svg (owner-approved, 2026-12-13), rendered by librsvg
+# (rsvg-convert). Run in the build container, then commit:   ./dev tools/gen-logo
+#   assets/icons/hicolor/NxN/apps/cartouche.png   the desktop icon sizes (M7 installs them)
+#   crates/app/assets/logo-N.rgba                 the error-state image, compiled in: raw RGBA,
+#                                                 straight alpha, N x N (plan §4.6: no SVG
+#                                                 renderer and no font on the error path)
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+svg=assets/logo.svg
+for n in 16 24 32 48 64 128 256 512; do
+  dir=assets/icons/hicolor/${n}x${n}/apps
+  mkdir -p "$dir"
+  rsvg-convert -w "$n" -h "$n" "$svg" -o "$dir/cartouche.png"
+done
+mkdir -p assets/icons/hicolor/scalable/apps
+cp "$svg" assets/icons/hicolor/scalable/apps/cartouche.svg
+mkdir -p crates/app/assets
+for n in 128 256; do
+  rsvg-convert -w "$n" -h "$n" "$svg" |
+    python3 -I -c '
+import sys, io
+from PIL import Image
+sys.stdout.buffer.write(Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGBA").tobytes())
+' >"crates/app/assets/logo-$n.rgba"
+done
+printf 'gen-logo: icons under assets/icons, error-state rasters under crates/app/assets\n'

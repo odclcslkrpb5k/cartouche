@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Cartouche's logo: a cartouche (the frame that encircles a royal name) holding a sun disc
+       between two hills, a horizon glyph that is also the familiar "picture" symbol.
+       Original artwork for this project, MIT licensed with it. -->
+  <defs>
+    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d63b0"/>
+      <stop offset="1" stop-color="#16376a"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7d67f"/>
+      <stop offset="1" stop-color="#c38a26"/>
+    </linearGradient>
+    <clipPath id="inside">
+      <rect x="68" y="24" width="120" height="180" rx="60"/>
+    </clipPath>
+  </defs>
+  <!-- The frame: a gold loop around a lapis field. -->
+  <rect x="56" y="12" width="144" height="204" rx="72" fill="url(#gold)"/>
+  <rect x="68" y="24" width="120" height="180" rx="60" fill="url(#field)"/>
+  <g clip-path="url(#inside)">
+    <!-- The sun, resting in the notch between the hills. -->
+    <circle cx="128" cy="140" r="24" fill="#ff9f2e"/>
+    <!-- Two hills: the horizon. -->
+    <ellipse cx="94" cy="206" rx="50" ry="48" fill="#3cb5a3"/>
+    <ellipse cx="162" cy="206" rx="50" ry="48" fill="#2e9c8c"/>
+  </g>
+  <!-- The bar across the cartouche's base, joined to the loop. -->
+  <rect x="50" y="206" width="156" height="22" rx="7" fill="url(#gold)"/>
+</svg>
