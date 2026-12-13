@@ -191,15 +191,28 @@ fn find_window(
     pid: u32,
     deadline: Instant,
 ) -> Result<Option<(u32, u32)>, String> {
+    // Every top-level mapped since the viewer started is a candidate until the viewer's window
+    // is found inside one. A frame can be mapped before the window manager has reparented the
+    // client into it, so a candidate that does not hold it yet is asked again, not dropped: once
+    // dropping it made the gate fail now and then ("the viewer's window never appeared").
+    let mut candidates: Vec<u32> = Vec::new();
     while Instant::now() < deadline {
-        if let Some(Event::MapNotify(m)) = conn.poll_for_event().map_err(s)?
-            && m.event == root
-            && !m.override_redirect
-            && let Some(client) = find_client(conn, m.window, pid_atom, pid, 4)?
-        {
-            return Ok(Some((m.window, client)));
+        while let Some(event) = conn.poll_for_event().map_err(s)? {
+            if let Event::MapNotify(m) = event
+                && m.event == root
+                && !m.override_redirect
+                && !candidates.contains(&m.window)
+            {
+                candidates.push(m.window);
+            }
         }
-        std::thread::sleep(Duration::from_micros(200));
+        for &frame in &candidates {
+            // The candidate may have been destroyed meanwhile; that is not an error here.
+            if let Ok(Some(client)) = find_client(conn, frame, pid_atom, pid, 4) {
+                return Ok(Some((frame, client)));
+            }
+        }
+        std::thread::sleep(Duration::from_micros(500));
     }
     Ok(None)
 }
