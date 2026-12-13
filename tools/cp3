@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# CP-3 (docs/plan.md §7): runs crates/cp3's fixtures from the release build and asserts each exit
+# status. Tests cannot show the panic strategy or overflow checks: `cargo test --release` builds
+# tests to unwind whatever the profile says, and a member's [profile] is silently ignored.
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+cargo build --release --locked -p cartouche-cp3 --quiet
+bin=${CARGO_TARGET_DIR:-target}/release/cartouche-cp3
+fail=0
+expect() { # status, mode...
+  local want=$1 got
+  shift
+  set +e
+  "$bin" "$@" >/dev/null 2>&1
+  got=$?
+  set -e
+  if ((got == want)); then
+    printf 'cp3: %-14s exit %d, as required\n' "$1" "$got"
+  else
+    printf 'cp3: %-14s exit %d, wanted %d\n' "$1" "$got" "$want" >&2
+    fail=1
+  fi
+}
+expect 0 contained            # a decoder panic is caught at the worker boundary (panic = unwind)
+expect 101 overflow 200 100   # overflow panics in release (overflow-checks)
+expect 134 double-panic       # a panic while unwinding aborts: residual, recorded in plan §7
+exit "$fail"

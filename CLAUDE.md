@@ -34,3 +34,18 @@ Every fix, control and action item names its rung on the Hierarchy of Defect Con
   Advisories are checked at every gate run, not daily.
 
 Licence: MIT.
+
+## Commands
+
+- `./check`: the gate. It runs every check in the pinned container and stamps the tree when it
+  is clean. The pre-push hook refuses a push whose tree has no stamp.
+- `./dev CMD`: run anything in the pinned container (TC-9).
+- `./dev tools/quick`: the iteration loop. It **formats first**, then runs clippy and the tests.
+  Use it after every Rust edit: hand-written code failed the gate's format step twice in M1.
+- `./dev tools/prove-checks [plant...]`: plants one bug per control in a copy of the tree, and
+  asserts the gate fails at that control's step for that reason. Add a plant with every new
+  control.
+- `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
+  without a deadline.
+- The Claude push guard matches command *text*. A shell command that only mentions the
+  bypass flags is refused too, so edit such text with the Edit tool.

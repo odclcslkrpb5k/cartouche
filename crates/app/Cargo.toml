@@ -1,0 +1,16 @@
+[package]
+name = "cartouche"
+description = "A small, fast, flicker-free image viewer for X11."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-display.workspace = true
+cartouche-format.workspace = true
+cartouche-pipeline.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs a command in the pinned build container (TC-9), as the host user, with the tree at /work.
+#   ./dev cargo test -p cartouche-format
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")"
+image="cartouche-dev:$(cat Dockerfile rust-toolchain.toml | sha256sum | cut -c1-16)"
+
+# A full disk breaks more than the build: every program on the machine shares it (Galley M6).
+min_free_kib=$((5 * 1024 * 1024))
+free_kib=$(df --output=avail -k . | tail -1 | tr -d ' ')
+if ((free_kib < min_free_kib)); then
+  printf 'dev: only %s MiB free here; need 5 GiB. .cache/target and .cache/plants can go.\n' \
+    "$((free_kib / 1024))" >&2
+  exit 1
+fi
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  printf 'dev: building %s\n' "$image" >&2
+  # Quiet, but a failed build is built again with its output shown: a quiet build reports only
+  # which step failed, not why (Jackstay, 2026-10-27).
+  if ! docker build --quiet --tag "$image" . >/dev/null; then
+    printf 'dev: the image did not build; again, with its output:\n' >&2
+    docker build --progress=plain --tag "$image" . >&2
+  fi
+  # Each Dockerfile change makes a new image; the ones it replaces go.
+  docker images --format '{{.Repository}}:{{.Tag}}' cartouche-dev | grep -vxF "$image" |
+    xargs -r docker rmi >/dev/null 2>&1 || true
+fi
+
+tty=()
+if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
+mkdir -p .cache
+# --init: PID 1 is a real init. Without it, xvfb-run as PID 1 waits forever for its X server
+# (Galley M3).
+exec docker run --rm --init "${tty[@]}" \
+  --user "$(id -u):$(id -g)" \
+  --volume "$PWD:/work" \
+  -e HOME=/tmp \
+  -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
+  -e CARTOUCHE_VERSION="${CARTOUCHE_VERSION:-}" \
+  "$image" "$@"

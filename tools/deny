@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# cargo-deny over the whole build graph (docs/plan.md §8, TS-6). cargo-deny 0.20.2 leaves
+# dev-dependencies from outside the workspace out of the graph its licence check reads, and
+# reports "licenses ok" for one under a licence deny.toml does not allow. So it runs on a mirror
+# of the manifests in which dev-dependencies are ordinary dependencies, and fails unless that
+# graph is cargo's whole build graph. Adapted from Jackstay's ./check.
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+mirror=.cache/deny-graph
+rm -rf "$mirror"
+mkdir -p "$mirror"
+git ls-files -z -- Cargo.toml Cargo.lock deny.toml 'crates/*' | xargs -0 cp --parents -t "$mirror"
+for manifest in "$mirror"/crates/*/Cargo.toml; do
+  # shellcheck disable=SC2016 # a literal TOML table name
+  sed -i 's/^\[dev-dependencies\]$/[target.'"'"'cfg(all())'"'"'.dependencies]/' "$manifest"
+done
+expected=$(cargo tree --workspace --locked --target x86_64-unknown-linux-gnu \
+    --edges normal,build,dev --prefix none --format '{p}' \
+  | grep -v '^$' | sed -E 's/^([^ ]+) v([^ ]+).*/\1@\2/' | sort -u)
+seen=$(cargo deny --manifest-path "$mirror/Cargo.toml" --locked list --format human \
+  | sed -E 's/^[^:]*: //' | tr ',' '\n' | sed -E 's/^ +//' | grep -v '^$' | sort -u)
+if [[ "$seen" != "$expected" ]]; then
+  printf 'cargo-deny graph differs from the build graph:\n'
+  diff <(printf '%s\n' "$expected") <(printf '%s\n' "$seen") || true
+  exit 1
+fi
+printf 'cargo-deny graph covers all %s packages of the build graph\n' "$(wc -l <<<"$expected")"
+cargo deny --manifest-path "$mirror/Cargo.toml" --config deny.toml --locked check

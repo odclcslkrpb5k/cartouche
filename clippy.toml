@@ -1,0 +1,12 @@
+# These exempt only #[test] functions and #[cfg(test)] modules (docs/plan.md §7).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# stdout and stderr each go through one sanctioned function, crates/app/src/output.rs, which
+# carries the #[expect]: nothing else can print a path or a value by accident (DP-3).
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "write through crates/app/src/output.rs" },
+    { path = "std::io::stderr", reason = "write through crates/app/src/output.rs" },
+]

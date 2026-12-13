@@ -1,0 +1,11 @@
+[package]
+name = "cartouche-lint-canary"
+description = "One deliberate violation per configured lint; tools/lint-canary checks each fires."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

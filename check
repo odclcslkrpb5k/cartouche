@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# The one gate (TC-5, docs/plan.md §8): every check, judged by its own exit status, stopping at the
+# first failure (SH-11). Outside the build container it re-runs itself inside one.
+#
+# It stamps .cache/gate/<tree> only when the files are exactly what git would commit (nothing
+# unstaged or untracked); .githooks/pre-push refuses to push a tip whose tree has no stamp.
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")"
+if [[ "${CARTOUCHE_DEV_CONTAINER:-}" != 1 ]]; then
+  # Every clone gets the pre-push hook once it has run the gate.
+  git config core.hooksPath .githooks
+  CARTOUCHE_VERSION=$(git rev-parse --short=12 HEAD) exec ./dev ./check "$@"
+fi
+# Build artifacts belong to the tree being checked (TS-8): two copies of the tree sharing a target
+# directory share artifacts, and cargo's mtime freshness can then run a binary from the other.
+export CARGO_TARGET_DIR="$PWD/.cache/target"
+
+step() {
+  printf '\n== %s\n' "$1"
+  shift
+  "$@"
+}
+
+# CD-7: no hidden characters in tracked text: C0 controls but tab, newline and carriage return;
+# DEL; the Unicode bidirectional and zero-width characters that make source read differently
+# from how it compiles; a BOM. Bytes are matched, so a file that is not valid UTF-8 cannot stop
+# the scan partway (Jackstay: a decoding perl died on one and passed everything after it).
+hidden_characters() {
+  # shellcheck disable=SC2016 # perl code, quoted for perl
+  git ls-files -z -- ':!*.png' ':!*.jpg' | xargs -0 -r perl -ne '
+    if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\xE2\x80[\x8B-\x8F\xAA-\xAE]|\xE2\x81[\xA0-\xA4\xA6-\xA9]|\xEF\xBB\xBF/) {
+      printf "%s:%d: hidden character\n", $ARGV, $.;
+      $bad = 1;
+    }
+    close ARGV if eof;
+    END { $? ||= $bad ? 1 : 0 }'
+}
+
+# SH-14: every tracked shell script, found by its #! line.
+shell_scripts() {
+  local scripts=() f
+  while IFS= read -r -d '' f; do
+    if head -n1 -- "$f" | grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh'; then
+      scripts+=("$f")
+    fi
+  done < <(git ls-files -z -- ':!*.png' ':!*.jpg')
+  ((${#scripts[@]} > 0)) || { printf 'no shell scripts found\n'; return 1; }
+  printf '%s shell scripts\n' "${#scripts[@]}"
+  shellcheck -- "${scripts[@]}"
+}
+
+# -D warnings does not cover clippy's own configuration warnings, nor cargo's warning that a
+# member's [profile] is ignored, so any warning in the output fails the step.
+clippy() {
+  local log=.cache/clippy.log
+  cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --locked \
+    -- -D warnings 2>&1 | tee "$log"
+  if grep -q '^warning' "$log"; then
+    printf 'clippy printed warnings (see above)\n'
+    return 1
+  fi
+}
+
+tests() {
+  cargo nextest run --locked --no-fail-fast
+  tools/check-test-floor
+}
+
+release_build() {
+  cargo build --release --locked -p cartouche
+  local version
+  version=$("$CARGO_TARGET_DIR/release/cartouche" --version)
+  printf '%s\n' "$version"
+  if [[ -n "${CARTOUCHE_VERSION:-}" && "$version" != "cartouche $CARTOUCHE_VERSION" ]]; then
+    printf 'the release build says "%s", not the commit %s\n' "$version" "$CARTOUCHE_VERSION"
+    return 1
+  fi
+}
+
+committable_tree() {
+  git diff --quiet && [[ -z "$(git ls-files --others --exclude-standard)" ]] && git write-tree
+}
+tree=$(committable_tree || true)
+
+step "structure" tools/check-structure
+step "hidden characters" hidden_characters
+step "shell scripts (shellcheck)" shell_scripts
+step "push guard" .claude/hooks/test-guard-push
+step "wait guard" .claude/hooks/test-guard-wait
+step "format" cargo fmt --all --check
+step "clippy" clippy
+step "lint canary" tools/lint-canary
+step "dependencies (cargo-deny, whole graph)" tools/deny
+step "third-party notices" tools/third-party --check
+step "tests" tests
+step "release build" release_build
+step "panic and overflow behaviour (CP-3)" tools/cp3
+printf '\n== all checks passed\n'
+if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then
+  mkdir -p .cache/gate
+  touch ".cache/gate/$tree"
+  printf 'stamped tree %s\n' "$tree"
+fi

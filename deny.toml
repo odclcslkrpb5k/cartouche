@@ -1,0 +1,49 @@
+# cargo-deny 0.20 (docs/plan.md §7, §8). tools/deny runs it on a mirror of the manifests in which
+# dev-dependencies are ordinary ones, because cargo-deny 0.20.2 leaves external dev-dependencies
+# out of its licence graph; and it fails unless that graph is cargo's whole build graph (TS-6).
+
+[graph]
+all-features = false
+# Linux x86_64 only: crates other platforms would pull in are not part of what ships.
+targets = ["x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Vulnerabilities, unsound crates and yanked versions fail the gate. Unmaintained notices fail
+# for our direct dependencies only.
+unmaintained = "workspace"
+yanked = "deny"
+# A waiver names the advisory, the date it expires (at most 90 days ahead) and why
+# (TC-10); tools/check-structure refuses one past its date.
+ignore = []
+
+[licenses]
+# Compatible with Cartouche's MIT licence. A licence not listed fails until it is reviewed.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "ISC",
+]
+confidence-threshold = 0.93
+# The allow-list is a reviewed set, not an inventory.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Our own crates are unpublished (publish = false); their licence is the workspace's.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    { crate = "anyhow", reason = "errors are typed enums in our own words (docs/plan.md §7)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

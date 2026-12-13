@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Proves each gate control still bites (TS-5 for checkers, CP-3): plants one bug per control in a
+# copy of the tree and asserts that ./check fails, at that control's step, for that reason.
+#   ./dev tools/prove-checks [--shard K/N] [plant-name...]
+#
+# One copy serves every plant in turn: before each, only files that differ from the tree are
+# rewritten (and whatever a plant added is removed), so cargo rebuilds only what changed. The copy
+# and its build cache stay under .cache/plants (TS-8: never a target directory shared with
+# another tree). Framework adapted from Jackstay's tools/prove-checks.
+# shellcheck disable=SC2329 # each plant_* function is called by name, below
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")/.."
+root=$PWD
+work=.cache/plants
+
+# --- structure -----------------------------------------------------------------------------
+# Necessary unsafe, not an empty block: an empty `unsafe {}` fails through unused_unsafe whether
+# or not the policy holds, so it proves nothing (Rust appendix).
+plant_unsafe_call() {
+  printf '\n/// # Safety\n/// None.\npub unsafe fn raw() {}\npub fn planted() {\n    // SAFETY: none needed.\n    unsafe { raw() }\n}\n' \
+    >> crates/pipeline/src/plan.rs
+}
+plant_unsafe_exception() {
+  printf '\n#[expect(unsafe_code, reason = "planted")]\npub fn planted() {}\n' >> crates/app/src/args.rs
+}
+plant_no_panic_block_weakened() {
+  sed -i '/^    clippy::arithmetic_side_effects,$/d' crates/pipeline/src/lib.rs
+}
+plant_crate_without_workspace_lints() {
+  mkdir -p crates/planted/src
+  printf '[package]\nname = "planted"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n' \
+    > crates/planted/Cargo.toml
+  printf 'pub fn planted() {}\n' > crates/planted/src/lib.rs
+}
+plant_member_profile() {
+  printf '\n[profile.release]\noverflow-checks = false\n' >> crates/app/Cargo.toml
+}
+plant_inexact_pin() {
+  sed -i 's/^proptest = { version = "=1.12.0"/proptest = { version = "1.12.0"/' Cargo.toml
+}
+plant_member_own_version() {
+  sed -i 's/^proptest.workspace = true$/proptest = "1"/' crates/format/Cargo.toml
+}
+# The structure step runs before the compiler, so the missing dependency never matters.
+plant_x11rb_outside_display() {
+  printf '\npub fn planted() -> u32 {\n    x11rb::NONE\n}\n' >> crates/app/src/args.rs
+}
+plant_expired_waiver() {
+  sed -i 's/^ignore = \[\]$/ignore = [\n    { id = "RUSTSEC-2020-0071", reason = "expires 2020-01-01: planted" },\n]/' deny.toml
+}
+# rustix contains unsafe; linking it into the binary must wait for a review in
+# docs/dependencies.md. It is already in the lockfile (crates/cp3), so --locked holds.
+plant_unreviewed_shipped_dependency() {
+  sed -i 's/^cartouche-pipeline.workspace = true$/cartouche-pipeline.workspace = true\nrustix.workspace = true/' \
+    crates/app/Cargo.toml
+  cargo update --workspace --quiet
+}
+plant_lockfile_drift() {
+  sed -i 's/^proptest = { version = "=1.12.0"/proptest = { version = "=1.11.0"/' Cargo.toml
+}
+
+# --- text and scripts ----------------------------------------------------------------------
+plant_hidden_character() {
+  printf '\n// planted\xe2\x80\x8b here\n' >> crates/format/src/lib.rs
+}
+# Behind a file that is not valid UTF-8 and is scanned first (Jackstay: a decoding scanner died
+# there, unseen, and passed everything after it).
+plant_hidden_character_after_latin1() {
+  printf 'caf\xe9\n' > aaa-latin1.txt
+  plant_hidden_character
+}
+plant_unquoted_shell_variable() {
+  printf '\nplanted() { ls %s1; }\n' '$' >> tools/wait-for
+}
+# The hook's bypass pattern made to match nothing; the script stays shellcheck-clean.
+plant_push_guard_allows_no_verify() {
+  sed -i "s/^no_verify=.*/no_verify='^planted-never-matches\$'/" .claude/hooks/guard-push
+}
+
+# --- format and lints ----------------------------------------------------------------------
+plant_unformatted() {
+  printf '\npub fn   planted( ) {}\n' >> crates/format/src/lib.rs
+}
+plant_indexing_in_pipeline() {
+  printf '\n#[must_use]\npub fn planted(v: &[u32]) -> u32 {\n    v[0]\n}\n' >> crates/pipeline/src/plan.rs
+}
+# Two unbounded operands: clippy knows `u32::from(byte) + 1` cannot overflow and lets it pass.
+plant_arithmetic_in_pipeline() {
+  printf '\n#[must_use]\npub fn planted(a: u32, b: u32) -> u32 {\n    a + b\n}\n' >> crates/pipeline/src/plan.rs
+}
+plant_unwrap_in_format() {
+  printf '\n#[must_use]\npub fn planted(v: Option<u32>) -> u32 {\n    v.unwrap()\n}\n' >> crates/format/src/size.rs
+}
+plant_dbg_in_test() {
+  printf '\n#[test]\nfn planted() {\n    dbg!(1);\n}\n' >> crates/format/tests/orientation_props.rs
+}
+plant_println_in_app() {
+  sed -i 's/^fn main() -> ExitCode {$/fn main() -> ExitCode {\n    println!("planted");/' crates/app/src/main.rs
+}
+plant_stdout_outside_output() {
+  printf '\n#[expect(dead_code, reason = "planted")]\nfn planted() -> std::io::Stdout {\n    std::io::stdout()\n}\n' \
+    >> crates/app/src/args.rs
+}
+plant_misspelled_lint() {
+  sed -i 's/^dbg_macro = "deny"$/dbg_macroo = "deny"/' Cargo.toml
+}
+plant_lint_without_canary() {
+  sed -i 's/^dbg_macro = "deny"$/dbg_macro = "deny"\nexit = "deny"/' Cargo.toml
+}
+plant_lint_group_without_priority() {
+  sed -i 's/^pedantic = { level = "deny", priority = -1 }$/pedantic = "deny"/' Cargo.toml
+}
+
+# --- dependencies --------------------------------------------------------------------------
+# option-ext is MPL-2.0, not allowed. A plain `cargo deny check licenses` passes it as a
+# dev-dependency (exit 0, cargo-deny 0.20.2); the whole-graph check must refuse it.
+plant_disallowed_license_in_dev_dependency() {
+  sed -i 's/^proptest = { version = "=1.12.0", default-features = false, features = \["std"\] }$/&\noption-ext = "=0.2.0"/' Cargo.toml
+  sed -i 's/^proptest.workspace = true$/proptest.workspace = true\noption-ext.workspace = true/' crates/format/Cargo.toml
+  cargo generate-lockfile --quiet
+}
+# time 0.1.45 carries RUSTSEC-2020-0071.
+plant_advisory_in_dev_dependency() {
+  sed -i 's/^proptest = { version = "=1.12.0", default-features = false, features = \["std"\] }$/&\ntime = "=0.1.45"/' Cargo.toml
+  sed -i 's/^proptest.workspace = true$/proptest.workspace = true\ntime.workspace = true/' crates/format/Cargo.toml
+  cargo generate-lockfile --quiet
+}
+plant_stale_third_party_notices() {
+  sed -i 's/^# Third-party notices$/# Third party notices/' THIRD-PARTY-NOTICES.md
+}
+
+# --- tests and release behaviour -----------------------------------------------------------
+plant_failing_test() {
+  printf '\n#[test]\nfn planted() {\n    assert_eq!(1, 2);\n}\n' >> crates/format/tests/orientation_props.rs
+}
+plant_deleted_test() {
+  perl -0777 -i -pe 's/    #\[test\]\n    fn pixels_of_the_largest_size_fit\(\) \{.*?\n    \}\n//s' crates/format/src/size.rs
+  cargo fmt --all
+}
+plant_overflow_checks_off() {
+  sed -i 's/^overflow-checks = true$/overflow-checks = false/' Cargo.toml
+}
+plant_panic_abort() {
+  sed -i 's/^panic = "unwind"$/panic = "abort"/' Cargo.toml
+}
+
+# name | the gate step it must fail at | an extended regex its log must match, so a plant that
+# fails for another reason (no network, an unrelated advisory) is not counted as proof
+plants=(
+  "unsafe_call|structure|unsafe outside the allowed files"
+  "unsafe_exception|structure|expected 0 unsafe_code exception"
+  "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"
+  "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
+  "member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest"
+  "inexact_pin|structure|not an exact pin: proptest"
+  "member_own_version|structure|crates/format/Cargo.toml: dependency not inherited"
+  "x11rb_outside_display|structure|x11rb used outside crates/display"
+  "expired_waiver|structure|waiver expired"
+  "unreviewed_shipped_dependency|structure|reviewed-unsafe\) differs"
+  "lockfile_drift|structure|cannot update the lock file .* because --locked was passed"
+  "hidden_character|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character"
+  "hidden_character_after_latin1|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character"
+  "unquoted_shell_variable|shell scripts (shellcheck)|SC2086"
+  "push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify"
+  "unformatted|format|^Diff in .*/crates/format/src/lib.rs"
+  "indexing_in_pipeline|clippy|indexing may panic"
+  "arithmetic_in_pipeline|clippy|arithmetic operation that can potentially result in unexpected side-effects"
+  "unwrap_in_format|clippy|used .unwrap\(\). on an .Option. value"
+  "dbg_in_test|clippy|the .dbg!. macro is intended as a debugging tool"
+  "println_in_app|clippy|use of .println!."
+  "stdout_outside_output|clippy|use of a disallowed method .std::io::stdout."
+  "misspelled_lint|clippy|unknown lint: .clippy::dbg_macroo."
+  "lint_without_canary|lint canary|configured lints \(<\) and canary markers \(>\) differ"
+  "lint_group_without_priority|lint canary|lint groups need a negative priority"
+  "disallowed_license_in_dev_dependency|dependencies (cargo-deny, whole graph)|MPL-2.0"
+  "advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071"
+  "stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date"
+  "failing_test|tests|planted"
+  "deleted_test|tests|cartouche-format has 8 tests, floor is 9"
+  "overflow_checks_off|panic and overflow behaviour (CP-3)|overflow +exit 44, wanted 101"
+  "panic_abort|panic and overflow behaviour (CP-3)|contained +exit 134, wanted 0"
+)
+
+shard=""
+if [[ "${1:-}" == --shard ]]; then
+  shard=${2:?--shard needs K/N}
+  shift 2
+  if ! [[ "$shard" =~ ^([0-9]+)/([0-9]+)$ ]] ||
+    ((BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    printf 'bad shard: %s\n' "$shard"
+    exit 2
+  fi
+fi
+selected=("$@")
+in_shard() {
+  [[ -z "$shard" ]] && return 0
+  local k=${shard%/*} n=${shard#*/}
+  (($1 % n == k - 1))
+}
+
+copy="$work/tree"
+# Makes the copy hold exactly the tree's tracked files, as a repository with all of them staged.
+# A file is rewritten only if it differs, so it keeps its time otherwise and cargo sees no change.
+sync_copy() {
+  local f
+  local -A tracked=()
+  mkdir -p "$copy"
+  [[ -d "$copy/.git" ]] || git -C "$copy" init --quiet
+  git -C "$copy" clean -fdq
+  while IFS= read -r -d '' f; do
+    tracked[$f]=1
+    if ! cmp -s -- "$f" "$copy/$f"; then
+      mkdir -p -- "$copy/$(dirname -- "$f")"
+      cp -- "$f" "$copy/$f"
+    fi
+  done < <(git ls-files -z)
+  while IFS= read -r -d '' f; do
+    [[ -n "${tracked[$f]:-}" ]] || rm -f -- "$copy/$f"
+  done < <(git -C "$copy" ls-files -z)
+  find "$copy" -mindepth 1 \( -path "$copy/.git" -o -path "$copy/.cache" \) -prune \
+    -o -type d -empty -print0 | xargs -0 -r rmdir -p --ignore-fail-on-non-empty 2>/dev/null || true
+  git -C "$copy" add --all
+}
+is_selected() {
+  local s
+  ((${#selected[@]} == 0)) && return 0
+  for s in "${selected[@]}"; do [[ "$s" == "$1" ]] && return 0; done
+  return 1
+}
+for s in "${selected[@]}"; do
+  known=0
+  for entry in "${plants[@]}"; do [[ "${entry%%|*}" == "$s" ]] && known=1; done
+  if ((!known)); then printf 'unknown plant: %s\n' "$s"; exit 2; fi
+done
+
+failures=0
+ran=0
+index=-1
+for entry in "${plants[@]}"; do
+  index=$((index + 1))
+  name=${entry%%|*}
+  rest=${entry#*|}
+  want=${rest%%|*}
+  reason=${rest#*|}
+  if ! is_selected "$name" || ! in_shard "$index"; then continue; fi
+  ran=$((ran + 1))
+  log="$work/$name.log"
+  sync_copy
+  (cd "$copy" && "plant_$name")
+  git -C "$copy" add --all
+  set +e
+  (cd "$copy" && ./check) >"$log" 2>&1
+  status=$?
+  set -e
+  got=$(grep '^== ' "$log" | tail -1 | sed 's/^== //' || true)
+  if ((status != 0)) && [[ "$got" == "$want" ]] && grep -Eq "$reason" "$log"; then
+    printf 'ok    %-38s exit %d at "%s"\n' "$name" "$status" "$got"
+  else
+    printf 'FAIL  %-38s exit %d at "%s", wanted a failure at "%s" matching /%s/ (log: %s)\n' \
+      "$name" "$status" "$got" "$want" "$reason" "$log"
+    grep -E 'panicked at|FAILED|^error|structure:' "$log" | head -12 | sed 's/^/      /' || true
+    failures=1
+  fi
+done
+cd "$root"
+sync_copy
+if ((ran == 0)); then printf 'no plants ran\n'; exit 2; fi
+exit "$failures"

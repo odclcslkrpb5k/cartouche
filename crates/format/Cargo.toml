@@ -1,0 +1,14 @@
+[package]
+name = "cartouche-format"
+description = "Types shared by every image format and the pipeline: sizes, orientation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

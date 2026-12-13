@@ -1,0 +1,88 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The lint canary fails to compile by design; only tools/lint-canary builds it.
+default-members = [
+    "crates/app",
+    "crates/cp3",
+    "crates/display",
+    "crates/format",
+    "crates/pipeline",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/odclcslkrpb5k/cartouche"
+publish = false
+
+# Every requirement is an exact `=` pin (TC-3); tools/check-structure refuses any other.
+[workspace.dependencies]
+cartouche-display = { path = "crates/display" }
+cartouche-format = { path = "crates/format" }
+cartouche-pipeline = { path = "crates/pipeline" }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+# CP-3 fixture only (crates/cp3): marks the deliberate abort non-dumpable.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "process"] }
+
+# The paranoid Rust rules (docs/plan.md §7). Every member opts in with `[lints] workspace = true`
+# (tools/check-structure enforces it); crates/lint-canary proves each lint below still fires.
+# Exceptions are `#[expect(lint, reason = "...")]`, never `#[allow]`.
+[workspace.lints.rust]
+# Clippy appends `-D warnings` after these flags, which leaves an unknown lint a warning that
+# passes. Denying it here, first, makes a misspelled or renamed lint fail the build.
+unknown_lints = { level = "deny", priority = -100 }
+rust_2018_idioms = { level = "deny", priority = -1 }
+# deny, not forbid: an `#[expect]` cannot override a forbid (E0453). The one exception, the SHM
+# mapping in crates/display (from M1b), is counted by tools/check-structure.
+unsafe_code = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "deny"
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+# Panics and placeholders.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+panic_in_result_fn = "deny"
+unwrap_in_result = "deny"
+# Indexing and slicing that can panic; byte slicing of strings.
+indexing_slicing = "deny"
+string_slice = "deny"
+# Lossy conversions (pixel and geometry casts are coercions, BD-2): `as` only under an expect.
+as_conversions = "deny"
+# Matches and results that hide cases.
+wildcard_enum_match_arm = "deny"
+let_underscore_must_use = "deny"
+map_err_ignore = "deny"
+# Lint exceptions must be `#[expect]` with a reason (LN-8).
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# Debugging leftovers and stray output; stderr has one sanctioned path (DP-3).
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+disallowed_methods = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+# unwind: a decoder panic fails one image at the worker boundary (docs/plan.md §7, ER-5).
+panic = "unwind"
+# A wrong number becomes a panic that can be contained, in dependencies too (ER-7). Only the
+# root manifest's profile counts; tools/check-structure fails on cargo's warning otherwise.
+overflow-checks = true
+strip = "symbols"
+
+# For perf: the release build with line tables and symbols.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"

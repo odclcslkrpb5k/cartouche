@@ -710,7 +710,21 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
      profile, with ICC and the §4.3 order;
   6. an entropy-decoder spike against djpeg at 1/4;
   7. zune against jpeg-decoder on real progressive files.
-- **M1: scaffold and gate.** Delete `spikes/` behind a tag. Workspace, lints, canary, Dockerfile,
+- **M1a: scaffold and gate.** *Done 2026-12-12:*
+  - `spikes/` deleted behind the tag `m0-spike`.
+  - The workspace: `format` (`Size`; `Orientation`, the 8-element view and EXIF group with
+    property tests), `pipeline` (the integer size planner with the configurable floor, and the
+    `contain` worker boundary), `display` (pixel layout derived from the visual), `app`
+    (arguments and sanctioned output), `cp3` and `lint-canary`.
+  - The pinned Dockerfile, `./check` (13 steps), the structural checks, whole-graph cargo-deny,
+    third-party notices, test floors, and CP-3 (exit 0, 101 and 134 as required; the deliberate
+    abort is made non-dumpable so the host's systemd-coredump keeps nothing).
+  - The pre-push stamp hook, and Galley's push and wait guards.
+  - `tools/prove-checks`: 32 plants, each caught at its own step for its stated reason.
+- **M1b: the flicker gate.** The xfwm4/Composite/RECORD spike under Xvfb, a minimal window
+  showing a generated frame on the §4.1 startup path, then the protocol oracle and pixel probe
+  in the gate.
+- **M1 (as planned): scaffold and gate.** Delete `spikes/` behind a tag. Workspace, lints, canary, Dockerfile,
   `./check`, `prove-checks`, cargo-deny, structural checks, CP-3. The xfwm4/Composite/RECORD
   spike under Xvfb, then the protocol oracle and pixel probe in the gate.
 - **M2: open one image.** `format`, `metadata`, the registry, JPEG and PNG with conformance and

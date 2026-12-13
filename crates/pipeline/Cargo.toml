@@ -1,0 +1,17 @@
+[package]
+name = "cartouche-pipeline"
+description = "Plans, decodes and renders frames; never sees X (docs/plan.md §3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

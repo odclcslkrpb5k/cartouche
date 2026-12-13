@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The iteration loop: formats the tree (writes), then clippy and the tests, with the gate's own
+# commands. Formatting first removes "the gate failed at format" as a recurring step: it was
+# hit twice in M1 by hand-written code. ./check still runs the read-only `--check`.
+#   ./dev tools/quick
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/.cache/target"
+cargo fmt --all
+cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --locked -- -D warnings
+cargo nextest run --locked --no-fail-fast
