@@ -179,6 +179,7 @@ pub(crate) fn encode_params(p: &JobParams) -> Vec<u8> {
         }
     }
     out.push(u8::try_from(p.view.exif()).unwrap_or(1));
+    out.push(u8::from(p.fast));
     out
 }
 
@@ -198,7 +199,12 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
         _ => return None,
     };
     let view = Orientation::from_exif(u16::from(r.u8()?))?;
-    r.end(JobParams { plan, layout, margin, transparency, view })
+    let fast = match r.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    r.end(JobParams { plan, layout, margin, transparency, view, fast })
 }
 
 pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
@@ -208,6 +214,7 @@ pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
     for m in o.micros {
         put_u32(&mut out, m);
     }
+    out.push(u8::from(o.soft));
     out
 }
 
@@ -219,7 +226,12 @@ pub(crate) fn decode_outcome(b: &[u8]) -> Option<Outcome> {
     for m in &mut micros {
         *m = r.u32()?;
     }
-    r.end(Outcome { failed, note, micros })
+    let soft = match r.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    r.end(Outcome { failed, note, micros, soft })
 }
 
 // --- the transport ---------------------------------------------------------------------------
@@ -563,6 +575,7 @@ mod tests {
             margin: [1, 2, 3],
             transparency,
             view: cartouche_format::Orientation::Rotate90,
+            fast: false,
         }
     }
 
@@ -592,6 +605,7 @@ mod tests {
                 failed: Some("bad".into()),
                 note: Some("n".into()),
                 micros: [1, 2, 3, u32::MAX],
+                soft: true,
             },
         ] {
             assert_eq!(decode_outcome(&encode_outcome(&o)), Some(o));
@@ -698,6 +712,34 @@ mod tests {
             let b = usize::try_from((ty * turned_size.width() + tx) * 4).unwrap();
             assert_eq!(upright[a..a + 3], turned[b..b + 3], "pixel {x},{y}");
         }
+    }
+
+    #[test]
+    fn a_drag_step_draws_soft_from_the_cache_and_the_next_render_sharpens() {
+        // A JPEG first drawn tiny (decoded at 1/8), then at full size: a fast render (a drag
+        // step) reuses the small raster and says so; a normal one decodes again (owner, §11).
+        let jpeg = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/jpeg/baseline-444.jpg");
+        let mut h = in_process(crate::decode::Source::File(jpeg));
+        let Ok(Probed::Image { shown }) = h.probed() else { panic!("the fixture probes") };
+        let render = |h: Helper, window: Size, fast: bool| {
+            let mut p = params(Transparency::Checker);
+            (p.view, p.fast) = (Orientation::Identity, fast);
+            p.plan = Plan { window, image: window };
+            let len = usize::try_from(window.pixels() * 4).unwrap();
+            let (frame, _fd) = FrameMemory::new(len).unwrap();
+            let (outcome, h) = h.render(&p, &frame).unwrap();
+            assert_eq!(outcome.failed, None);
+            (outcome, h)
+        };
+        let tiny = Size::new(shown.width().div_ceil(8), shown.height().div_ceil(8)).unwrap();
+        let (first, h) = render(h, tiny, false);
+        assert!(first.micros[0] > 0 && !first.soft);
+        let (drag, h) = render(h, shown, true);
+        assert!(drag.soft, "drawn from a raster smaller than the target");
+        assert_eq!(drag.micros[0], 0, "no decode during a drag step");
+        let (settled, _h) = render(h, shown, false);
+        assert!(!settled.soft && settled.micros[0] > 0, "the next render decodes, sharp");
     }
 
     #[test]

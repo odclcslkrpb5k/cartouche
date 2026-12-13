@@ -69,7 +69,7 @@ half = { version = "=2.4.1", default-features = false, features = ["std"] }
 fast_image_resize = { version = "=6.2.0", default-features = false, features = ["std"] }
 moxcms = { version = "=0.9.3" }
 # The X protocol in pure Rust: no Xlib, no dlopen (docs/plan.md §2). Only crates/display.
-x11rb = { version = "=0.14.0", default-features = false, features = ["shm"] }
+x11rb = { version = "=0.14.0", default-features = false, features = ["shm", "sync"] }
 # crates/display: memfd and mmap for the shared frame; crates/cp3: the non-dumpable abort.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "process"] }
 

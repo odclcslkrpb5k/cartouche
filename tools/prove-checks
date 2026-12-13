@@ -254,6 +254,18 @@ plant_view_never_presented() {
   sed -i 's/^        display.present(shown, frame)?;$/        drop(frame);/' crates/app/src/view.rs
 }
 
+# M4b: newly exposed area during a resize is not the margin colour (it must be, plan §4.2).
+plant_resize_exposes_wrong_colour() {
+  sed -i 's/^        let pixel = u32::from_le_bytes(self.layout.encode(r, g, b));$/        let pixel = u32::from_le_bytes(self.layout.encode(r, g, b)) | 0x00ff_00ff;/' \
+    crates/display/src/x11.rs
+}
+
+# M4b: a resize is ignored; the old frame stays at the old size.
+plant_resize_ignored() {
+  sed -i '/^                Some(UiEvent::Resized(_)) => {$/,/^                }$/ s/^                    soft = self.reshow(display, shown, decoder, self.view, true)?;$/                    soft = false;/' \
+    crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -396,6 +408,8 @@ plants=(
   "error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits"
   "rotate_wrong_way|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
   "view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the key was never shown"
+  "resize_exposes_wrong_colour|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
+  "resize_ignored|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
   "failing_test|tests|planted"

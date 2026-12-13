@@ -16,10 +16,11 @@ use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
 use x11rb::protocol::Event;
 use x11rb::protocol::shm::{self, ConnectionExt as _};
+use x11rb::protocol::sync::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
-    ConnectionExt as _, CreateWindowAux, EventMask, Gravity, ImageOrder, Keycode, Keysym, PropMode,
-    WindowClass,
+    ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, ExposeEvent, Gravity, ImageOrder,
+    Keycode, Keysym, PropMode, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -38,12 +39,18 @@ x11rb::atom_manager! {
         _NET_WM_BYPASS_COMPOSITOR,
         _NET_FRAME_EXTENTS,
         _NET_REQUEST_FRAME_EXTENTS,
+        _NET_WM_SYNC_REQUEST,
+        _NET_WM_SYNC_REQUEST_COUNTER,
     }
 }
 
 /// How long to wait for the window manager to answer `_NET_REQUEST_FRAME_EXTENTS` (M0b: it
 /// answers in 0.8-1.0 ms on this host).
 const EXTENTS_DEADLINE: Duration = Duration::from_millis(100);
+
+/// How long the connection must be quiet before a sync request with no resize after it is
+/// answered anyway.
+const SYNC_QUIET: Duration = Duration::from_millis(30);
 
 /// Decorations assumed when the window manager advertises `_NET_REQUEST_FRAME_EXTENTS` but does
 /// not answer in time. They err large: a window planned a little small still fits the work area,
@@ -146,6 +153,9 @@ pub struct Extents {
 pub enum UiEvent {
     /// The window manager's close (`WM_DELETE_WINDOW`).
     Close,
+    /// The window's size changed (the latest of a burst); the frame on screen stays, centred,
+    /// until the next present.
+    Resized(Size),
     /// A key, as its keysym with Shift and Lock applied (ICCCM's selection: `R` with Shift, `r`
     /// without), and whether Ctrl was held. The app decides what each means (docs/plan.md §4.5).
     Key { keysym: u32, ctrl: bool },
@@ -167,6 +177,15 @@ pub struct Display {
     /// Batches of replies waited for before the window is mapped (a gated counter, plan §1).
     round_trips: u32,
     keymap: Option<Keymap>,
+    has_sync: bool,
+    /// The `_NET_WM_SYNC_REQUEST` counter, advertised at window creation (plan §4.2).
+    sync_counter: Option<u32>,
+    /// A sync request's value, to set once the frame for the resize it announced is drawn.
+    pending_sync: Option<sync::Int64>,
+    /// Events read ahead while coalescing resizes, handed out next.
+    queued: std::collections::VecDeque<Event>,
+    /// The graphics context frames are copied with, once the window exists.
+    gc: Option<u32>,
 }
 
 /// A window that exists, unmapped, and knows its decorations.
@@ -194,8 +213,11 @@ pub struct Shown {
     size: Size,
     /// The presented frame: kept alive while the server may read it (Expose repaints).
     presented: Option<FrameMemory>,
-    /// A frame being rendered for the next present: its pixmap and segment.
-    staged: Option<(u32, u32)>,
+    /// A frame being rendered for the next present: its pixmap, segment and size.
+    staged: Option<(u32, u32, Size)>,
+    /// The size of the frame on screen: it differs from `size` after a resize, until the next
+    /// present, and is drawn centred meanwhile (bit gravity Center, plan §4.2).
+    drawn: Size,
 }
 
 impl Shown {
@@ -246,6 +268,8 @@ impl Display {
 
         // Batch 1: atoms, the compositor's selection name, MIT-SHM's presence.
         conn.prefetch_extension_information(shm::X11_EXTENSION_NAME)?;
+        // Asked for in the same batch, so the sync counter costs no round trip of its own.
+        conn.prefetch_extension_information(sync::X11_EXTENSION_NAME)?;
         let atoms_cookie = Atoms::new(&conn)?;
         let cm_name = format!("_NET_WM_CM_S{screen_num}");
         let cm_cookie = conn.intern_atom(false, cm_name.as_bytes())?;
@@ -269,6 +293,7 @@ impl Display {
         let desktop = desktop.reply()?.value32().and_then(|mut v| v.next()).unwrap_or(0);
         let area: Vec<u32> = area.reply()?.value32().map(Iterator::collect).unwrap_or_default();
         let work_area = work_area_of(&area, desktop, screen_size);
+        let has_sync = conn.extension_information(sync::X11_EXTENSION_NAME)?.is_some();
 
         Ok(Self {
             conn,
@@ -282,6 +307,11 @@ impl Display {
             work_area,
             round_trips: 2,
             keymap: None,
+            has_sync,
+            sync_counter: None,
+            pending_sync: None,
+            queued: std::collections::VecDeque::new(),
+            gc: None,
         })
     }
 
@@ -332,6 +362,22 @@ impl Display {
         )?;
         let a = self.atoms;
         self.set_title(window, title)?;
+        // The sync counter (plan §4.2): xfwm4 paces its interactive resize by it. Created here,
+        // before map, so the window manager sees it when it manages the window.
+        let mut protocols = vec![a.WM_DELETE_WINDOW];
+        if self.has_sync {
+            let counter = self.conn.generate_id()?;
+            self.conn.sync_create_counter(counter, sync::Int64 { hi: 0, lo: 0 })?;
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                window,
+                a._NET_WM_SYNC_REQUEST_COUNTER,
+                AtomEnum::CARDINAL,
+                &[counter],
+            )?;
+            protocols.push(a._NET_WM_SYNC_REQUEST);
+            self.sync_counter = Some(counter);
+        }
         self.conn.change_property8(
             PropMode::REPLACE,
             window,
@@ -344,7 +390,7 @@ impl Display {
             window,
             a.WM_PROTOCOLS,
             AtomEnum::ATOM,
-            &[a.WM_DELETE_WINDOW],
+            &protocols,
         )?;
         self.conn.change_property32(
             PropMode::REPLACE,
@@ -506,7 +552,10 @@ impl Display {
             self.conn.map_window(window)?;
         }
         self.conn.flush()?;
-        Ok((Shown { window, pixmap, segment, size, presented: None, staged: None }, memory))
+        Ok((
+            Shown { window, pixmap, segment, size, presented: None, staged: None, drawn: size },
+            memory,
+        ))
     }
 
     /// Puts the first frame on screen: its pixmap becomes the window's background, so the
@@ -519,6 +568,7 @@ impl Display {
         &mut self,
         shown: &mut Shown,
         frame: FrameMemory,
+        margin: [u8; 3],
     ) -> Result<(), DisplayError> {
         let expected = usize::try_from(shown.size.pixels()).unwrap_or(usize::MAX).saturating_mul(4);
         if frame.len() != expected {
@@ -532,6 +582,17 @@ impl Display {
         } else {
             self.conn.map_window(shown.window)?;
         }
+        // From now on the background is the margin colour, and later frames are copied in: a
+        // resize then fills new area with that colour (bit gravity Center keeps the old picture
+        // centred), never a tiled copy of the image (plan §4.2). The window keeps its pixels;
+        // Expose repaints copy them from the retained pixmap (a repaint, not a present).
+        let [r, g, b] = margin;
+        let pixel = u32::from_le_bytes(self.layout.encode(r, g, b));
+        let colour = ChangeWindowAttributesAux::new().background_pixel(pixel);
+        self.conn.change_window_attributes(shown.window, &colour)?;
+        let gc = self.conn.generate_id()?;
+        self.conn.create_gc(gc, shown.window, &CreateGCAux::new().graphics_exposures(0))?;
+        self.gc = Some(gc);
         self.conn.flush()?;
         shown.presented = Some(frame);
         Ok(())
@@ -545,7 +606,7 @@ impl Display {
     /// # Errors
     /// The shared segment cannot be made or attached, or the connection fails.
     pub fn stage(&mut self, shown: &mut Shown) -> Result<FrameMemory, DisplayError> {
-        if let Some((pixmap, segment)) = shown.staged.take() {
+        if let Some((pixmap, segment, _)) = shown.staged.take() {
             self.conn.free_pixmap(pixmap)?;
             self.conn.shm_detach(segment)?;
         }
@@ -563,32 +624,35 @@ impl Display {
             u16::try_from(size.height()).map_err(|_e| DisplayError::BadSetup)?,
         );
         self.conn.shm_create_pixmap(pixmap, shown.window, w16, h16, self.depth, segment, 0)?;
-        shown.staged = Some((pixmap, segment));
+        shown.staged = Some((pixmap, segment, size));
         Ok(memory)
     }
 
-    /// Shows a frame made by [`Display::stage`], whole: it becomes the window's background and
-    /// is painted in one `ClearArea`, then the frame it replaces is released. The caller sets
-    /// any new title first, so a picture never shows under a title about to change.
+    /// Shows a frame made by [`Display::stage`], whole, in one `CopyArea`, then releases the
+    /// frame it replaces and answers a pending sync request (the frame for that resize is now
+    /// drawn). The caller sets any new title first, so a picture never shows under a title
+    /// about to change.
     ///
     /// # Errors
     /// [`DisplayError::FrameSize`] if `frame` is not this window's size or nothing was staged
     /// (nothing is shown); or the connection fails.
     pub fn present(&mut self, shown: &mut Shown, frame: FrameMemory) -> Result<(), DisplayError> {
         let expected = usize::try_from(shown.size.pixels()).unwrap_or(usize::MAX).saturating_mul(4);
-        let Some((pixmap, segment)) = shown.staged.take().filter(|_| frame.len() == expected)
-        else {
+        let staged = shown.staged.take().filter(|s| frame.len() == expected && s.2 == shown.size);
+        let Some((pixmap, segment, size)) = staged else {
             return Err(DisplayError::FrameSize { expected, actual: frame.len() });
         };
-        let background = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
-        self.conn.change_window_attributes(shown.window, &background)?;
-        self.conn.clear_area(false, shown.window, 0, 0, 0, 0)?;
-        // The old pixmap is no longer the background; the server keeps what it needs.
+        let gc = self.gc.ok_or(DisplayError::BadSetup)?;
+        let w = u16::try_from(size.width()).unwrap_or(u16::MAX);
+        let h = u16::try_from(size.height()).unwrap_or(u16::MAX);
+        self.conn.copy_area(pixmap, shown.window, gc, 0, 0, 0, 0, w, h)?;
         self.conn.free_pixmap(shown.pixmap)?;
         self.conn.shm_detach(shown.segment)?;
+        self.answer_sync()?;
         self.conn.flush()?;
         shown.pixmap = pixmap;
         shown.segment = segment;
+        shown.drawn = size;
         shown.presented = Some(frame);
         Ok(())
     }
@@ -637,28 +701,141 @@ impl Display {
     ///
     /// # Errors
     /// The connection fails.
-    pub fn next_event(&mut self, shown: &Shown) -> Result<UiEvent, DisplayError> {
+    pub fn next_event(&mut self, shown: &mut Shown) -> Result<UiEvent, DisplayError> {
         loop {
-            let event = self.conn.wait_for_event()?;
-            if let Event::KeyPress(k) = event {
-                let state = u16::from(k.state);
-                let (shift, lock, ctrl) = (state & 1 != 0, state & 2 != 0, state & 4 != 0);
-                let keysym = self.keysym(k.detail, shift, lock)?;
-                if keysym != 0 {
-                    return Ok(UiEvent::Key { keysym, ctrl });
-                }
-            } else if let Event::ClientMessage(c) = event {
-                if c.window == shown.window
-                    && c.type_ == self.atoms.WM_PROTOCOLS
-                    && c.data.as_data32().first() == Some(&self.atoms.WM_DELETE_WINDOW)
-                {
-                    return Ok(UiEvent::Close);
-                }
-            } else if let Event::MappingNotify(_) = event {
-                self.keymap = None;
+            if let Some(event) = self.next_ui_event(shown, None)? {
+                return Ok(event);
             }
-            // Everything else needs nothing: the background pixmap repaints exposed areas.
         }
+    }
+
+    /// The next thing the user asked for, or `None` if nothing came within `quiet`.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn next_event_within(
+        &mut self,
+        shown: &mut Shown,
+        quiet: Duration,
+    ) -> Result<Option<UiEvent>, DisplayError> {
+        self.next_ui_event(shown, Some(Instant::now() + quiet))
+    }
+
+    /// Handles events until one means something to the app, or `deadline` passes.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "x11rb's Event has about a hundred variants; the ones not named need nothing"
+    )]
+    fn next_ui_event(
+        &mut self,
+        shown: &mut Shown,
+        deadline: Option<Instant>,
+    ) -> Result<Option<UiEvent>, DisplayError> {
+        loop {
+            let Some(event) = self.read_event(deadline)? else { return Ok(None) };
+            match event {
+                Event::KeyPress(k) => {
+                    let state = u16::from(k.state);
+                    let (shift, lock, ctrl) = (state & 1 != 0, state & 2 != 0, state & 4 != 0);
+                    let keysym = self.keysym(k.detail, shift, lock)?;
+                    if keysym != 0 {
+                        return Ok(Some(UiEvent::Key { keysym, ctrl }));
+                    }
+                }
+                Event::ClientMessage(c)
+                    if c.window == shown.window && c.type_ == self.atoms.WM_PROTOCOLS =>
+                {
+                    let data = c.data.as_data32();
+                    if data.first() == Some(&self.atoms.WM_DELETE_WINDOW) {
+                        return Ok(Some(UiEvent::Close));
+                    }
+                    if data.first() == Some(&self.atoms._NET_WM_SYNC_REQUEST) {
+                        // Set once the frame for the resize it announces is drawn, or when the
+                        // connection goes quiet if none follows (plan §4.2).
+                        let lo = data.get(2).copied().unwrap_or(0);
+                        let hi = data.get(3).copied().unwrap_or(0);
+                        self.pending_sync = Some(sync::Int64 { hi: hi.cast_signed(), lo });
+                    }
+                }
+                Event::ConfigureNotify(c) if c.window == shown.window => {
+                    // Only the latest of a burst counts: a drag sends many.
+                    let mut size = Size::new(u32::from(c.width), u32::from(c.height));
+                    while let Some(next) = self.conn.poll_for_event()? {
+                        match next {
+                            Event::ConfigureNotify(n) if n.window == shown.window => {
+                                size = Size::new(u32::from(n.width), u32::from(n.height));
+                            }
+                            other => self.queued.push_back(other),
+                        }
+                    }
+                    if let Some(size) = size.filter(|s| *s != shown.size) {
+                        shown.size = size;
+                        return Ok(Some(UiEvent::Resized(size)));
+                    }
+                    // A move, or the same size: nothing to draw for any pending sync request.
+                    self.answer_sync()?;
+                }
+                Event::Expose(e) if e.window == shown.window => self.repaint(shown, &e)?,
+                Event::MappingNotify(_) => self.keymap = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// The next event: one read ahead first, then the connection, until `deadline`. A pending
+    /// sync request is answered when the connection has been quiet for [`SYNC_QUIET`].
+    fn read_event(&mut self, deadline: Option<Instant>) -> Result<Option<Event>, DisplayError> {
+        loop {
+            if let Some(event) = self.queued.pop_front() {
+                return Ok(Some(event));
+            }
+            if let Some(event) = self.conn.poll_for_event()? {
+                return Ok(Some(event));
+            }
+            let now = Instant::now();
+            let quiet = self.pending_sync.map(|_| now + SYNC_QUIET);
+            let wake = match (deadline, quiet) {
+                (Some(d), Some(q)) => Some(d.min(q)),
+                (d, q) => d.or(q),
+            };
+            let Some(at) = wake else { return Ok(Some(self.conn.wait_for_event()?)) };
+            if at > now {
+                wait_readable(&self.conn, at - now)?;
+                if let Some(event) = self.conn.poll_for_event()? {
+                    return Ok(Some(event));
+                }
+            }
+            // Quiet until `at`: a pending sync request is answered; a passed deadline ends.
+            self.answer_sync()?;
+            if deadline.is_some_and(|d| d <= Instant::now()) {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Sets the sync counter to the pending request's value, if any.
+    fn answer_sync(&mut self) -> Result<(), DisplayError> {
+        if let (Some(counter), Some(value)) = (self.sync_counter, self.pending_sync.take()) {
+            self.conn.sync_set_counter(counter, value)?;
+            self.conn.flush()?;
+        }
+        Ok(())
+    }
+
+    /// Repaints an exposed area from the frame on screen, centred in the window.
+    fn repaint(&mut self, shown: &Shown, e: &ExposeEvent) -> Result<(), DisplayError> {
+        let Some(gc) = self.gc else { return Ok(()) };
+        let offset = |window: u32, drawn: u32| {
+            i32::try_from(window).unwrap_or(0).saturating_sub(i32::try_from(drawn).unwrap_or(0)) / 2
+        };
+        let ox = offset(shown.size.width(), shown.drawn.width());
+        let oy = offset(shown.size.height(), shown.drawn.height());
+        let src = |at: u16, off: i32| i16::try_from(i32::from(at).saturating_sub(off)).unwrap_or(0);
+        let dst = |at: u16| i16::try_from(at).unwrap_or(i16::MAX);
+        let (sx, sy, dx, dy) = (src(e.x, ox), src(e.y, oy), dst(e.x), dst(e.y));
+        self.conn.copy_area(shown.pixmap, shown.window, gc, sx, sy, dx, dy, e.width, e.height)?;
+        self.conn.flush()?;
+        Ok(())
     }
 
     fn keysym(

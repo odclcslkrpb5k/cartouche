@@ -88,7 +88,9 @@ pub fn judge(requests: &[Request], root: u32, compositor: bool, names: Names) ->
             Request::ChangeWindowAttributes { window: w, back_pixel, back_pixmap }
                 if w == window =>
             {
-                if back_pixel {
+                // Before the first frame a colour would show bare; after it, the margin colour as
+                // background is what makes a resize fill new area with that colour (plan §4.2).
+                if back_pixel && !v.presented {
                     v.violations.push("the window was given a background pixel".into());
                     framed = false;
                 }
@@ -364,6 +366,20 @@ mod tests {
             let v = judge(seq, ROOT, compositor, NAMES);
             assert!(v.violations.iter().any(|m| m.contains(want)), "{want}: {:?}", v.violations);
         }
+    }
+
+    #[test]
+    fn a_background_colour_after_the_first_frame_is_allowed_but_not_before() {
+        let mut after = presented();
+        after.push(ChangeWindowAttributes { window: W, back_pixel: true, back_pixmap: None });
+        assert_eq!(judge(&after, ROOT, true, NAMES).violations, Vec::<String>::new());
+        let before = [
+            create(false),
+            ChangeWindowAttributes { window: W, back_pixel: true, back_pixmap: None },
+            MapWindow { window: W },
+        ];
+        let v = judge(&before, ROOT, false, NAMES).violations;
+        assert!(v.iter().any(|m| m.contains("given a background pixel")), "{v:?}");
     }
 
     #[test]

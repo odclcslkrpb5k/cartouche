@@ -279,6 +279,7 @@ pub(crate) fn show(
         margin: config.background,
         transparency: config.transparency.clone(),
         view: Orientation::Identity,
+        fast: false,
     };
     let (frame, outcome) = decoder.render(params, frame)?;
     let note = outcome.note.clone();
@@ -291,7 +292,7 @@ pub(crate) fn show(
     if let Some(final_caption) = final_title(&name, &caption, probe_failed, outcome) {
         display.retitle(&shown, &final_caption)?;
     }
-    display.present_first(&mut shown, frame)?;
+    display.present_first(&mut shown, frame, config.background)?;
     timeline.mark("presented");
     if let Some(line) = timeline.line() {
         // Measurement output; nothing to do if stdout is gone.
@@ -327,55 +328,83 @@ impl Session {
         shown: &mut cartouche_display::Shown,
         decoder: &mut Decoder,
     ) -> Result<(), ViewError> {
+        // A soft frame (drawn from a raster too small during a drag) is redone sharp once the
+        // window has been quiet this long (owner, §11).
+        const SHARPEN_AFTER: std::time::Duration = std::time::Duration::from_millis(200);
+        let mut soft = false;
         loop {
-            let action = match display.next_event(shown)? {
-                UiEvent::Close => Some(Action::Close),
-                UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
+            let event = if soft {
+                display.next_event_within(shown, SHARPEN_AFTER)?
+            } else {
+                Some(display.next_event(shown)?)
+            };
+            let action = match event {
+                None => {
+                    soft = self.reshow(display, shown, decoder, self.view, false)?;
+                    continue;
+                }
+                Some(UiEvent::Close) => Some(Action::Close),
+                Some(UiEvent::Key { keysym, ctrl }) => keys::action(keysym, ctrl),
+                Some(UiEvent::Resized(_)) => {
+                    soft = self.reshow(display, shown, decoder, self.view, true)?;
+                    continue;
+                }
             };
             match action {
                 Some(Action::Close) => return Ok(()),
                 Some(Action::View(key)) => {
-                    self.reshow(display, shown, decoder, key.apply(self.view))?;
+                    soft = self.reshow(display, shown, decoder, key.apply(self.view), false)?;
                 }
                 None => {}
             }
         }
     }
 
-    /// Renders and shows the image with `view` in the unchanged window. The old frame stays until
-    /// the new one is whole (goal 2); a render that fails keeps it, and the title says why.
+    /// Renders and shows the image with `view` in the window at its current size; `fast` for a
+    /// drag step. The old frame stays until the new one is whole (goal 2); a render that fails
+    /// keeps it, and the title says why. Returns whether the frame shown is soft.
     fn reshow(
         &mut self,
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
         decoder: &mut Decoder,
         view: Orientation,
-    ) -> Result<(), ViewError> {
-        let Some(image) = self.image else { return Ok(()) };
+        fast: bool,
+    ) -> Result<bool, ViewError> {
         let window = shown.size();
-        let displayed = view.display_size(image);
-        let plan = Plan { window, image: fit(displayed, window) };
-        let params = JobParams {
+        let layout = display.layout();
+        let params = |plan| JobParams {
             plan,
-            layout: display.layout(),
+            layout,
             margin: self.config.background,
             transparency: self.config.transparency.clone(),
             view,
+            fast,
         };
+        let Some(image) = self.image else {
+            // An error window: the logo again, at the new size.
+            let frame = display.stage(shown)?;
+            let (frame, _outcome) =
+                decoder.render(params(Plan { window, image: window }), frame)?;
+            display.present(shown, frame)?;
+            return Ok(false);
+        };
+        let displayed = view.display_size(image);
+        let plan = Plan { window, image: fit(displayed, window) };
         let frame = display.stage(shown)?;
-        let (frame, outcome) = decoder.render(params, frame)?;
+        let (frame, outcome) = decoder.render(params(plan), frame)?;
         if let Some(reason) = outcome.failed {
             // The old frame stays; the staged one is released by the next stage.
             drop(frame);
             self.image = None;
             display
                 .retitle(shown, &format!("{} — {reason}", self.caption(displayed, plan.image)))?;
-            return Ok(());
+            return Ok(false);
         }
         self.view = view;
         display.retitle(shown, &self.caption(displayed, plan.image))?;
         display.present(shown, frame)?;
-        Ok(())
+        Ok(outcome.soft)
     }
 
     /// The title for the image `displayed` (its full size as now turned) shown at `drawn`.
@@ -435,6 +464,7 @@ mod tests {
             margin: [1, 2, 3],
             transparency: Transparency::Checker,
             view: Orientation::Identity,
+            fast: false,
         }
     }
 

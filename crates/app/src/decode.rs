@@ -40,6 +40,9 @@ pub(crate) struct JobParams {
     /// The view transform from the keys (`m`, `v`, `r`, `R`), applied after the file's own
     /// orientation (docs/plan.md §4.5).
     pub(crate) view: Orientation,
+    /// A drag step (owner, §11): render from the cached raster even if it is smaller than the
+    /// target, rather than decode again; a later render without it sharpens.
+    pub(crate) fast: bool,
 }
 
 /// The second answer: the error that replaced the image, if any, and a note for the title.
@@ -50,6 +53,8 @@ pub(crate) struct Outcome {
     pub(crate) note: Option<String>,
     /// Microseconds in decode, resample, colour and write (zeros where a phase did not run).
     pub(crate) micros: [u32; 4],
+    /// Drawn from a cached raster smaller than the target (a fast render): soft until redone.
+    pub(crate) soft: bool,
 }
 
 /// Everything held between probe and render.
@@ -185,6 +190,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
     let failed_load = matches!(loaded, Loaded::Failed);
     let mut note = None;
     let mut micros = [0u32; 4];
+    let mut soft = false;
     let rendered = contain(|| match loaded {
         Loaded::Pattern => {
             let frame = slot.frame().ok_or(NO_FRAME)?;
@@ -203,6 +209,10 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             };
             let raster = match cache.take() {
                 Some(r) if covers(&r) => r,
+                Some(r) if params.fast => {
+                    soft = true;
+                    r
+                }
                 _ => {
                     let start = std::time::Instant::now();
                     let r = format
@@ -251,7 +261,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
     {
         crate::logo::render(params.layout, params.margin, params.plan.window, frame.bytes_mut());
     }
-    Outcome { failed, note, micros }
+    Outcome { failed, note, micros, soft }
 }
 
 #[cfg(test)]
@@ -277,6 +287,7 @@ mod tests {
             margin: [0, 0, 0],
             transparency: Transparency::Checker,
             view: Orientation::Identity,
+            fast: false,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -304,6 +315,7 @@ mod tests {
             margin: [0, 0, 0],
             transparency: Transparency::Image("/nonexistent/tile.png".into()),
             view: Orientation::Identity,
+            fast: false,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -359,6 +371,7 @@ mod tests {
             margin: [1, 2, 3],
             transparency: Transparency::Checker,
             view: Orientation::Identity,
+            fast: false,
         };
         let (mut frame, _fd) = FrameMemory::new(4 * 2 * 4).unwrap();
         frame.bytes_mut().fill(0xab);

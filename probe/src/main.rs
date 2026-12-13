@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM --then REF2.ppm] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm]] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -59,7 +59,9 @@ struct Args {
     expect: Option<String>,
     close: Option<u64>,
     key: Option<u32>,
+    resize: Option<(u16, u16)>,
     then: Option<String>,
+    between: Option<String>,
     runs: u32,
     app: Vec<String>,
 }
@@ -73,7 +75,9 @@ fn parse(args: Vec<String>) -> Option<Args> {
         expect: None,
         close: None,
         key: None,
+        resize: None,
         then: None,
+        between: None,
         runs: 1,
         app: Vec::new(),
     };
@@ -87,6 +91,12 @@ fn parse(args: Vec<String>) -> Option<Args> {
                 a.key = Some(u32::from_str_radix(it.next()?.trim_start_matches("0x"), 16).ok()?);
             }
             "--then" => a.then = Some(it.next()?),
+            "--between" => a.between = Some(it.next()?),
+            "--resize" => {
+                let (w, h) =
+                    it.next()?.split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok()))?;
+                a.resize = Some((w?, h?));
+            }
             "--" => {
                 a.app = it.collect();
                 break;
@@ -202,27 +212,20 @@ fn main() -> ExitCode {
                         return ExitCode::from(2);
                     }
                 };
-            let after = match &args.then {
-                Some(path) => match std::fs::read(path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|b| pixel::read_ppm(&b))
-                {
-                    Ok(r) => Some(r),
-                    Err(e) => {
-                        report(&format!("pixel: cannot read the --then reference: {e}"));
-                        return ExitCode::from(2);
-                    }
-                },
-                None => None,
-            };
-            let then = match (args.key, after.as_ref()) {
-                (Some(keysym), Some(reference)) => Some(pixel::Then { keysym, reference }),
-                (None, None) => None,
-                _ => {
-                    report("pixel: --key and --then go together");
+            let step = match then_step(&args) {
+                Ok(step) => step,
+                Err(e) => {
+                    report(&format!("pixel: {e}"));
                     return ExitCode::from(2);
                 }
             };
+            // The margin colour exposed areas show: xtest runs with the default, black.
+            let then = step.as_ref().map(|(action, reference, between)| pixel::Then {
+                action: *action,
+                reference,
+                between: between.as_ref(),
+                margin: [0, 0, 0],
+            });
             let mut failed = false;
             for i in 0..args.runs {
                 let expect = match args.close {
@@ -252,5 +255,30 @@ fn main() -> ExitCode {
             if failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
         }
         _ => ExitCode::from(2),
+    }
+}
+
+/// The step after the first frame (`--key` or `--resize`, with `--then` and `--between`), with
+/// its references read.
+fn then_step(
+    args: &Args,
+) -> Result<Option<(pixel::Action, pixel::Rgb, Option<pixel::Rgb>)>, String> {
+    let read = |path: &Option<String>, what: &str| -> Result<Option<pixel::Rgb>, String> {
+        path.as_ref()
+            .map(|p| std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| pixel::read_ppm(&b)))
+            .transpose()
+            .map_err(|e| format!("cannot read the {what} reference: {e}"))
+    };
+    let (after, between) = (read(&args.then, "--then")?, read(&args.between, "--between")?);
+    let action = match (args.key, args.resize) {
+        (Some(k), None) => Some(pixel::Action::Key(k)),
+        (None, Some((w, h))) => Some(pixel::Action::Resize(w, h)),
+        (None, None) => None,
+        (Some(_), Some(_)) => return Err("--key or --resize, not both".into()),
+    };
+    match (action, after) {
+        (Some(action), Some(reference)) => Ok(Some((action, reference, between))),
+        (None, None) => Ok(None),
+        _ => Err("--key or --resize goes with --then".into()),
     }
 }

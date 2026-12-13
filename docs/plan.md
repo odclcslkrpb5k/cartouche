@@ -850,6 +850,16 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   `m`, `v`, `r`, `R` compose with EXIF; the title says the transform (`flipped V, rotated
   90°`). xtest presses `r` and checks every capture is the upright frame or the turned one,
   whole, on both startup paths.
+  **M4b (2026-12-13): resize.** After the first frame (still drawn by the background-pixmap
+  path), the window's background is the margin colour and frames are copied in with one
+  CopyArea; bit gravity Center keeps the old picture centred, and newly exposed area is the
+  margin colour, never a tiled copy. A burst of ConfigureNotify is coalesced to its last size.
+  Drag steps render from the cached raster (owner, §11) and come back `soft` when it is smaller
+  than the target; 200 ms after the drag goes quiet the frame is redone sharp. The
+  `_NET_WM_SYNC_REQUEST` counter is created at window creation (its extension is prefetched in
+  the startup batch, so no round trip is added) and set after the frame for a resize is drawn,
+  or after 30 ms of quiet if none follows. xtest shrinks the 640×400 pattern to 320×200: until
+  the new frame shows, every pixel must be the old picture's or the margin colour.
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,

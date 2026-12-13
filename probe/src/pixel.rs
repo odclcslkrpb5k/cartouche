@@ -15,8 +15,8 @@ use x11rb::protocol::Event;
 use x11rb::protocol::composite::{self, ConnectionExt as _};
 use x11rb::protocol::damage::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, ImageFormat,
-    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent,
+    AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, EventMask,
+    ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -112,8 +112,29 @@ fn mean_milli(a: &Rgb, b: &Rgb) -> Option<u64> {
 /// must replace one whole frame with another, docs/plan.md §6).
 #[derive(Debug, Clone, Copy)]
 pub struct Then<'a> {
-    pub keysym: u32,
+    pub action: Action,
     pub reference: &'a Rgb,
+    /// The old picture as bit gravity keeps it at the new size, after a resize: until the new
+    /// frame shows, every pixel must be this picture's or the margin colour (newly exposed area,
+    /// plan §4.2). The old frame at its old size is held to the same rule.
+    pub between: Option<&'a Rgb>,
+    /// The window's background colour, which exposed areas show during a resize.
+    pub margin: [u8; 3],
+}
+
+/// Whether `img` is `picture` with some pixels replaced by `margin` (and nothing else).
+fn picture_or_margin(img: &Rgb, picture: &Rgb, margin: [u8; 3]) -> bool {
+    (img.width, img.height) == (picture.width, picture.height)
+        && img.pixels.iter().zip(&picture.pixels).all(|(p, q)| p == q || *p == margin)
+}
+
+/// What the probe does once the first frame has settled.
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    /// Presses the key with this keysym.
+    Key(u32),
+    /// Asks for this client size (through the window manager, as a user's resize would).
+    Resize(u16, u16),
 }
 
 /// The keycode and Shift state that type `keysym`, from the server's keyboard mapping.
@@ -254,7 +275,15 @@ pub fn watch(
         if Instant::now() >= limit {
             match then {
                 Some(t) if !pressed && reached_at.is_some() => {
-                    press(&conn, root, client, t.keysym)?;
+                    match t.action {
+                        Action::Key(keysym) => press(&conn, root, client, keysym)?,
+                        Action::Resize(w, h) => {
+                            let size =
+                                ConfigureWindowAux::new().width(u32::from(w)).height(u32::from(h));
+                            conn.configure_window(client, &size).map_err(s)?;
+                            conn.flush().map_err(s)?;
+                        }
+                    }
                     pressed = true;
                     reached_at = None;
                     phase_start = Instant::now();
@@ -288,8 +317,17 @@ pub fn watch(
     if let Some(standard) = standard {
         for (img, when, after) in &seen {
             // After the key, the new reference is allowed too; nothing else ever is.
-            let allowed = *img == standard || (*after && then.is_some_and(|t| img == t.reference));
+            let allowed = *img == standard
+                || (*after
+                    && then.is_some_and(|t| {
+                        *img == *t.reference
+                            || (matches!(t.action, Action::Resize(..))
+                                && (picture_or_margin(img, &standard, t.margin)
+                                    || t.between
+                                        .is_some_and(|b| picture_or_margin(img, b, t.margin))))
+                    }));
             if !allowed && run.violations.len() < 8 {
+                dump(img, run.violations.len());
                 run.violations.push(format!(
                     "{when}: the visible client area ({}x{}) differs from {} ({}x{}) in {} pixels",
                     img.width,
@@ -312,12 +350,24 @@ pub fn watch(
     }
     if let Some(t) = then {
         if !pressed {
-            run.violations.push("the key was never pressed (the first frame never settled)".into());
+            run.violations.push("the action never happened (the first frame never settled)".into());
         } else if !seen.iter().any(|(img, _, after)| *after && img == t.reference) {
-            run.violations.push("the image after the key was never shown".into());
+            run.violations.push("the image after the action was never shown".into());
         }
     }
     Ok(run)
+}
+
+/// Writes a violating capture to `$CARTOUCHE_PROBE_DUMP/violation-N.ppm`, when that is set: a
+/// debugging aid; the verdict never depends on it.
+fn dump(img: &Rgb, n: usize) {
+    let Some(dir) = std::env::var_os("CARTOUCHE_PROBE_DUMP") else { return };
+    let mut ppm = format!("P6\n{} {}\n255\n", img.width, img.height).into_bytes();
+    for px in &img.pixels {
+        ppm.extend_from_slice(px);
+    }
+    let path = std::path::Path::new(&dir).join(format!("violation-{n}.ppm"));
+    if std::fs::write(path, ppm).is_err() {}
 }
 
 pub(crate) fn s(e: impl std::fmt::Display) -> String {
@@ -338,7 +388,18 @@ pub(crate) fn find_window(
     // client into it, so a candidate that does not hold it yet is asked again, not dropped: once
     // dropping it made the gate fail now and then ("the viewer's window never appeared").
     let mut candidates: Vec<u32> = Vec::new();
+    let mut next_scan = Instant::now();
     while Instant::now() < deadline {
+        // A fallback that needs no MapNotify: every 50 ms, every top-level is a candidate too
+        // (M4: the window still went unfound now and then, with and without the sync counter).
+        if Instant::now() >= next_scan {
+            next_scan = Instant::now() + Duration::from_millis(50);
+            for top in conn.query_tree(root).map_err(s)?.reply().map_err(s)?.children {
+                if !candidates.contains(&top) {
+                    candidates.push(top);
+                }
+            }
+        }
         while let Some(event) = conn.poll_for_event().map_err(s)? {
             if let Event::MapNotify(m) = event
                 && m.event == root
@@ -433,6 +494,18 @@ fn differing(a: &Rgb, b: &Rgb) -> usize {
 #[cfg(test)]
 mod tests {
     use super::read_ppm;
+
+    #[test]
+    fn a_resize_may_show_the_old_picture_or_the_margin_colour_and_nothing_else() {
+        use super::{Rgb, picture_or_margin};
+        let picture = Rgb { width: 2, height: 1, pixels: vec![[1, 2, 3], [4, 5, 6]] };
+        let img = |pixels| Rgb { width: 2, height: 1, pixels };
+        assert!(picture_or_margin(&img(vec![[1, 2, 3], [4, 5, 6]]), &picture, [0, 0, 0]));
+        assert!(picture_or_margin(&img(vec![[0, 0, 0], [4, 5, 6]]), &picture, [0, 0, 0]));
+        assert!(!picture_or_margin(&img(vec![[9, 9, 9], [4, 5, 6]]), &picture, [0, 0, 0]));
+        let other_size = Rgb { width: 1, height: 1, pixels: vec![[1, 2, 3]] };
+        assert!(!picture_or_margin(&other_size, &picture, [0, 0, 0]));
+    }
 
     #[test]
     fn a_ppm_is_read() {
