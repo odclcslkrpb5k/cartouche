@@ -55,7 +55,8 @@ impl FrameMemory {
         // under a mapping, which would make the next access a SIGBUS (M2 review).
         fcntl_add_seals(&fd, REQUIRED_SEALS)?;
         let for_server = rustix::io::dup(&fd)?;
-        Ok((Self::map(fd, len)?, for_server))
+        // The viewer writes its own view only on failure: no page tables built up front.
+        Ok((Self::map_with(fd, len, MapFlags::SHARED)?, for_server))
     }
 
     /// Maps `len` bytes of a frame memfd made by [`FrameMemory::new`], in the decode helper.
@@ -63,7 +64,15 @@ impl FrameMemory {
     /// # Errors
     /// [`rustix::io::Errno::INVAL`] if the memfd is not exactly `len` bytes; the system call's
     /// error if it cannot be mapped.
+    /// The page tables are built at once (`MAP_POPULATE`): the renderer writes every byte, and
+    /// one pass in the kernel is cheaper than a fault per page (M2 measurement: the write of a
+    /// 1860x1046 frame went from 6 ms to 3.3 ms). The helper maps on a thread of its own while it
+    /// decodes, so the population is off the critical path.
     pub fn map(fd: OwnedFd, len: usize) -> rustix::io::Result<Self> {
+        Self::map_with(fd, len, MapFlags::SHARED | MapFlags::POPULATE)
+    }
+
+    fn map_with(fd: OwnedFd, len: usize, flags: MapFlags) -> rustix::io::Result<Self> {
         // The size is the peer's claim; the file's is the fact. A mapping past the end of the
         // file would fault on access.
         let size = rustix::fs::fstat(&fd)?.st_size;
@@ -75,16 +84,10 @@ impl FrameMemory {
             return Err(rustix::io::Errno::PERM);
         }
         // SAFETY: `fd` is a memfd of exactly `len` bytes (checked above), mapped shared and
-        // read-write; the kernel picks the address, so nothing else lives there.
+        // read-write (with or without MAP_POPULATE, which only builds page tables early); the
+        // kernel picks the address, so nothing else lives there.
         let raw = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                len,
-                ProtFlags::READ | ProtFlags::WRITE,
-                MapFlags::SHARED,
-                &fd,
-                0,
-            )?
+            mmap(std::ptr::null_mut(), len, ProtFlags::READ | ProtFlags::WRITE, flags, &fd, 0)?
         };
         let ptr = NonNull::new(raw.cast::<u8>()).ok_or(rustix::io::Errno::NOMEM)?;
         Ok(Self { ptr, len, fd })

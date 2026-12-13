@@ -34,6 +34,14 @@ pub struct Rendered {
     pub resampled: Size,
     /// Whether an embedded colour profile was applied.
     pub colour_managed: bool,
+    /// Microseconds spent resampling, converting colour, and writing the frame (for the
+    /// timeline: docs/plan.md §1 asks where the time goes).
+    pub micros: [u32; 3],
+}
+
+/// Microseconds since `start`, saturating.
+fn micros_since(start: std::time::Instant) -> u32 {
+    u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX)
 }
 
 /// `raster` turned to its display orientation, pixel for pixel: for images that are used as they
@@ -80,10 +88,18 @@ pub fn render_image(
         return Err(RenderError::Frame(FrameSizeMismatch { expected, actual: frame.len() }));
     }
     let target = stored_target(plan.image, orientation);
-    let mut pixels = resample(raster, target)?;
-    let colour_managed = icc.is_some_and(|profile| to_srgb(profile, raster.channels, &mut pixels));
-    write(&pixels, raster.channels, target, orientation, plan, layout, backdrop, frame);
-    Ok(Rendered { resampled: target, colour_managed })
+    let start = std::time::Instant::now();
+    let resampled_pixels = resample(raster, target)?;
+    let resampled = micros_since(start);
+    let start = std::time::Instant::now();
+    let converted = icc.and_then(|profile| to_srgb(profile, raster.channels, &resampled_pixels));
+    let colour_managed = converted.is_some();
+    let pixels: &[u8] = converted.as_deref().unwrap_or(&resampled_pixels);
+    let coloured = micros_since(start);
+    let start = std::time::Instant::now();
+    write(pixels, raster.channels, target, orientation, plan, layout, backdrop, frame);
+    let written = micros_since(start);
+    Ok(Rendered { resampled: target, colour_managed, micros: [resampled, coloured, written] })
 }
 
 /// The side of a transparency checker square, in screen pixels.
@@ -138,9 +154,11 @@ pub struct Backdrop {
     pub underlay: Underlay,
 }
 
-fn resample(raster: &Raster, target: Size) -> Result<Vec<u8>, RenderError> {
+/// The raster's pixels at `target`: borrowed when it is already that size (M2 review: they were
+/// copied), resampled otherwise.
+fn resample(raster: &Raster, target: Size) -> Result<std::borrow::Cow<'_, [u8]>, RenderError> {
     if raster.size == target {
-        return Ok(raster.pixels.clone());
+        return Ok(std::borrow::Cow::Borrowed(&raster.pixels));
     }
     let kind = match raster.channels {
         Channels::Rgb => PixelType::U8x3,
@@ -153,29 +171,73 @@ fn resample(raster: &Raster, target: Size) -> Result<Vec<u8>, RenderError> {
     // (fast_image_resize's default for 4-channel images), so edges get no dark fringe.
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
     Resizer::new().resize(&src, &mut dst, &options).map_err(|_e| RenderError::Resample)?;
-    Ok(dst.into_vec())
+    Ok(std::borrow::Cow::Owned(dst.into_vec()))
 }
 
-/// Converts `pixels` from `profile` to sRGB in place; false (pixels untouched) if the profile does
-/// not parse or does not describe RGB: a mismatched profile is ignored (docs/plan.md §5).
-fn to_srgb(profile: &[u8], channels: Channels, pixels: &mut Vec<u8>) -> bool {
-    let Ok(source) = moxcms::ColorProfile::new_from_slice(profile) else { return false };
+/// `pixels` converted from `profile` to sRGB; `None` if the profile does not parse or does not
+/// describe RGB (a mismatched profile is ignored, docs/plan.md §5), or if the conversion leaves
+/// every colour of a 16-level cube unchanged: an sRGB profile (common in camera files) costs a
+/// 4096-pixel probe instead of a whole-frame pass (docs/plan.md §4.3).
+fn to_srgb(profile: &[u8], channels: Channels, pixels: &[u8]) -> Option<Vec<u8>> {
+    let source = moxcms::ColorProfile::new_from_slice(profile).ok()?;
     let layout = match channels {
         Channels::Rgb => moxcms::Layout::Rgb,
         Channels::Rgba => moxcms::Layout::Rgba,
     };
     let srgb = moxcms::ColorProfile::new_srgb();
-    let Ok(transform) =
-        source.create_transform_8bit(layout, &srgb, layout, moxcms::TransformOptions::default())
-    else {
-        return false;
-    };
-    let mut out = vec![0u8; pixels.len()];
-    if transform.transform(pixels, &mut out).is_err() {
-        return false;
+    let transform = source
+        .create_transform_8bit(layout, &srgb, layout, moxcms::TransformOptions::default())
+        .ok()?;
+    let probe = identity_probe(channels);
+    let mut probed = vec![0u8; probe.len()];
+    transform.transform(&probe, &mut probed).ok()?;
+    if probed == probe {
+        return None;
     }
-    *pixels = out;
-    true
+    let mut out = vec![0u8; pixels.len()];
+    transform.transform(pixels, &mut out).ok()?;
+    Some(out)
+}
+
+/// Fills everything outside the image's rectangle (at `origin`, `shown` in size) with `back`:
+/// the image covers the rest, so it is written once, not filled and then overwritten (M2
+/// review: for a window the image's size the whole fill was wasted).
+fn fill_margins(
+    frame: &mut [[u8; 4]],
+    back: [u8; 4],
+    window_w: usize,
+    origin: (u32, u32),
+    shown: Size,
+) {
+    let to_usize = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
+    let (ox, oy) = (to_usize(origin.0), to_usize(origin.1));
+    let (iw, ih) = (to_usize(shown.width()), to_usize(shown.height()));
+    for (y, row) in frame.chunks_mut(window_w.max(1)).enumerate() {
+        if y < oy || y >= oy.saturating_add(ih) {
+            row.fill(back);
+        } else {
+            let right = ox.saturating_add(iw).min(row.len());
+            row.get_mut(..ox.min(row.len())).unwrap_or_default().fill(back);
+            row.get_mut(right..).unwrap_or_default().fill(back);
+        }
+    }
+}
+
+/// Every colour of a 16-level RGB cube (0, 17, … 255 on each channel), opaque.
+fn identity_probe(channels: Channels) -> Vec<u8> {
+    let levels = (0u8..16).map(|l| l.saturating_mul(17));
+    let mut out = Vec::with_capacity(4096_usize.saturating_mul(channels.count()));
+    for r in levels.clone() {
+        for g in levels.clone() {
+            for b in levels.clone() {
+                out.extend_from_slice(&[r, g, b]);
+                if channels == Channels::Rgba {
+                    out.push(255);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `colour` over `background` at `alpha`, rounded.
@@ -202,11 +264,11 @@ fn write(
     let [back_r, back_g, back_b] = backdrop.margin;
     let back = layout.encode(back_r, back_g, back_b);
     let (frame_px, _rest) = frame.as_chunks_mut::<4>();
-    frame_px.fill(back);
     let (ww, wh) = (plan.window.width(), plan.window.height());
     let shown = orientation.display_size(stored);
     let (ox, oy) = (ww.saturating_sub(shown.width()) / 2, wh.saturating_sub(shown.height()) / 2);
     let window_w = usize::try_from(ww).unwrap_or(usize::MAX);
+    fill_margins(frame_px, back, window_w, (ox, oy), shown);
     let n = channels.count();
     // Every orientation is affine in pixel indices: the frame index of stored pixel (x, y) is
     // origin + x·step_x + y·step_y. The three constants come from the reference mapping

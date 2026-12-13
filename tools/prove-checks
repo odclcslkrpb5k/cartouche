@@ -148,7 +148,7 @@ plant_helper_not_started() {
 }
 # Dropping a helper no longer kills it: a hung helper would hang the viewer.
 plant_helper_kill_disabled() {
-  sed -i 's/            drop(self.child.kill());/            let _not_killed = self.child.id();/' crates/app/src/helper.rs
+  sed -i 's/^        drop(child.kill());$/        let _not_killed = child.id();/' crates/app/src/helper.rs
 }
 # The codec stops refusing trailing bytes.
 plant_helper_codec_accepts_trailing_bytes() {
@@ -242,6 +242,17 @@ plant_planner_ignores_decorations() {
     crates/display/src/x11.rs
 }
 
+# The right-hand margin left unfilled (the margin-only fill, M2 performance review).
+plant_right_margin_unfilled() {
+  sed -i 's/^            row.get_mut(right..).unwrap_or_default().fill(back);$/            row.get_mut(right.max(row.len())..).unwrap_or_default().fill(back);/' \
+    crates/pipeline/src/render.rs
+}
+
+# The sRGB skip disabled: an identity conversion runs over the whole frame again.
+plant_srgb_never_skipped() {
+  sed -i 's/^    if probed == probe {$/    if probed.is_empty() {/' crates/pipeline/src/render.rs
+}
+
 plant_flicker_wrong_background() {
   sed -i 's/        margin: config.background,/        margin: [0, 0, 1],/' crates/app/src/view.rs
 }
@@ -289,7 +300,7 @@ plants=(
   "advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071"
   "stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date"
   "helper_not_started|display (Xvfb flicker gate)|the viewer decoded without its helper process"
-  "helper_kill_disabled|tests|a_helper_that_hangs_is_killed_at_its_deadline"
+  "helper_kill_disabled|tests|the helper still exists after it was dropped"
   "helper_codec_accepts_trailing_bytes|tests|truncated_padded_and_garbage_messages_are_refused"
   "placement_uses_stored_axes|tests|inside_margins_and_over_the_underlay"
   "jpeg_either_axis_scale|tests|at hint [0-9]+x1 decoded [0-9]+x[0-9]+"
@@ -307,6 +318,8 @@ plants=(
   "flicker_title_after_present|display (Xvfb flicker gate)|VIOLATION: the title changed after the first frame"
   "orientation_ignored|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference"
   "planner_ignores_decorations|display (Xvfb flicker gate)|xtest: FAILED: the planned photo size does not fit the work area"
+  "right_margin_unfilled|tests|inside_margins_and_over_the_underlay"
+  "srgb_never_skipped|tests|an sRGB profile is skipped"
   "flicker_wrong_background|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference"
   "transparency_ignored|display (Xvfb flicker gate)|pixel \\(.*\\) run 0: VIOLATION: .* differs from the reference"
   "probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED"

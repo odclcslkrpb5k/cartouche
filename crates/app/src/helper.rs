@@ -203,6 +203,9 @@ pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
     let mut out = Vec::new();
     put_text(&mut out, o.failed.as_deref());
     put_text(&mut out, o.note.as_deref());
+    for m in o.micros {
+        put_u32(&mut out, m);
+    }
     out
 }
 
@@ -210,7 +213,11 @@ pub(crate) fn decode_outcome(b: &[u8]) -> Option<Outcome> {
     let mut r = Reader(b);
     let failed = get_text(&mut r).ok()?;
     let note = get_text(&mut r).ok()?;
-    r.end(Outcome { failed, note })
+    let mut micros = [0u32; 4];
+    for m in &mut micros {
+        *m = r.u32()?;
+    }
+    r.end(Outcome { failed, note, micros })
 }
 
 // --- the transport ---------------------------------------------------------------------------
@@ -380,15 +387,17 @@ impl Helper {
     ///
     /// # Errors
     /// Why there is no outcome.
+    /// Renders through the helper. On success the helper comes back too: it has said it is
+    /// done with the frame and exits by itself, so the caller reaps it after presenting rather
+    /// than before (M2 review: its exit was on the critical path). On failure it is killed and
+    /// reaped here, before anything is presented.
     pub(crate) fn render(
         mut self,
         params: &JobParams,
         frame: &FrameMemory,
-    ) -> Result<Outcome, HelperFailure> {
-        let outcome = self.exchange(params, frame);
-        // Done or not, the helper's part is over: it exits after answering, and is killed if not.
-        drop(self);
-        outcome
+    ) -> Result<(Outcome, Self), HelperFailure> {
+        // On error `self` drops here: killed and reaped.
+        self.exchange(params, frame).map(|outcome| (outcome, self))
     }
 
     fn exchange(
@@ -441,6 +450,26 @@ fn parse_source(args: &[OsString]) -> Option<Source> {
     }
 }
 
+/// The frame being mapped on its own thread, then the mapping (or `None` if it failed).
+enum Mapping {
+    Pending(std::thread::JoinHandle<Option<FrameMemory>>),
+    Ready(Option<FrameMemory>),
+}
+
+impl crate::decode::FrameSlot for Mapping {
+    fn frame(&mut self) -> Option<&mut FrameMemory> {
+        if let Self::Pending(_) = self
+            && let Self::Pending(handle) = std::mem::replace(self, Self::Ready(None))
+        {
+            *self = Self::Ready(handle.join().ok().flatten());
+        }
+        match self {
+            Self::Ready(frame) => frame.as_mut(),
+            Self::Pending(_) => None,
+        }
+    }
+}
+
 /// The helper process's whole life. Its exit status is for diagnostics only: the viewer judges it
 /// by its answers.
 pub(crate) fn main(args: &[OsString]) -> ExitCode {
@@ -464,12 +493,16 @@ pub(crate) fn main(args: &[OsString]) -> ExitCode {
     let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else { return ExitCode::from(4) };
     let Some(params) = decode_params(&bytes) else { return ExitCode::from(5) };
     let Some(len) = frame_len(params.plan) else { return ExitCode::from(5) };
-    let Ok(mut frame) = FrameMemory::map(fd, len) else { return ExitCode::from(6) };
-    let outcome = render(&loaded, &params, &mut frame);
+    // Mapped (and its pages populated) on a thread while this one decodes: the population costs
+    // milliseconds that would otherwise come before the decode (M2 measurement).
+    let mut slot = Mapping::Pending(std::thread::spawn(move || FrameMemory::map(fd, len).ok()));
+    let outcome = render(&loaded, &params, &mut slot);
     if send(&mut stream, &encode_outcome(&outcome)).is_err() {
         return ExitCode::from(7);
     }
-    ExitCode::SUCCESS
+    // Answered: exit now, without freeing the file and the mapping one by one; the viewer may be
+    // waiting to reap this process.
+    std::process::exit(0)
 }
 
 #[cfg(test)]
@@ -512,9 +545,14 @@ mod tests {
             let p = params(t);
             assert_eq!(decode_params(&encode_params(&p)), Some(p));
         }
-        for o in
-            [Outcome::default(), Outcome { failed: Some("bad".into()), note: Some("n".into()) }]
-        {
+        for o in [
+            Outcome::default(),
+            Outcome {
+                failed: Some("bad".into()),
+                note: Some("n".into()),
+                micros: [1, 2, 3, u32::MAX],
+            },
+        ] {
             assert_eq!(decode_outcome(&encode_outcome(&o)), Some(o));
         }
     }
@@ -554,9 +592,15 @@ mod tests {
             (std::time::Duration::from_millis(200), std::time::Duration::from_millis(200));
         let started = std::time::Instant::now();
         assert_eq!(h.probed(), Err(HelperFailure::TimedOut));
+        let pid = h.child.as_ref().unwrap().id();
         drop(h);
-        // The deadline held, and dropping killed and reaped the stand-in at once.
+        // The deadline held, and dropping killed and reaped the stand-in at once: its process
+        // is gone, not merely detached to a reaping thread (dropping no longer blocks).
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the helper still exists after it was dropped"
+        );
     }
 
     #[test]
@@ -588,6 +632,9 @@ mod tests {
         );
         assert_eq!(h.probed(), Ok(Probed::Image { shown: Size::new(64, 48).unwrap() }));
         let (frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
-        assert_eq!(h.render(&params(Transparency::Checker), &frame), Err(HelperFailure::Died));
+        assert_eq!(
+            h.render(&params(Transparency::Checker), &frame).err(),
+            Some(HelperFailure::Died)
+        );
     }
 }

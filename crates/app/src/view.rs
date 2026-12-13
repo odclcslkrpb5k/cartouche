@@ -111,17 +111,26 @@ impl Decoder {
     }
 
     /// Renders into `frame` and gives it back. Whatever went wrong, the frame returned is safe to
-    /// present: nothing writes to it any more, and on failure it is the background.
+    /// present: nothing writes to it any more, and on failure it is the background. A helper that
+    /// rendered successfully comes back too, to be reaped after the present.
     fn render(
         self,
         params: JobParams,
         mut frame: FrameMemory,
-    ) -> Result<(FrameMemory, Outcome), ViewError> {
+    ) -> Result<(FrameMemory, Outcome, Option<Helper>), ViewError> {
         let (layout, margin) = (params.layout, params.margin);
+        let mut finished = None;
         let outcome = match self {
-            Self::Helper(h) => h
-                .render(&params, &frame)
-                .unwrap_or_else(|f| Outcome { failed: Some(f.reason().into()), note: None }),
+            Self::Helper(h) => match h.render(&params, &frame) {
+                Ok((outcome, helper)) => {
+                    // A helper that reports failure is reaped before its frame is overwritten.
+                    if outcome.failed.is_none() {
+                        finished = Some(helper);
+                    }
+                    outcome
+                }
+                Err(f) => Outcome { failed: Some(f.reason().into()), ..Outcome::default() },
+            },
             Self::Thread { job, done, .. } => {
                 job.send(Job { params, frame }).map_err(|_e| ViewError::Worker)?;
                 let d = done.recv().map_err(|_e| ViewError::Worker)?;
@@ -137,7 +146,7 @@ impl Decoder {
         if outcome.failed.is_some() {
             render_background(layout, margin, frame.bytes_mut());
         }
-        Ok((frame, outcome))
+        Ok((frame, outcome, finished))
     }
 }
 
@@ -153,6 +162,8 @@ struct Timeline {
     decoder: &'static str,
     /// Where the decoration sizes came from: "wm", "estimated" (a timeout) or "none".
     extents: &'static str,
+    /// The renderer's own phase times in µs: decode, resample, colour, write.
+    phases: [u32; 4],
 }
 
 impl Timeline {
@@ -165,6 +176,7 @@ impl Timeline {
             plan: None,
             decoder: "",
             extents: "",
+            phases: [0; 4],
         }
     }
 
@@ -196,10 +208,15 @@ impl Timeline {
             )
         });
         Some(format!(
-            "timeline main={main_us} {}{sizes} decoder={} extents={}",
+            "timeline main={main_us} {}{sizes} decoder={} extents={} decode_us={} resample_us={} \
+             colour_us={} write_us={}",
             rest.join(" "),
             self.decoder,
-            self.extents
+            self.extents,
+            self.phases[0],
+            self.phases[1],
+            self.phases[2],
+            self.phases[3]
         ))
     }
 }
@@ -254,8 +271,9 @@ pub(crate) fn show(
         margin: config.background,
         transparency: config.transparency,
     };
-    let (frame, outcome) = decoder.render(params, frame)?;
+    let (frame, outcome, finished) = decoder.render(params, frame)?;
     timeline.mark("rendered");
+    timeline.phases = outcome.micros;
     // The title is final before the frame is shown, so the window never shows a picture under a
     // title that is about to change (M2 review; the RECORD oracle refuses a title change after
     // the present). A decode that failed after planning: the frame is the background, and the
@@ -265,6 +283,8 @@ pub(crate) fn show(
     }
     display.present_first(&mut shown, frame)?;
     timeline.mark("presented");
+    // It said it was done and exits by itself; reaped now, off the critical path.
+    drop(finished);
     if let Some(line) = timeline.line() {
         // Measurement output; nothing to do if stdout is gone.
         if crate::output::out(&line).is_err() {}
@@ -327,7 +347,8 @@ mod tests {
         assert!(matches!(d.probed(), Probed::Failed(_)));
         assert!(matches!(d, Decoder::Failed), "the helper is gone after a failed probe");
         let started = std::time::Instant::now();
-        let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();
+        let (mut frame, outcome, finished) = d.render(params(), garbage_frame()).unwrap();
+        assert!(finished.is_none(), "no helper outlives a failure");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert!(outcome.failed.is_none(), "the probe's failure is already the title");
         assert!(is_background(&mut frame));
@@ -340,7 +361,8 @@ mod tests {
             "printf '\\011\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000' >&0; exit 0",
         );
         assert!(matches!(d.probed(), Probed::Image { .. }));
-        let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();
+        let (mut frame, outcome, finished) = d.render(params(), garbage_frame()).unwrap();
+        assert!(finished.is_none(), "no helper outlives a failure");
         assert_eq!(outcome.failed.as_deref(), Some("the decoder crashed"));
         assert!(is_background(&mut frame));
     }

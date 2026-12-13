@@ -68,3 +68,32 @@ fn an_embedded_profile_is_converted_like_lcms2_does() {
         "moxcms against lcms2: max {worst}, mean {mean_milli}/1000"
     );
 }
+
+#[test]
+fn an_srgb_profile_is_skipped_and_leaves_pixels_as_they_are() {
+    // moxcms's own sRGB profile, encoded: the conversion would be the identity, so the probe
+    // skips it (docs/plan.md §4.3); a non-sRGB profile is still converted (the test above).
+    let srgb = moxcms::ColorProfile::new_srgb().encode().unwrap();
+    let png = fixture("adobe-like.png");
+    let format = cartouche_format_png::Png;
+    let info = format.probe(&png, Limits::default()).unwrap();
+    let raster = format.decode(&png, &info, info.stored, Limits::default()).unwrap();
+    let p = plan(info.stored, info.stored, MinSize { width: None, height: None });
+    let mut with = vec![0u8; (p.window.pixels() * 4) as usize];
+    let mut without = with.clone();
+    let render = |icc: Option<&[u8]>, frame: &mut [u8]| {
+        render_image(
+            &raster,
+            icc,
+            info.orientation,
+            p,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            frame,
+        )
+        .unwrap()
+    };
+    assert!(!render(Some(&srgb), &mut with).colour_managed, "an sRGB profile is skipped");
+    render(None, &mut without);
+    assert_eq!(with, without);
+}

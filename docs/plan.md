@@ -256,14 +256,28 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
 target size → orientation folded into the final BGRX write into the SHM segment.
 
 - **Colour at the target size:** moxcms takes 61–72 ms at full resolution and 1.5–2.3 ms at the
-  target. A known sRGB profile is skipped.
+  target. A profile whose conversion leaves a 16-level colour cube unchanged (sRGB, common in
+  camera files) is skipped after that 4096-pixel probe, so no whole-frame pass runs.
 - **Resampling** is 3-channel (RGB) and in sRGB space, with alpha premultiplied where present.
   Linear light took 88–94 ms against 22–24 ms. The same space is used for every later re-render,
   so an image never changes look between the first frame and a zoom or resize. JPEG's DCT
   downscaling is in gamma space too, and that's documented, not hidden. Lanczos overshoot is
   clamped.
-- **Filter:** Lanczos3 for reductions. M2 chooses between it and Box by a quality reference test
-  and time (Box saves 6–10 ms).
+- **Filter:** Lanczos3 for reductions, chosen in M2 by measurement. In the warm pipeline,
+  1920×1080 to 1860×1046 takes 13.3 ms with Lanczos3, 12.5 with Box, 11.4 with Catmull-Rom and
+  11.0 with Bilinear (2026-12-13): the cost is mostly fixed, not the filter's taps. Against
+  Pillow's Lanczos at the bench scales, Catmull-Rom is 1.0 level apart on average (max 9),
+  Bilinear 2.4 and Box 2.6–4.1. Under 2 ms is not worth a softer image. Resampling RGB as RGBX
+  (fast_image_resize's four-channel path) was slower, 23 ms.
+- **Overflow checks** stay on in the release profile for every crate (ER-7). Turning them off
+  for jpeg-decoder and fast_image_resize changed neither decode nor resample time measurably
+  (2026-12-13), so the shipping profile costs nothing here.
+- **Memory first-touch:** the shared frame is mapped with `MAP_POPULATE` on a helper thread
+  while the decode runs, so the write finds its pages (the write of a 1860×1046 frame went from
+  6 ms to 3.3 ms). The margins alone are filled, not the whole frame first. A successful helper
+  is reaped after the present, and exits without freeing its memory. malloc huge pages
+  (`glibc.malloc.hugetlb=1`) saved 2–3 ms in each of decode and resample under Xvfb; not adopted
+  until the desktop baseline shows its p90 (memory compaction can stall).
 - **JPEG decoder:** `jpeg-decoder` with DCT scaling, the largest of 1/8, 1/4, 1/2 or 1/1 at or
   above the target, for baseline and progressive alike. By instruction count it beat zune-jpeg
   on every file (M0b). The size hint is in **stored** (pre-orientation) axes, or orientations 5–8

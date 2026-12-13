@@ -44,6 +44,8 @@ pub(crate) struct Outcome {
     pub(crate) failed: Option<String>,
     /// Something the title should mention though the image showed (an unusable underlay).
     pub(crate) note: Option<String>,
+    /// Microseconds in decode, resample, colour and write (zeros where a phase did not run).
+    pub(crate) micros: [u32; 4],
 }
 
 /// Everything held between probe and render.
@@ -147,18 +149,37 @@ fn underlay(transparency: &Transparency) -> (Underlay, Option<String>) {
     }
 }
 
-/// Renders the frame for `params` into `frame`.
-pub(crate) fn render(loaded: &Loaded, params: &JobParams, frame: &mut FrameMemory) -> Outcome {
+/// Where the frame comes from: asked for only once the image is decoded, so the frame can be
+/// mapped and its pages populated meanwhile (in the helper, on a thread of its own).
+pub(crate) trait FrameSlot {
+    /// The frame, or `None` if it could not be had.
+    fn frame(&mut self) -> Option<&mut FrameMemory>;
+}
+
+impl FrameSlot for FrameMemory {
+    fn frame(&mut self) -> Option<&mut FrameMemory> {
+        Some(self)
+    }
+}
+
+const NO_FRAME: &str = "the frame could not be mapped";
+
+/// Renders the frame for `params` into the frame `slot` gives.
+pub(crate) fn render(loaded: &Loaded, params: &JobParams, slot: &mut dyn FrameSlot) -> Outcome {
     let mut note = None;
+    let mut micros = [0u32; 4];
     let rendered = contain(|| match loaded {
         Loaded::Pattern => {
+            let frame = slot.frame().ok_or(NO_FRAME)?;
             render_pattern(params.plan, params.layout, params.margin, frame.bytes_mut())
                 .map_err(|e| e.to_string())
         }
         Loaded::Image { format, data, info } => {
             let hint = stored_target(params.plan.image, info.orientation);
+            let start = std::time::Instant::now();
             let raster =
                 format.decode(data, info, hint, Limits::default()).map_err(|e| e.to_string())?;
+            micros[0] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
             // The underlay is only resolved (an image only read) when something shows through.
             let under = if raster.channels == Channels::Rgba {
                 let (under, why) = underlay(&params.transparency);
@@ -168,6 +189,7 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, frame: &mut FrameMemor
                 Underlay::Checker
             };
             let backdrop = Backdrop { margin: params.margin, underlay: under };
+            let frame = slot.frame().ok_or(NO_FRAME)?;
             render_image(
                 &raster,
                 info.icc.as_deref(),
@@ -177,7 +199,10 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, frame: &mut FrameMemor
                 &backdrop,
                 frame.bytes_mut(),
             )
-            .map(|_rendered| ())
+            .map(|rendered| {
+                let [resample, colour, write] = rendered.micros;
+                micros[1..].copy_from_slice(&[resample, colour, write]);
+            })
             .map_err(|e| e.to_string())
         }
         Loaded::Failed => Ok(()),
@@ -187,10 +212,12 @@ pub(crate) fn render(loaded: &Loaded, params: &JobParams, frame: &mut FrameMemor
         Ok(Err(reason)) => Some(reason),
         Err(panicked) => Some(panicked.to_string()),
     };
-    if failed.is_some() || matches!(loaded, Loaded::Failed) {
+    if (failed.is_some() || matches!(loaded, Loaded::Failed))
+        && let Some(frame) = slot.frame()
+    {
         render_background(params.layout, params.margin, frame.bytes_mut());
     }
-    Outcome { failed, note }
+    Outcome { failed, note, micros }
 }
 
 #[cfg(test)]
