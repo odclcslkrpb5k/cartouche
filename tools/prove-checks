@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Proves each gate control still bites (TS-5 for checkers, CP-3): plants one bug per control in a
 # copy of the tree and asserts that ./check fails, at that control's step, for that reason.
-#   ./dev tools/prove-checks [--shard K/N] [plant-name...]
+#   ./dev tools/prove-checks [--applies-only] [--shard K/N] [plant-name...]
+#
+# --applies-only checks only that each plant still changes the code, without running the gate:
+# seconds, so the gate runs it (M5: three plants had silently stopped applying).
 #
 # One copy serves every plant in turn: before each, only files that differ from the tree are
 # rewritten (and whatever a plant added is removed), so cargo rebuilds only what changed. The copy
@@ -339,6 +342,11 @@ plant_no_relist_on_wrap() {
   sed -i 's/^        if wrapped \&\& self.given.len() == 1 {$/        if wrapped \&\& self.given.len() == 2 {/' crates/app/src/folder.rs
 }
 
+# A harmless rewrite that leaves another plant's pattern stale (zoom_never_nearest's).
+plant_stale_plant() {
+  sed -i 's|fx <= 1.0 / 3.0)|fx <= (1.0 / 3.0))|' crates/pipeline/src/render.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -497,6 +505,7 @@ plants=(
   "folder_order_reversed|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap"
   "position_never_shown|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again"
   "no_relist_on_wrap|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again"
+  "stale_plant|plants still apply|zoom_never_nearest +the plant changed nothing"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
@@ -519,6 +528,11 @@ plants=(
   "probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED"
 )
 
+applies_only=0
+if [[ "${1:-}" == --applies-only ]]; then
+  applies_only=1
+  shift
+fi
 shard=""
 if [[ "${1:-}" == --shard ]]; then
   shard=${2:?--shard needs K/N}
@@ -537,6 +551,7 @@ in_shard() {
 }
 
 copy="$work/tree"
+((applies_only)) && copy="$work/applies"
 # Makes the copy hold exactly the tree's tracked files, as a repository with all of them staged.
 # A file is rewritten only if it differs, so it keeps its time otherwise and cargo sees no change.
 sync_copy() {
@@ -594,6 +609,7 @@ for entry in "${plants[@]}"; do
     failures=1
     continue
   fi
+  ((applies_only)) && continue
   set +e
   (cd "$copy" && ./check) >"$log" 2>&1
   status=$?
@@ -611,4 +627,5 @@ done
 cd "$root"
 sync_copy
 if ((ran == 0)); then printf 'no plants ran\n'; exit 2; fi
+((applies_only)) && ((failures == 0)) && printf 'every one of %d plants still applies\n' "$ran"
 exit "$failures"

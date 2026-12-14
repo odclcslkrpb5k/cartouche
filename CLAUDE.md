@@ -44,7 +44,9 @@ Licence: MIT.
   Use it after every Rust edit: hand-written code failed the gate's format step twice in M1.
 - `./dev tools/prove-checks [plant...]`: plants one bug per control in a copy of the tree, and
   asserts the gate fails at that control's step for that reason. Add a plant with every new
-  control.
+  control. `--applies-only` (a gate step) checks only that every plant still changes the code;
+  the full run is part of each milestone's definition of done, since a plant can still apply
+  and yet no longer be caught.
 - `./dev tools/xtest [RUNS]`: the flicker gate alone, under Xvfb with xfwm4. It runs the
   probe's RECORD oracle and pixel probe on both startup paths (a gate step).
 - `.cache/probe-target/release/cartouche-probe screen --runs N --config 'NAME|CMD ARGS' ...`:

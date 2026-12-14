@@ -120,6 +120,7 @@ tree=$(committable_tree || true)
 step "structure" tools/check-structure
 step "hidden characters" hidden_characters
 step "shell scripts (shellcheck)" shell_scripts
+step "plants still apply" tools/prove-checks --applies-only
 step "push guard" .claude/hooks/test-guard-push
 step "wait guard" .claude/hooks/test-guard-wait
 step "format" cargo fmt --all --check
