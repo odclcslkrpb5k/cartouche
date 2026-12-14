@@ -134,7 +134,8 @@ for path in "--compositor" ""; do
   label=tile${path:+ (compositor)}
   # shellcheck disable=SC2086 # $path is empty or one flag
   if ! "$probe" pixel $path --expect "$out/upright-ref.ppm" --key 0x74 --then "$out/tiled-ref.ppm" \
-      --runs "$runs" -- "$app" crates/formats/tests/fixtures/png/rgb8.png; then
+      --runs "$runs" -- env CARTOUCHE_PROBE_STALL_MS=400 "$app" \
+      crates/formats/tests/fixtures/png/rgb8.png; then
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
@@ -155,6 +156,10 @@ for path in "--compositor" ""; do
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
+# The fullscreen and tiling scenarios stall the viewer for 400 ms after it asks for the new
+# size (CARTOUCHE_PROBE_STALL_MS), so it cannot repaint on the Expose: the window shows the
+# server's own work, and a staging bug is a gap every run instead of a race (M5 plant run:
+# fullscreen_not_prestaged passed the whole gate once).
 # Fullscreen (M4c): F11 on a 3000x2000 pattern, which is drawn smaller than itself, so the
 # fullscreen frame is a new rendering at a new scale: 1620x1080 centred on the 1920x1080 screen.
 # It is pre-staged as the background, so the resize paints it; the old picture kept centred
@@ -181,7 +186,7 @@ for path in "--compositor" ""; do
   # shellcheck disable=SC2086 # $path is empty or one flag
   if ! "$probe" pixel $path --expect "$out/big-ref.ppm" --key 0xffc8 --then "$out/fullscreen-ref.ppm" \
       --margin 204060 --runs "$runs" -- \
-      env "XDG_CONFIG_HOME=$PWD/$out/blue" "$app" "--pattern=3000x2000"; then
+      env "XDG_CONFIG_HOME=$PWD/$out/blue" CARTOUCHE_PROBE_STALL_MS=400 "$app" "--pattern=3000x2000"; then
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done

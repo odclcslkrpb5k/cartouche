@@ -156,6 +156,13 @@ impl Decoder {
     }
 }
 
+/// `CARTOUCHE_PROBE_STALL_MS`: how long to stall after asking for a pre-staged change of size,
+/// for the flicker gate only (at most 2 s).
+fn probe_stall() -> Option<std::time::Duration> {
+    let ms: u64 = std::env::var("CARTOUCHE_PROBE_STALL_MS").ok()?.parse().ok()?;
+    Some(std::time::Duration::from_millis(ms.min(2000)))
+}
+
 /// The microseconds since `CARTOUCHE_TIMELINE_T0` (a `CLOCK_MONOTONIC` time in ns, set by the
 /// benchmark that launched us), or `None` when it is not set.
 struct Timeline {
@@ -784,6 +791,12 @@ impl Session {
         match fullscreen {
             Some(on) => display.present_fullscreen(shown, frame, target, on)?,
             None => display.present_resized(shown, frame, target)?,
+        }
+        // The flicker gate's seam (tools/xtest-scenarios): stalled here, the viewer cannot
+        // repaint on the resize's Expose, so what the window shows meanwhile is the server's
+        // own doing: the pre-staged frame, or a gap if staging were broken. Unset in use.
+        if let Some(stall) = probe_stall() {
+            std::thread::sleep(stall);
         }
         Ok(true)
     }

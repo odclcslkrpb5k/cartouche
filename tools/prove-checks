@@ -178,10 +178,8 @@ plant_jpeg_both_axes_requested() {
 
 # The image centred by its stored size, not its shown size: right for half the orientations.
 plant_placement_uses_stored_axes() {
-  sed -i 's/    let (ox, oy) = (ww.saturating_sub(shown.width()) \/ 2, wh.saturating_sub(shown.height()) \/ 2);/    let (ox, oy) = (ww.saturating_sub(stored.width()) \/ 2, wh.saturating_sub(stored.height()) \/ 2);/' \
-    crates/pipeline/src/render.rs
-  sed -i '/^pub fn render_image(/,/let (ox, oy)/ s/^    let shown = orientation.display_size(stored);$/    let _shown = orientation.display_size(stored);/' \
-    crates/pipeline/src/render.rs
+  sed -i 's/^            centre(plan.window.width(), plan.image.width()),$/            centre(plan.window.width(), stored_target(plan.image, orientation).width()),/' crates/pipeline/src/render.rs
+  sed -i 's/^            centre(plan.window.height(), plan.image.height()),$/            centre(plan.window.height(), stored_target(plan.image, orientation).height()),/' crates/pipeline/src/render.rs
 }
 
 # --- M3: our own decoders --------------------------------------------------------------------
@@ -262,8 +260,7 @@ plant_resize_exposes_wrong_colour() {
 
 # M4b: a resize is ignored; the old frame stays at the old size.
 plant_resize_ignored() {
-  sed -i '/^                Some(UiEvent::Resized(_)) => {$/,/^                }$/ s/^                    soft = self.reshow(display, shown, decoder, self.view, true)?;$/                    soft = false;/' \
-    crates/app/src/view.rs
+  sed -i 's/^            UiEvent::Resized(_) => return Ok(Step::Redraw),$/            UiEvent::Resized(_) => return Ok(Step::Nothing),/' crates/app/src/view.rs
 }
 
 # M4c: fullscreen asked for without pre-staging its frame: the resize shows the old picture.
@@ -399,7 +396,7 @@ plant_flicker_title_after_present() {
 
 # The file's orientation dropped at the final write.
 plant_orientation_ignored() {
-  sed -i 's/^                info.orientation,$/                cartouche_format::Orientation::Identity,/' crates/app/src/decode.rs
+  sed -i 's/^            let orientation = info.orientation.then(params.view);$/            let orientation = params.view;/' crates/app/src/decode.rs
 }
 
 # The planner sizes the window as if it had no decorations: the independent size check (work
@@ -483,7 +480,7 @@ plants=(
   "svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused"
   "error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits"
   "rotate_wrong_way|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
-  "view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the key was never shown"
+  "view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown"
   "resize_exposes_wrong_colour|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
   "resize_ignored|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown"
   "zoom_ignores_pointer|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
