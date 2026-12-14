@@ -885,6 +885,12 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   too small for it is upscaled softly and sharpened after 200 ms of quiet). Whether that holds
   a frame per refresh at intermediate zooms of large images is measured on the desktop, with
   M5's memory budget, before the pyramid is built.
+  **Measured (2026-12-13, idle, `crates/pipeline/tests/pan_step.rs`):** one step's render, a
+  1920×1080 viewport of a 24 MP RGB raster, median of 15 in ms: 35% 34.0, 50% 19.6, 75% 15.0,
+  100% 4.4, 150% 11.3, 250% 10.2, 400% 4.5. From 75% up it holds 60 Hz; below, the Lanczos
+  reduction of a large area does not (about 30 Hz at 35%). Decision: the pyramid first (M5), so
+  a reduction starts from the nearest level at or above the target; the pan pixmap is not
+  needed while steps stay under a refresh.
   xtest presses `1` on a 2400×1800 coordinate-coded PNG with the pointer off-centre: the
   fitted frame is judged close to Pillow's reduction, the 100% frame exactly against the crop
   that keeps the point under the pointer still.
