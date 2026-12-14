@@ -3,6 +3,7 @@
 mod args;
 mod config;
 mod decode;
+mod folder;
 mod helper;
 mod keys;
 mod logo;
@@ -34,9 +35,9 @@ Configuration, all optional: ~/.config/cartouche/config
   transparency = checker behind transparent pixels: checker (black and white squares),
                          #rrggbb, or an image file to tile (an absolute path or ~/...)";
 
-fn run(source: decode::Source) -> std::io::Result<ExitCode> {
+fn run(source: decode::Source, files: Vec<std::path::PathBuf>) -> std::io::Result<ExitCode> {
     let (config, config_error) = config::load();
-    match view::show(source, config, config_error) {
+    match view::show(source, files, config, config_error) {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(e) => output::err(&e.to_string()).map(|()| ExitCode::FAILURE),
     }
@@ -65,10 +66,13 @@ fn main() -> ExitCode {
         Ok(args::Command::Version) => {
             output::out(&format!("cartouche {VERSION}")).map(|()| ExitCode::SUCCESS)
         }
-        Ok(args::Command::Pattern(size)) => run(decode::Source::Pattern(size)),
-        // The first file; the others, and the folder, are M5's (docs/plan.md §4.5).
-        Ok(args::Command::Open(files)) => match files.into_iter().next() {
-            Some(first) => run(decode::Source::File(first.into())),
+        Ok(args::Command::Pattern(size)) => run(decode::Source::Pattern(size), Vec::new()),
+        // The first file is opened; Left/Right visit the others given, or its folder (§4.5).
+        Ok(args::Command::Open(files)) => match files.first() {
+            Some(first) => run(
+                decode::Source::File(first.into()),
+                files.iter().map(std::path::PathBuf::from).collect(),
+            ),
             None => output::err("nothing to show; see --help").map(|()| ExitCode::from(2)),
         },
         Ok(args::Command::FromClipboard) => {

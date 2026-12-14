@@ -1,6 +1,7 @@
 //! What each key means (docs/plan.md §4.5). Keys are bound by keysym, so they work on any
 //! layout; the display reports the keysym with Shift and Lock applied.
 
+use crate::folder::Step;
 use cartouche_format::Orientation;
 
 /// What a key asks for.
@@ -26,6 +27,9 @@ pub(crate) enum Action {
     Pan(i8, i8),
     /// `t`: tiling on or off (docs/plan.md §4.5).
     ToggleTile,
+    /// Page Down/Up, Home, End: the next, previous, first or last image (Right and Left are
+    /// [`Action::Pan`] keys that navigate when not zoomed).
+    Navigate(Step),
 }
 
 /// The view keys.
@@ -61,6 +65,10 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0xffc8, _) => Some(Action::ToggleFullscreen),
         (0x30 | 0x46 | 0xffb0 | 0xff9e, false) => Some(Action::Fit),
         (0x74, false) => Some(Action::ToggleTile),
+        (0xff56, false) => Some(Action::Navigate(Step::Next)),
+        (0xff55, false) => Some(Action::Navigate(Step::Previous)),
+        (0xff50, false) => Some(Action::Navigate(Step::First)),
+        (0xff57, false) => Some(Action::Navigate(Step::Last)),
         (0x31 | 0xffb1 | 0xff9c, false) => Some(Action::ActualSize),
         (0x2b | 0x3d | 0xffab, false) => Some(Action::ZoomIn),
         (0x2d | 0xffad, false) => Some(Action::ZoomOut),
@@ -76,6 +84,7 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::{Action, action};
+    use crate::folder::Step;
     use cartouche_format::Orientation;
 
     fn view(keysym: u32) -> Option<Orientation> {
@@ -106,6 +115,10 @@ mod tests {
         assert_eq!(action(0x30, false), Some(Action::Fit), "0");
         assert_eq!(action(0x74, false), Some(Action::ToggleTile), "t");
         assert_eq!(action(0x74, true), None, "Ctrl+T is not t");
+        assert_eq!(action(0xff56, false), Some(Action::Navigate(Step::Next)), "Page Down");
+        assert_eq!(action(0xff55, false), Some(Action::Navigate(Step::Previous)), "Page Up");
+        assert_eq!(action(0xff50, false), Some(Action::Navigate(Step::First)), "Home");
+        assert_eq!(action(0xff57, false), Some(Action::Navigate(Step::Last)), "End");
         assert_eq!(action(0x46, false), Some(Action::Fit), "F");
         assert_eq!(action(0x31, false), Some(Action::ActualSize), "1");
         assert_eq!(action(0x2b, false), Some(Action::ZoomIn), "+");

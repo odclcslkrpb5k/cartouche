@@ -917,6 +917,20 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   as jank, drag steps (`fast`) can use a cheaper filter and the 200 ms sharpening redo the
   Lanczos one; the pan pixmap is the larger alternative. The memory budget counts the levels
   (`Pyramid::bytes`), with M5's budget.
+  **M5b (2026-12-13): next and previous.** Right/Left (when not zoomed), Page Down/Up, Home/End
+  and the wheel (a burst within 150 ms is one step) move through the navigation set: the files
+  given, or the folder of the one given (the path's own folder, so a symlink's; regular files;
+  hidden ones only when the file given is hidden), in natural, case-folded order over the raw
+  name bytes, ties to the bytes. The folder is listed at the first key that needs it, after the
+  first frame; each candidate is sniffed on demand by content (4 KiB, the registry; TGA also by
+  extension). Next and Previous wrap. **Proposed until the owner says otherwise:** the window
+  keeps its size and the next image is fitted in it (no resize per image, goal 2); view and zoom
+  start afresh; tiling stays on if the next image admits it. A file that fails shows the error
+  frame and its reason, and the keys go on past it. Each image gets a new decode helper, and the
+  old frame stays until the new one is whole. xtest: Right from the 64×48 fixture skips a text
+  file named `.png` and shows the EXIF-6 fixture, turned. Still to come in M5: the background
+  sniff and `12/48` in the title (M5c), relisting on wrap and deleted files, then prefetch, the
+  memory budget and decoding off the main thread (M5d).
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.

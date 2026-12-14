@@ -317,6 +317,21 @@ plant_halving_ignores_alpha() {
   sed -i 's/^                byte(div(weighted(0), alpha)),$/                byte(div(sum(0), 4)),/' crates/pipeline/src/pyramid.rs
 }
 
+# M5b: any non-empty file counts as an image: Left/Right stop at text files.
+plant_navigation_ignores_content() {
+  sed -i 's/^    cartouche_formats::sniff_named(\&head, extension.as_deref()).is_some()$/    cartouche_formats::sniff_named(\&head, extension.as_deref()).is_some() || !head.is_empty()/' crates/app/src/folder.rs
+}
+
+# M5b: Right and Left navigate only when zoomed, not when fitted.
+plant_arrows_never_navigate() {
+  sed -i 's/^            Some(Action::Pan(dx, 0)) if self.zoom.is_none() => {$/            Some(Action::Pan(dx, 0)) if self.zoom.is_some() => {/' crates/app/src/view.rs
+}
+
+# M5b: the folder sorted backwards.
+plant_folder_order_reversed() {
+  sed -i 's/^        names.sort_by(|a, b| natural_cmp(a.as_bytes(), b.as_bytes()));$/        names.sort_by(|a, b| natural_cmp(b.as_bytes(), a.as_bytes()));/' crates/app/src/folder.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -470,6 +485,9 @@ plants=(
   "pyramid_never_used|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level"
   "pyramid_on_first_frame|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level"
   "halving_ignores_alpha|tests|a_transparent_pixels_colour_never_bleeds"
+  "navigation_ignores_content|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap"
+  "arrows_never_navigate|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
+  "folder_order_reversed|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

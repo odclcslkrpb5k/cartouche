@@ -8,6 +8,7 @@
 
 use crate::config::{Config, ConfigError};
 use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
+use crate::folder::{self, Navigation};
 use crate::helper::Helper;
 use crate::keys::{self, Action};
 use crate::title;
@@ -229,6 +230,7 @@ impl Timeline {
 /// Shows `source` until the user closes the window.
 pub(crate) fn show(
     source: Source,
+    files: Vec<std::path::PathBuf>,
     config: Config,
     config_error: Option<ConfigError>,
 ) -> Result<(), ViewError> {
@@ -318,6 +320,9 @@ pub(crate) fn show(
         untiled: None,
         zoom: None,
         drag: None,
+        files,
+        nav: None,
+        last_wheel: None,
     };
     session.run(&mut display, &mut shown, &mut decoder)
 }
@@ -345,6 +350,12 @@ struct Session {
     zoom: Option<Zoom>,
     /// A drag in progress: where it started, and the zoom then.
     drag: Option<((i32, i32), Zoom)>,
+    /// The files given on the command line (none for a pattern).
+    files: Vec<std::path::PathBuf>,
+    /// Where Left/Right go: listed at the first key that needs it, after the first frame.
+    nav: Option<Navigation>,
+    /// When the wheel last moved to another image (wheel steps are debounced).
+    last_wheel: Option<Instant>,
 }
 
 /// What the loop does after an event.
@@ -425,6 +436,9 @@ impl Session {
                 };
                 return Ok(zoom_to(self, factor, false, (f64::from(x), f64::from(y))));
             }
+            UiEvent::Press { button: b @ (4 | 5), ctrl: false, .. } => {
+                return self.wheel(display, shown, decoder, b == 4);
+            }
             UiEvent::Press { button: 1, x, y, .. } => {
                 self.drag = self.zoom.map(|z| ((x, y), z));
                 return Ok(Step::Nothing);
@@ -477,6 +491,12 @@ impl Session {
             Some(Action::ActualSize) => zoom_to(self, 1.0, true, pointer()?),
             Some(Action::ZoomIn) => zoom_to(self, zoom::STEP, false, pointer()?),
             Some(Action::ZoomOut) => zoom_to(self, 1.0 / zoom::STEP, false, pointer()?),
+            Some(Action::Navigate(way)) => self.navigate(display, shown, decoder, way)?,
+            // Right and Left go to the next and previous image when not zoomed (§4.5).
+            Some(Action::Pan(dx, 0)) if self.zoom.is_none() => {
+                let way = if dx > 0 { folder::Step::Previous } else { folder::Step::Next };
+                self.navigate(display, shown, decoder, way)?
+            }
             Some(Action::Pan(dx, dy)) => match (self.zoom, displayed) {
                 (Some(z), Some(d)) => {
                     let (ex, ey) =
@@ -487,6 +507,96 @@ impl Session {
                 _ => Step::Nothing,
             },
         })
+    }
+
+    /// A wheel notch without Ctrl: the previous image (`up`) or the next. A burst of notches
+    /// within `WHEEL_GAP` is one step (docs/plan.md §4.5: debounced).
+    fn wheel(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        up: bool,
+    ) -> Result<Step, ViewError> {
+        const WHEEL_GAP: std::time::Duration = std::time::Duration::from_millis(150);
+        let now = Instant::now();
+        if self.last_wheel.is_some_and(|t| now.duration_since(t) < WHEEL_GAP) {
+            return Ok(Step::Nothing);
+        }
+        self.last_wheel = Some(now);
+        let way = if up { folder::Step::Previous } else { folder::Step::Next };
+        self.navigate(display, shown, decoder, way)
+    }
+
+    /// The next, previous, first or last image of the navigation set, listed now if it has not
+    /// been. Nothing for a pattern, or when no other file is an image.
+    fn navigate(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        way: folder::Step,
+    ) -> Result<Step, ViewError> {
+        if self.files.is_empty() {
+            return Ok(Step::Nothing);
+        }
+        let files = &self.files;
+        let nav = self.nav.get_or_insert_with(|| Navigation::new(files));
+        match nav.step(way) {
+            Some(path) => self.open(display, shown, decoder, &path),
+            None => Ok(Step::Nothing),
+        }
+    }
+
+    /// Shows the image at `path` in the window as it is (its size kept, the image fitted; view
+    /// and zoom start afresh), through a new decoder. The old frame stays until the new one is
+    /// whole (goal 2). A file that fails shows the error frame, its reason in the title, and
+    /// Left/Right go on past it.
+    fn open(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        path: &std::path::Path,
+    ) -> Result<Step, ViewError> {
+        let mut next = Decoder::spawn(Source::File(path.to_path_buf()));
+        let probed = next.probed();
+        self.name = title::display_name(path.file_name().unwrap_or(path.as_os_str()));
+        self.view = Orientation::Identity;
+        self.zoom = None;
+        self.drag = None;
+        let mut failure = match probed {
+            Probed::Image { shown: size } => {
+                self.image = Some(size);
+                None
+            }
+            Probed::Failed(reason) => {
+                self.image = None;
+                Some(reason)
+            }
+        };
+        if self.image.is_some_and(|i| !self.config.tile_max.admits(i)) {
+            self.tiled = false;
+        }
+        let (params, drawn) = self.job(display.layout(), shown.size(), false);
+        let frame = display.stage(shown)?;
+        let (frame, outcome) = next.render(params, frame)?;
+        self.note = outcome.note;
+        if failure.is_none() {
+            failure = outcome.failed;
+        }
+        let caption = match (failure, self.image) {
+            (None, Some(image)) => self.caption(self.view.display_size(image), drawn),
+            (Some(reason), _) => {
+                self.image = None;
+                title::for_error(&self.name, &reason)
+            }
+            (None, None) => title::for_error(&self.name, "nothing to show"),
+        };
+        display.retitle(shown, &caption)?;
+        display.present(shown, frame)?;
+        *decoder = next;
+        Ok(Step::Nothing)
     }
 
     /// Enters fullscreen, or leaves it for the size the window had: the frame for the new size is
