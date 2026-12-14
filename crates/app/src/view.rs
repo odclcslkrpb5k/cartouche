@@ -323,6 +323,8 @@ pub(crate) fn show(
         files,
         nav: None,
         last_wheel: None,
+        sniffing: None,
+        skipped: Skipped::default(),
     };
     session.run(&mut display, &mut shown, &mut decoder)
 }
@@ -356,6 +358,25 @@ struct Session {
     nav: Option<Navigation>,
     /// When the wheel last moved to another image (wheel steps are debounced).
     last_wheel: Option<Instant>,
+    /// The background pass over the navigation set, until its result is taken.
+    sniffing: Option<mpsc::Receiver<Navigation>>,
+    /// A file passed by because it was deleted since the folder was listed: said once, in the
+    /// next title.
+    skipped: Skipped,
+}
+
+/// A one-time note for the title.
+#[derive(Default)]
+struct Skipped(std::cell::Cell<Option<String>>);
+
+impl Skipped {
+    fn set(&self, note: String) {
+        self.0.set(Some(note));
+    }
+
+    fn take_note(&self) -> Option<String> {
+        self.0.take()
+    }
 }
 
 /// What the loop does after an event.
@@ -376,15 +397,26 @@ impl Session {
         // A soft frame (drawn from a raster too small during a drag) is redone sharp once the
         // window has been quiet this long (owner, §11).
         const SHARPEN_AFTER: std::time::Duration = std::time::Duration::from_millis(200);
+        // While the folder is sniffed in the background, its result is looked for this often
+        // when the window is quiet (and at every event).
+        const SNIFF_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+        self.start_sniff();
         let mut soft = false;
         loop {
-            let event = if soft {
-                display.next_event_within(shown, SHARPEN_AFTER)?
+            self.poll_sniff(display, shown)?;
+            let wait = if soft {
+                Some(SHARPEN_AFTER)
             } else {
-                Some(display.next_event(shown)?)
+                self.sniffing.is_some().then_some(SNIFF_POLL)
+            };
+            let event = match wait {
+                Some(limit) => display.next_event_within(shown, limit)?,
+                None => Some(display.next_event(shown)?),
             };
             let Some(event) = event else {
-                soft = self.reshow(display, shown, decoder, false)?;
+                if soft {
+                    soft = self.reshow(display, shown, decoder, false)?;
+                }
                 continue;
             };
             let fast = matches!(event, UiEvent::Resized(_) | UiEvent::Drag { .. });
@@ -394,6 +426,50 @@ impl Session {
                 Step::Nothing => {}
             }
         }
+    }
+
+    /// Lists and sniffs the navigation set on a thread, after the first frame (plan §4.8), so
+    /// the title can show the position once the count is known.
+    fn start_sniff(&mut self) {
+        if self.files.is_empty() {
+            return;
+        }
+        let files = self.files.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut nav = Navigation::new(&files);
+            nav.sniff_all();
+            // The viewer may have closed meanwhile: nothing to tell.
+            if tx.send(nav).is_err() {}
+        });
+        self.sniffing = Some(rx);
+    }
+
+    /// Takes the background pass's result if it has come, and puts the position in the title.
+    fn poll_sniff(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+    ) -> Result<(), ViewError> {
+        let Some(rx) = &self.sniffing else { return Ok(()) };
+        let pass = match rx.try_recv() {
+            Ok(pass) => pass,
+            Err(mpsc::TryRecvError::Empty) => return Ok(()),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.sniffing = None;
+                return Ok(());
+            }
+        };
+        self.sniffing = None;
+        match &mut self.nav {
+            Some(nav) => nav.adopt(pass),
+            None => self.nav = Some(pass),
+        }
+        if let Some(image) = self.image {
+            let drawn = self.job(display.layout(), shown.size(), false).1;
+            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+        }
+        Ok(())
     }
 
     /// What `event` asks for, with the zoom and view changed accordingly.
@@ -542,10 +618,23 @@ impl Session {
         }
         let files = &self.files;
         let nav = self.nav.get_or_insert_with(|| Navigation::new(files));
-        match nav.step(way) {
-            Some(path) => self.open(display, shown, decoder, &path),
-            None => Ok(Step::Nothing),
+        // A file deleted since the listing is passed by, and the title says so (§4.5).
+        let mut way = way;
+        for _ in 0..=self.files.len().max(nav.entry_count()) {
+            let Some(path) = nav.step(way) else { return Ok(Step::Nothing) };
+            if std::fs::metadata(&path).is_ok() {
+                return self.open(display, shown, decoder, &path);
+            }
+            nav.forget_current();
+            let gone = title::display_name(path.file_name().unwrap_or(path.as_os_str()));
+            self.skipped.set(format!("{gone} was deleted"));
+            // First and Last keep going the same way from where they stopped.
+            way = match way {
+                folder::Step::First | folder::Step::Next => folder::Step::Next,
+                folder::Step::Last | folder::Step::Previous => folder::Step::Previous,
+            };
         }
+        Ok(Step::Nothing)
     }
 
     /// Shows the image at `path` in the window as it is (its size kept, the image fitted; view
@@ -763,6 +852,8 @@ impl Session {
     fn caption(&self, displayed: Size, drawn: Size) -> String {
         let mut caption = title::for_image(&self.name, displayed, drawn);
         for extra in [
+            self.nav.as_ref().and_then(Navigation::position).map(|(at, of)| format!("{at}/{of}")),
+            self.skipped.take_note(),
             title::view(self.view),
             self.tiled.then(|| "tiled".to_owned()),
             self.note.clone(),

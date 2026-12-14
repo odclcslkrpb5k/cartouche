@@ -332,6 +332,16 @@ plant_folder_order_reversed() {
   sed -i 's/^        names.sort_by(|a, b| natural_cmp(a.as_bytes(), b.as_bytes()));$/        names.sort_by(|a, b| natural_cmp(b.as_bytes(), a.as_bytes()));/' crates/app/src/folder.rs
 }
 
+# M5c: the position never shows: the count is never taken as known.
+plant_position_never_shown() {
+  sed -i 's/^        if self.image.iter().any(Option::is_none) {$/        if self.image.iter().any(Option::is_some) {/' crates/app/src/folder.rs
+}
+
+# M5c: wrapping around never lists the folder again.
+plant_no_relist_on_wrap() {
+  sed -i 's/^        if wrapped \&\& self.given.len() == 1 {$/        if wrapped \&\& self.given.len() == 2 {/' crates/app/src/folder.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -383,7 +393,7 @@ plant_flicker_no_clear() {
 
 # The final title set after the frame is shown, as before the M2 flicker review.
 plant_flicker_title_after_present() {
-  perl -0777 -pi -e 's/(    if let Some\(final_caption\) = final_title.*?\n    \}\n)(    display\.present_first\(&mut shown, frame\)\?;\n)/$2$1/s' \
+  perl -0777 -pi -e 's/(    if let Some\(final_caption\) = final_title.*?\n    \}\n)(    display\.present_first\(&mut shown, frame, config\.background\)\?;\n)/$2$1/s' \
     crates/app/src/view.rs
 }
 
@@ -488,6 +498,8 @@ plants=(
   "navigation_ignores_content|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap"
   "arrows_never_navigate|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
   "folder_order_reversed|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap"
+  "position_never_shown|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again"
+  "no_relist_on_wrap|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

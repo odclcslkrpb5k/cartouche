@@ -28,6 +28,8 @@ pub enum Request {
         window: u32,
         property: u32,
         first_value: Option<u32>,
+        /// For 8-bit text: a fingerprint of it without a ` — n/N` position (see `title_key`).
+        title_key: Option<u64>,
     },
     DeleteProperty {
         window: u32,
@@ -89,9 +91,16 @@ fn one(b: &[u8]) -> Request {
         8 => Request::MapWindow { window: at(4) },
         10 => Request::UnmapWindow { window: at(4) },
         12 => Request::ConfigureWindow { window: at(4) },
-        18 => {
-            Request::ChangeProperty { window: at(4), property: at(8), first_value: u32_at(b, 24) }
-        }
+        18 => Request::ChangeProperty {
+            window: at(4),
+            property: at(8),
+            first_value: u32_at(b, 24),
+            title_key: (b.get(16) == Some(&8))
+                .then(|| u32_at(b, 20))
+                .flatten()
+                .and_then(|n| b.get(24..24usize.saturating_add(usize::try_from(n).ok()?)))
+                .map(title_key),
+        },
         19 => Request::DeleteProperty { window: at(4), property: at(8) },
         61 => Request::ClearArea { window: at(4) },
         // CopyArea and CopyPlane name the destination second.
@@ -132,6 +141,48 @@ pub fn parse(data: &[u8]) -> Vec<Request> {
         rest = rest.get(len.max(4)..).unwrap_or_default();
     }
     out
+}
+
+/// A fingerprint of a title with its first ` — n/N` segment taken out: the position in the
+/// folder, which the viewer adds once the background pass has counted the images (plan §4.8).
+/// Two titles with the same key differ at most by that position.
+#[must_use]
+pub fn title_key(text: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    // WM_NAME is Latin-1, where the viewer writes the em dash as '?': both spellings alike.
+    const SEP: &[u8] = b" ? ";
+    let dash = "\u{2014}".as_bytes();
+    let mut kept = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix(dash) {
+            kept.push(b'?');
+            rest = after;
+        } else if let Some((first, after)) = rest.split_first() {
+            kept.push(*first);
+            rest = after;
+        }
+    }
+    let mut from = 0;
+    while let Some(at) = kept.get(from..).and_then(|t| t.windows(SEP.len()).position(|w| w == SEP))
+    {
+        let start = from.saturating_add(at);
+        let body = start.saturating_add(SEP.len());
+        let rest = kept.get(body..).unwrap_or_default();
+        let digits = |s: &[u8]| s.iter().take_while(|c| c.is_ascii_digit()).count();
+        let a = digits(rest);
+        let b = rest.get(a.saturating_add(1)..).map_or(0, digits);
+        let end = body.saturating_add(a).saturating_add(1).saturating_add(b);
+        let ends_segment = kept.get(end..).is_none_or(|t| t.is_empty() || t.starts_with(SEP));
+        if a > 0 && b > 0 && rest.get(a) == Some(&b'/') && ends_segment {
+            kept.drain(start..end);
+            break;
+        }
+        from = body;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    kept.hash(&mut h);
+    h.finish()
 }
 
 #[cfg(test)]

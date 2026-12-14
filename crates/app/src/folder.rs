@@ -71,6 +71,8 @@ pub(crate) struct Navigation {
     /// Per entry: `None` until sniffed, then whether it is an image.
     image: Vec<Option<bool>>,
     current: usize,
+    /// The files given, to list the folder again on wrap-around.
+    given: Vec<PathBuf>,
 }
 
 /// Which way to step.
@@ -92,7 +94,60 @@ impl Navigation {
             many => (many.to_vec(), 0),
         };
         let image = entries.iter().map(|_| None).collect();
-        Self { entries, image, current }
+        Self { entries, image, current, given: files.to_vec() }
+    }
+
+    /// Sniffs every entry not yet sniffed (the background pass, after the first frame).
+    pub(crate) fn sniff_all(&mut self) {
+        for i in 0..self.entries.len() {
+            self.is_image(i);
+        }
+    }
+
+    /// Takes `other`'s listing (a newer one, or the background pass's), keeping what either
+    /// knows of each file and staying on the current file.
+    pub(crate) fn adopt(&mut self, mut other: Self) {
+        let current = self.entries.get(self.current).cloned();
+        for (path, known) in other.entries.iter().zip(other.image.iter_mut()) {
+            if known.is_none()
+                && let Some(i) = self.entries.iter().position(|p| p == path)
+            {
+                *known = self.image.get(i).copied().flatten();
+            }
+        }
+        other.current = current
+            .and_then(|c| other.entries.iter().position(|p| *p == c))
+            .unwrap_or(other.current);
+        *self = other;
+    }
+
+    /// `(position, count)` among the images, once every entry has been sniffed and the current
+    /// file is one of them (the `12/48` of the title); `None` until then.
+    pub(crate) fn position(&self) -> Option<(usize, usize)> {
+        if self.image.iter().any(Option::is_none) {
+            return None;
+        }
+        let images: Vec<usize> = self
+            .image
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == Some(true))
+            .map(|(i, _)| i)
+            .collect();
+        let at = images.iter().position(|&i| i == self.current)?;
+        Some((at.saturating_add(1), images.len()))
+    }
+
+    /// How many files the set holds, images or not.
+    pub(crate) fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Marks the current file as gone (deleted since it was listed), so steps pass it by.
+    pub(crate) fn forget_current(&mut self) {
+        if let Some(slot) = self.image.get_mut(self.current) {
+            *slot = Some(false);
+        }
     }
 
     fn folder_of(file: &Path) -> (Vec<PathBuf>, usize) {
@@ -160,8 +215,26 @@ impl Navigation {
         if found == self.current {
             return None;
         }
+        // Wrapping around a folder lists it again first: files may have come or gone (§4.5).
+        let wrapped = match step {
+            Step::Next => found < self.current,
+            Step::Previous => found > self.current,
+            Step::First | Step::Last => false,
+        };
+        if wrapped && self.given.len() == 1 {
+            self.adopt(Self::new(&self.given.clone()));
+            return self.step_within(step);
+        }
         self.current = found;
         self.entries.get(found).cloned()
+    }
+
+    /// As [`Navigation::step`], without listing again.
+    fn step_within(&mut self, step: Step) -> Option<PathBuf> {
+        let given = std::mem::take(&mut self.given);
+        let found = self.step(step);
+        self.given = given;
+        found
     }
 }
 
@@ -245,6 +318,30 @@ mod tests {
         // A hidden file opened by name brings the hidden files in.
         let mut hidden = Navigation::new(&[dir.join(".hidden.qoi")]);
         assert_eq!(name(hidden.step(Step::Next)), Some("img1.qoi".into()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_position_shows_once_all_are_sniffed_and_wrapping_lists_again() {
+        let dir = folder(&[("a.qoi", QOI), ("b.txt", b"text"), ("c.qoi", QOI)]);
+        let mut nav = Navigation::new(&[dir.join("a.qoi")]);
+        assert_eq!(nav.position(), None, "not sniffed yet");
+        // The background pass, adopted.
+        let mut pass = Navigation::new(&[dir.join("a.qoi")]);
+        pass.sniff_all();
+        nav.adopt(pass);
+        assert_eq!(nav.position(), Some((1, 2)));
+        assert_eq!(nav.step(Step::Next), Some(dir.join("c.qoi")));
+        assert_eq!(nav.position(), Some((2, 2)));
+        // A new file appears; wrapping lists the folder again and finds it.
+        std::fs::write(dir.join("d.qoi"), QOI).unwrap();
+        assert_eq!(nav.step(Step::Next), Some(dir.join("d.qoi")), "listed again on wrap-around");
+        // A file deleted since: forgotten, and steps pass it by.
+        std::fs::remove_file(dir.join("a.qoi")).unwrap();
+        nav.adopt(Navigation::new(&[dir.join("d.qoi")]));
+        assert_eq!(nav.step(Step::Next), Some(dir.join("c.qoi")), "a is gone: wraps past it to c");
+        nav.forget_current();
+        assert_eq!(nav.step(Step::Next), Some(dir.join("d.qoi")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -931,6 +931,15 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   file named `.png` and shows the EXIF-6 fixture, turned. Still to come in M5: the background
   sniff and `12/48` in the title (M5c), relisting on wrap and deleted files, then prefetch, the
   memory budget and decoding off the main thread (M5d).
+  **M5c (2026-12-13): the count, relisting, deleted files.** After the first frame a thread
+  lists and sniffs the whole navigation set; the main loop takes the result without blocking
+  (at each event, and every 100 ms while it runs) and merges it with anything already sniffed
+  on demand. Then the title gains `n/N`, after the size. Wrapping around lists the folder again
+  (files may have come or gone), keeping what is known. A file deleted since the listing is
+  passed by, and the next title says so once. The RECORD oracle's rule "the title never changes
+  after the first frame" now allows exactly one change: a ` — n/N` segment joining it (each
+  title property compared with its own earlier value, by a fingerprint that ignores that
+  segment; WM_NAME writes the dash as `?`).
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.

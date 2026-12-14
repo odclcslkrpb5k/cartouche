@@ -57,12 +57,29 @@ pub fn judge(requests: &[Request], root: u32, compositor: bool, names: Names) ->
     let mut framed = false; // the window's background is (now) a pixmap
     let mut cleared = false; // a ClearArea since it became framed: the frame is in the window
     let mut mapped = false;
+    // Each title property as last set before the first frame (its fingerprint,
+    // `requests::title_key`): WM_NAME, then _NET_WM_NAME (their encodings differ).
+    let mut title_before: [Option<u64>; 2] = [None, None];
+    let slot = |property: u32| usize::from(property != WM_NAME);
     for r in requests {
+        if let Request::ChangeProperty { window: w, property, title_key, .. } = *r
+            && w == window
+            && (property == WM_NAME || property == names.net_wm_name)
+            && !v.presented
+            && let Some(before) = title_before.get_mut(slot(property))
+        {
+            *before = title_key;
+        }
         // After the first frame, nothing the user can see may change (M2 flicker review).
         if v.presented {
             match *r {
-                Request::ChangeProperty { window: w, property, .. }
-                    if w == window && (property == WM_NAME || property == names.net_wm_name) =>
+                // Only the folder position may join it, once counted (plan §4.8).
+                Request::ChangeProperty { window: w, property, title_key, .. }
+                    if w == window
+                        && (property == WM_NAME || property == names.net_wm_name)
+                        && (title_key.is_none()
+                            || title_key
+                                != title_before.get(slot(property)).copied().flatten()) =>
                 {
                     v.violations.push("the title changed after the first frame".into());
                 }
@@ -99,7 +116,7 @@ pub fn judge(requests: &[Request], root: u32, compositor: bool, names: Names) ->
                     cleared = false;
                 }
             }
-            Request::ChangeProperty { window: w, property, first_value }
+            Request::ChangeProperty { window: w, property, first_value, .. }
                 if w == window && property == opacity =>
             {
                 if first_value == Some(0) {
@@ -306,7 +323,7 @@ mod tests {
     fn presented() -> Vec<crate::requests::Request> {
         vec![
             create(false),
-            ChangeProperty { window: W, property: OPACITY, first_value: Some(0) },
+            ChangeProperty { window: W, property: OPACITY, first_value: Some(0), title_key: None },
             MapWindow { window: W },
             ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(0x40_0005) },
             ClearArea { window: W },
@@ -322,7 +339,7 @@ mod tests {
     fn the_compositor_path_passes() {
         let seq = [
             create(false),
-            ChangeProperty { window: W, property: OPACITY, first_value: Some(0) },
+            ChangeProperty { window: W, property: OPACITY, first_value: Some(0), title_key: None },
             MapWindow { window: W },
             ChangeWindowAttributes { window: W, back_pixel: false, back_pixmap: Some(0x40_0005) },
             ClearArea { window: W },
@@ -392,11 +409,61 @@ mod tests {
         assert_eq!(after(&[]), Vec::<String>::new());
         let has = |v: Vec<String>, want: &str| v.iter().any(|m| m.contains(want));
         for title in [39, NET_WM_NAME] {
-            let v = after(&[ChangeProperty { window: W, property: title, first_value: None }]);
+            let v = after(&[ChangeProperty {
+                window: W,
+                property: title,
+                first_value: None,
+                title_key: None,
+            }]);
             assert!(has(v, "title changed after the first frame"));
         }
-        let v = after(&[ChangeProperty { window: W, property: OPACITY, first_value: Some(0) }]);
+        let v = after(&[ChangeProperty {
+            window: W,
+            property: OPACITY,
+            first_value: Some(0),
+            title_key: None,
+        }]);
         assert!(has(v, "opacity changed after the first frame"));
+        // The folder position may join the title later; nothing else may change.
+        let key = |t: &str| Some(crate::requests::title_key(t.as_bytes()));
+        let titled = |first: &str, later: &str| {
+            let mut seq = vec![ChangeProperty {
+                window: W,
+                property: 39,
+                first_value: None,
+                title_key: key(first),
+            }];
+            seq.extend(presented());
+            seq.push(ChangeProperty {
+                window: W,
+                property: 39,
+                first_value: None,
+                title_key: key(later),
+            });
+            judge(&seq, ROOT, true, NAMES).violations
+        };
+        assert_eq!(
+            titled(
+                "a.png \u{2014} 64\u{d7}48 \u{2014} 100%",
+                "a.png \u{2014} 64\u{d7}48 \u{2014} 100% \u{2014} 1/2"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            titled(
+                "a.png \u{2014} 64\u{d7}48 \u{2014} note",
+                "a.png \u{2014} 64\u{d7}48 \u{2014} 3/12 \u{2014} note"
+            ),
+            Vec::<String>::new()
+        );
+        assert!(has(
+            titled("a.png \u{2014} 64\u{d7}48", "b.png \u{2014} 64\u{d7}48 \u{2014} 1/2"),
+            "title changed"
+        ));
+        assert!(has(
+            titled("a.png \u{2014} 64\u{d7}48", "a.png \u{2014} 64\u{d7}48 \u{2014} 1/"),
+            "title changed"
+        ));
         assert!(has(after(&[UnmapWindow { window: W }]), "unmapped after the first frame"));
         // No ClearArea between framing and the opacity removal.
         let mut seq = presented();
