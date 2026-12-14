@@ -1009,6 +1009,21 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   so a busy host cannot fail it; it catches racing, ignored or shortened delays and a stalled
   animation. Precise timing (on time to a few ms, jitter) needs the idle desktop and many runs:
   a measurement, not a gate step.
+- **M7a (2026-12-14): install and releases, as Quoin and Galley do them.** `install.sh`
+  (`curl -fsSL .../main/install.sh | bash`) installs the latest release into `~/.local` with
+  no root: the binary, the desktop file (its `Exec` and `TryExec` the installed binary's full
+  path) and the scalable icon, each copied beside its target and renamed over it. Releases are
+  named by their 12-character commit; every download is checked against the release's
+  SHA256SUMS; x86_64 and Ubuntu 26.04 are checked (`CARTOUCHE_ANY_OS=1` skips that);
+  `CARTOUCHE_VERSION`, `CARTOUCHE_PREFIX` and `CARTOUCHE_FROM` as Quoin's. Making Cartouche the
+  default viewer is printed, never done. `tools/publish` makes a release of the gate's build of
+  HEAD (refused unless clean, stamped, the binary says HEAD's hash, on origin/main, and new);
+  `tools/install` installs a checkout's build through `install.sh`, or uninstalls. Gate: the
+  desktop file's MIME list must equal the registry's (conformance test; it caught four PNM types
+  a grep had missed), and `tools/test-install` installs into a throwaway prefix and home,
+  validates the desktop file (desktop-file-utils, now in the image), checks the paths, the
+  icon, the binary, that no default changed, and that uninstall removes all three files. The
+  README is now the user's: install, keys, configuration, building.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager

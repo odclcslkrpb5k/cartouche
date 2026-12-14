@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Installs the release build into a throwaway prefix through install.sh and removes it again
+# (tools/install): the desktop file is valid, names the installed binary by its full path and
+# the icon, lists the registry's MIME types (checked by the conformance suite), and the binary
+# runs. Gate step, after the release build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
+prefix=$(mktemp -d)
+trap 'rm -rf "$prefix"' EXIT
+sed 's|@BIN@|/usr/bin/cartouche|g' data/cartouche.desktop.in >"$prefix/template.desktop"
+desktop-file-validate "$prefix/template.desktop" || fail "the desktop file template is not valid"
+rm "$prefix/template.desktop"
+
+# A throwaway home too: the install must leave the user's default applications alone.
+mkdir -p "$prefix/home"
+HOME=$prefix/home CARTOUCHE_PREBUILT=${CARGO_TARGET_DIR:-.cache/target}/release/cartouche \
+  tools/install --prefix "$prefix" 2>"$prefix/said" || { cat "$prefix/said" >&2; fail "install failed"; }
+installed=$prefix/share/applications/cartouche.desktop
+[[ -x "$prefix/bin/cartouche" ]] || fail "no executable installed"
+desktop-file-validate "$installed" || fail "the installed desktop file is not valid"
+if ! grep -qxF "Exec=$prefix/bin/cartouche %F" "$installed" ||
+  ! grep -qxF "TryExec=$prefix/bin/cartouche" "$installed"; then
+  fail "the installed desktop file does not name the installed binary by its full path"
+fi
+grep -qxF "Icon=cartouche" "$installed" || fail "the desktop file does not name the icon"
+cmp -s assets/icons/hicolor/scalable/apps/cartouche.svg "$prefix/share/icons/hicolor/scalable/apps/cartouche.svg" ||
+  fail "the icon was not installed"
+"$prefix/bin/cartouche" --version | grep -q '^cartouche ' || fail "the installed binary does not run"
+grep -q 'xdg-mime default cartouche.desktop image/' "$prefix/said" || fail "no default-viewer suggestion"
+[[ ! -e "$prefix/home/.config/mimeapps.list" && ! -e "$prefix/share/applications/mimeapps.list" ]] ||
+  fail "the install changed the default applications (it may only suggest)"
+
+tools/install --prefix "$prefix" --uninstall 2>/dev/null
+for f in bin/cartouche share/applications/cartouche.desktop share/icons/hicolor/scalable/apps/cartouche.svg; do
+  [[ ! -e "$prefix/$f" ]] || fail "uninstall left $f"
+done
+printf 'test-install: installed, checked and removed\n'

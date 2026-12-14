@@ -130,6 +130,7 @@ step "dependencies (cargo-deny, whole graph)" tools/deny
 step "third-party notices" tools/third-party --check
 step "tests" tests
 step "release build" release_build
+step "install (into a throwaway prefix, and out)" tools/test-install
 step "panic and overflow behaviour (CP-3)" tools/cp3
 step "probe (format, clippy, tests, cargo-deny)" probe_checks
 step "fuzz targets (format, check, cargo-deny)" fuzz_checks

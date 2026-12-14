@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Installs this checkout's release build into ~/.local through install.sh (the same steps a
+# release install takes), or removes it. Run on the host, after ./check or a release build:
+#
+#   tools/install [--prefix DIR]               install
+#   tools/install [--prefix DIR] --uninstall   remove the three files it installed
+#
+# The binary is the gate's (.cache/target/release/cartouche, or CARTOUCHE_PREBUILT).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+prefix=$HOME/.local
+uninstall=0
+while (($#)); do
+  case "$1" in
+    --prefix) prefix=${2:?--prefix needs a directory}; shift 2 ;;
+    --uninstall) uninstall=1; shift ;;
+    *) printf 'install: unknown option %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+if ((uninstall)); then
+  rm -f "$prefix/bin/cartouche" "$prefix/share/applications/cartouche.desktop" \
+    "$prefix/share/icons/hicolor/scalable/apps/cartouche.svg"
+  if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$prefix/share/applications" 2>/dev/null || true
+  fi
+  printf 'removed Cartouche from %s\n' "$prefix" >&2
+  exit 0
+fi
+bin=${CARTOUCHE_PREBUILT:-.cache/target/release/cartouche}
+[[ -x "$bin" ]] || { printf 'install: no release build at %s; run ./check first\n' "$bin" >&2; exit 1; }
+files=$(mktemp -d)
+trap 'rm -rf "$files"' EXIT
+cp "$bin" "$files/cartouche"
+cp data/cartouche.desktop.in "$files/"
+cp assets/icons/hicolor/scalable/apps/cartouche.svg "$files/"
+CARTOUCHE_FROM=$files CARTOUCHE_PREFIX=$prefix bash install.sh

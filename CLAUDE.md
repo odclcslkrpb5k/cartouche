@@ -63,6 +63,10 @@ Licence: MIT.
   only the lines changed since REF (a milestone passes the commit it started from). Results in
   `.cache/mutants/{missed,timeout}.txt`. Always use this wrapper: a shared `CARGO_TARGET_DIR`
   made a whole run meaningless. Not in the gate; part of each milestone's definition of done.
+- `tools/install [--prefix DIR] [--uninstall]`: install this checkout's release build into
+  `~/.local` through `install.sh` (on the host, after `./check`).
+- `tools/publish`: release the gate's build of HEAD on GitHub (on the host; outward-facing, so
+  only when the owner asks). `install.sh` installs the latest release.
 - `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
   without a deadline.
 - The Claude push guard matches command *text*. A shell command that only mentions the

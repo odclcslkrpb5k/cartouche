@@ -23,7 +23,7 @@ RUN apt-get update --error-on=any \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" \
       build-essential pkg-config curl git jq shellcheck \
       xvfb xauth x11-utils x11-xserver-utils xdotool xfwm4 \
-      imagemagick python3-pil librsvg2-bin \
+      imagemagick python3-pil librsvg2-bin desktop-file-utils \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
