@@ -474,7 +474,50 @@ def large_fixtures():
     with open(os.path.join(out, "huge.png"), "wb") as f:
         f.write(encode(huge, "PNG", optimize=True))
 
+def anim_fixtures():
+    """Animations (plan §5, M6): each frame composed on the canvas, referenced by ImageMagick's
+    `-coalesce` (a composer of its own). anim/expect.txt: name, frame count, passes in all, and
+    each frame's delay in ms after the clamp (<= 10 ms is 100 ms, as browsers do)."""
+    import tempfile
+    d = os.path.join(ROOT, "anim")
+    os.makedirs(d, exist_ok=True)
+    lines = ["# name frames passes delays-ms"]
+    with tempfile.TemporaryDirectory() as tmp:
+        def part(name, img):
+            path = os.path.join(tmp, name)
+            img.save(path)
+            return path
+        base = part("base.png", pattern(64, 48))
+        red = part("red.png", Image.new("RGB", (16, 12), (255, 0, 0)))
+        green = part("green.png", Image.new("RGB", (16, 12), (0, 255, 0)))
+        blue = part("blue.png", Image.new("RGB", (8, 8), (0, 0, 255)))
+        # Frame 1 is cleared to transparent after showing (background); frame 2 is undone after
+        # showing (previous), so frame 3 sees frame 1's hole and no green. Delays in
+        # centiseconds: 0 and 1 are clamped to 100 ms, 2 stays 20 ms. -loop 2 is two passes in all:
+        # ImageMagick writes NETSCAPE count 1, repeats after the first, as browsers read it.
+        gif = os.path.join(d, "disposal.gif")
+        # Each frame's page, disposal and delay set inside its own parentheses: ImageMagick 7
+        # applied a bare -page's last value to every frame.
+        def frame(path, page, dispose, delay):
+            return ["(", path, "-repage", page, "-set", "dispose", dispose, "-set", "delay", delay, ")"]
+        subprocess.run(["magick",
+                        *frame(base, "64x48+0+0", "None", "0"),
+                        *frame(red, "64x48+10+8", "Background", "2"),
+                        *frame(green, "64x48+30+20", "Previous", "10"),
+                        *frame(blue, "64x48+2+2", "None", "1"),
+                        "-loop", "2", "+dither", gif], check=True)
+        subprocess.run(["magick", gif, "-coalesce", os.path.join(tmp, "f-%d.png")], check=True)
+        for i in range(4):
+            frame = Image.open(os.path.join(tmp, f"f-{i}.png")).convert("RGBA")
+            with open(os.path.join(d, f"disposal.f{i}.pam"), "wb") as f:
+                f.write(pam(frame))
+        lines.append("disposal.gif 4 2 100,20,100,100")
+    with open(os.path.join(d, "expect.txt"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 if __name__ == "__main__":
+    anim_fixtures()
     png_fixtures()
     jpeg_fixtures()
     colour_fixtures()

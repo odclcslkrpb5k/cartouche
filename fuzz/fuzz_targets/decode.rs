@@ -1,7 +1,8 @@
 //! Every registered format through its adapter (docs/plan.md §9): sniff, probe with tight limits,
 //! then decode at the stored size and at a reduced hint. Beyond "no panic", it asserts what the
 //! interface promises: a decoded raster is never below its hint unless the image is, and never
-//! above the image.
+//! above the image. An animation is played for up to 64 frames, twice: every frame is the
+//! canvas's size, and a restart plays again.
 #![no_main]
 
 use cartouche_format::{Limits, Size};
@@ -27,6 +28,18 @@ fuzz_target!(|data: &[u8]| {
             );
             assert!(raster.size.width() >= hint.width().min(info.stored.width()));
             assert!(raster.size.height() >= hint.height().min(info.stored.height()));
+        }
+    }
+    let Ok(Some(mut anim)) = format.animation(data.into(), &info, LIMITS) else { return };
+    for _pass in 0..2 {
+        for _ in 0..64 {
+            match anim.next_frame() {
+                Ok(Some(frame)) => assert_eq!(frame.raster.size, info.stored),
+                Ok(None) | Err(_) => break,
+            }
+        }
+        if anim.restart().is_err() {
+            break;
         }
     }
 });

@@ -1,0 +1,2 @@
+# name frames passes delays-ms
+disposal.gif 4 2 100,20,100,100

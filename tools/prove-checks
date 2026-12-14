@@ -362,6 +362,26 @@ plant_prefetch_over_budget() {
   sed -i 's/^            if self.slots.len().saturating_add(1).saturating_mul(each) > BUDGET {$/            if self.slots.len().saturating_add(1).saturating_mul(each) > BUDGET.saturating_mul(4) {/' crates/app/src/view/prefetch.rs
 }
 
+# M6a: GIF disposal "previous" never undoes its frame.
+plant_gif_previous_kept() {
+  sed -i 's/^                    self.image = saved;$/                    drop(saved);/' crates/format-gif/src/lib.rs
+}
+
+# M6a: GIF disposal "background" paints white instead of clearing.
+plant_gif_background_white() {
+  sed -i 's/^                        row.fill(0);$/                        row.fill(255);/' crates/format-gif/src/lib.rs
+}
+
+# M6a: a 10 ms delay left as it is (browsers play it as 100 ms).
+plant_delay_clamp_short() {
+  sed -i 's/    if ms <= 10 { 100 } else { ms }/    if ms < 10 { 100 } else { ms }/' crates/format/src/animation.rs
+}
+
+# M6a: one pass too many.
+plant_gif_passes_off_by_one() {
+  sed -i 's/Passes::Times(u32::from(n).saturating_add(1))/Passes::Times(u32::from(n).saturating_add(2))/' crates/format-gif/src/lib.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -524,6 +544,10 @@ plants=(
   "prefetch_never_used|display (Xvfb flicker gate)|the next image was not drawn ahead"
   "prefetch_ignores_height|tests|a_neighbour_is_taken_only_for_its_path_and_window"
   "prefetch_over_budget|tests|neighbours_past_the_budget_are_not_drawn"
+  "gif_previous_kept|tests|animations_compose_every_frame_like_the_reference"
+  "gif_background_white|tests|animations_compose_every_frame_like_the_reference"
+  "delay_clamp_short|tests|delays_of_ten_ms_or_less_are_a_tenth_of_a_second|animations_compose_every_frame_like_the_reference"
+  "gif_passes_off_by_one|tests|animations_compose_every_frame_like_the_reference"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

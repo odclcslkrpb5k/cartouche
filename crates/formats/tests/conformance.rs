@@ -358,3 +358,72 @@ fn one_pixel_thin_jpegs_decode_at_least_every_hint() {
         }
     }
 }
+
+/// Animations (plan §5, M6): every frame composed on the canvas exactly as `ImageMagick`'s
+/// `-coalesce` does it, each delay after the clamp, the passes, the end of a pass, and a restart
+/// that gives the first frame again. A transparent pixel's colour is not compared: it shows
+/// nothing.
+#[test]
+fn animations_compose_every_frame_like_the_reference() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/anim");
+    let list = std::fs::read_to_string(dir.join("expect.txt")).unwrap();
+    let same = |a: &[u8], b: &[u8]| {
+        a.len() == b.len()
+            && a.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .all(|(p, q)| p == q || (p[3] == 0 && q[3] == 0))
+    };
+    let mut checked = 0;
+    for line in list.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [name, frames, passes, delays] = fields[..] else { panic!("bad line: {line}") };
+        let frames: usize = frames.parse().unwrap();
+        let delays: Vec<u32> = delays.split(',').map(|d| d.parse().unwrap()).collect();
+        let data: std::sync::Arc<[u8]> = std::fs::read(dir.join(name)).unwrap().into();
+        let format = sniff(&data).unwrap();
+        let info = format.probe(&data, Limits::default()).unwrap();
+        let mut anim =
+            format.animation(data.clone(), &info, Limits::default()).unwrap().expect("animated");
+        let stem = name.rsplit_once('.').unwrap().0;
+        let reference = |i: usize| read_pam(&dir.join(format!("{stem}.f{i}.pam")));
+        for (i, want_delay) in delays.iter().enumerate().take(frames) {
+            let frame =
+                anim.next_frame().unwrap().unwrap_or_else(|| panic!("{name}: frame {i} missing"));
+            let (w, h, depth, px) = reference(i);
+            assert_eq!(
+                (frame.raster.size.width(), frame.raster.size.height(), depth),
+                (w, h, 4),
+                "{name} f{i}"
+            );
+            assert!(
+                same(&frame.raster.pixels, &px),
+                "{name}: frame {i} differs from the reference"
+            );
+            assert_eq!(frame.delay_ms, *want_delay, "{name}: frame {i}'s delay");
+        }
+        assert!(anim.next_frame().unwrap().is_none(), "{name}: more than {frames} frames");
+        assert_eq!(
+            anim.passes(),
+            cartouche_format::Passes::Times(passes.parse().unwrap()),
+            "{name}"
+        );
+        anim.restart().unwrap();
+        let first = anim.next_frame().unwrap().unwrap();
+        assert!(same(&first.raster.pixels, &reference(0).3), "{name}: a restart begins again");
+        checked += 1;
+    }
+    assert!(checked > 0, "no animation fixtures");
+}
+
+/// Still formats have no animation.
+#[test]
+fn still_formats_have_no_animation() {
+    let png =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/png/rgb8.png"))
+            .unwrap();
+    let format = sniff(&png).unwrap();
+    let info = format.probe(&png, Limits::default()).unwrap();
+    assert!(format.animation(png.into(), &info, Limits::default()).unwrap().is_none());
+}

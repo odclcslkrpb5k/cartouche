@@ -952,6 +952,15 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   decodes on the main thread (an asynchronous miss needs the event loop to wait on workers as
   well as X); the budget counts the viewer's frames, not the helpers' memory.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
+  **M6a (2026-12-14): the animation interface and GIF.** `Format::animation` gives an
+  `Animation` (none for a still, the default): frames composed in full on the canvas, each with
+  its delay after `clamp_delay` (10 ms or less is 100 ms), the passes in all, and a restart. GIF
+  composes on an RGBA canvas, transparent where nothing is drawn; a frame's transparent pixels
+  leave the canvas; after a frame shows, "background" clears its rectangle to transparent and
+  "previous" restores the canvas saved before it. NETSCAPE's count is repeats after the first
+  pass (ImageMagick writes `-loop 2` as 1). The fixture `anim/disposal.gif` exercises every
+  disposal and the clamp; its references are ImageMagick's `-coalesce` frames. The fuzz target
+  plays animations too. Next: APNG and animated WebP (M6b), then playback (M6c).
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager

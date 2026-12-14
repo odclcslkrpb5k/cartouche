@@ -194,6 +194,21 @@ pub trait Format: Send + Sync + fmt::Debug {
         hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError>;
+
+    /// The animation, if the file is one (docs/plan.md §5): frames composed in full on the
+    /// canvas, which is `info.stored`. `None` for a still image, the default. The data is shared
+    /// so the animation can outlive the call.
+    ///
+    /// # Errors
+    /// Why the animation cannot be played.
+    fn animation(
+        &self,
+        _data: std::sync::Arc<[u8]>,
+        _info: &ImageInfo,
+        _limits: Limits,
+    ) -> Result<Option<Box<dyn crate::Animation>>, FormatError> {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

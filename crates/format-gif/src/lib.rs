@@ -1,5 +1,5 @@
 //! GIF (docs/plan.md §5), through the `gif` crate (`forbid(unsafe_code)`, as is its LZW decoder
-//! `weezl`). The first frame is shown until M6 animates.
+//! `weezl`). `decode` gives the first frame; `animation` composes every frame (M6).
 //!
 //! The first frame is placed on the logical screen at its offset, transparent elsewhere, as
 //! browsers show it. A first frame that reaches past the logical screen grows the canvas to
@@ -18,10 +18,12 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
+    Raster, Size, clamp_delay,
 };
 use std::io::Cursor;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Gif;
@@ -45,12 +47,12 @@ fn error(e: &gif::DecodingError) -> FormatError {
 }
 
 /// A decoder giving RGBA, its frame buffer capped by `limits` (as RGBA of the largest image).
-fn decoder(data: &[u8], limits: Limits) -> Result<gif::Decoder<Cursor<&[u8]>>, FormatError> {
+fn decoder<R: std::io::Read>(reader: R, limits: Limits) -> Result<gif::Decoder<R>, FormatError> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     let cap = NonZeroU64::new(limits.max_pixels.saturating_mul(4)).unwrap_or(NonZeroU64::MIN);
     options.set_memory_limit(gif::MemoryLimit::Bytes(cap));
-    options.read_info(Cursor::new(data)).map_err(|e| error(&e))
+    options.read_info(reader).map_err(|e| error(&e))
 }
 
 /// The canvas: the logical screen, grown to hold a first frame that reaches past it.
@@ -74,7 +76,7 @@ impl Format for Gif {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let mut d = decoder(data, limits)?;
+        let mut d = decoder(Cursor::new(data), limits)?;
         let screen = (d.width(), d.height());
         let frame = d
             .next_frame_info()
@@ -93,7 +95,7 @@ impl Format for Gif {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let mut d = decoder(data, limits)?;
+        let mut d = decoder(Cursor::new(data), limits)?;
         let screen = (d.width(), d.height());
         let frame = d
             .next_frame_info()
@@ -142,6 +144,145 @@ impl Format for Gif {
             return Raster::new(size, Channels::Rgb, out);
         }
         Raster::new(size, Channels::Rgba, out)
+    }
+
+    fn animation(
+        &self,
+        data: Arc<[u8]>,
+        info: &ImageInfo,
+        limits: Limits,
+    ) -> Result<Option<Box<dyn Animation>>, FormatError> {
+        limits.check(info.stored)?;
+        Ok(Some(Box::new(GifAnimation::new(data, info.stored, limits)?)))
+    }
+}
+
+/// A frame's rectangle on the canvas.
+#[derive(Clone, Copy)]
+struct Rect {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+}
+
+/// A GIF played: each frame drawn on the canvas, then disposed of as it asks before the next.
+struct GifAnimation {
+    data: Arc<[u8]>,
+    limits: Limits,
+    canvas: Size,
+    decoder: gif::Decoder<Cursor<Arc<[u8]>>>,
+    /// The canvas, RGBA, transparent where nothing has been drawn (as browsers show it).
+    image: Vec<u8>,
+    /// The canvas before a frame that will be undone (disposal "previous").
+    saved: Option<Vec<u8>>,
+    /// The last frame shown and what to do with it before the next.
+    after: Option<(Rect, gif::DisposalMethod)>,
+    passes: Passes,
+}
+
+impl GifAnimation {
+    fn new(data: Arc<[u8]>, canvas: Size, limits: Limits) -> Result<Self, FormatError> {
+        let too_large = FormatError::TooLarge { width: canvas.width(), height: canvas.height() };
+        let len = usize::try_from(canvas.pixels())
+            .ok()
+            .and_then(|p| p.checked_mul(4))
+            .ok_or(too_large)?;
+        let decoder = decoder(Cursor::new(Arc::clone(&data)), limits)?;
+        Ok(Self {
+            data,
+            limits,
+            canvas,
+            decoder,
+            image: vec![0; len],
+            saved: None,
+            after: None,
+            passes: Passes::Times(1),
+        })
+    }
+
+    /// The canvas width in pixels.
+    fn width(&self) -> usize {
+        usize::try_from(self.canvas.width()).unwrap_or(0)
+    }
+
+    /// Byte offsets of each row of `rect` that lies on the canvas, clipped.
+    fn rows(&self, rect: Rect) -> Vec<std::ops::Range<usize>> {
+        let (cw, ch) = (self.width(), usize::try_from(self.canvas.height()).unwrap_or(0));
+        let right = rect.left.saturating_add(rect.width).min(cw);
+        let bottom = rect.top.saturating_add(rect.height).min(ch);
+        (rect.top.min(bottom)..bottom)
+            .map(|y| {
+                let row = y.saturating_mul(cw);
+                let from = row.saturating_add(rect.left.min(right)).saturating_mul(4);
+                from..row.saturating_add(right).saturating_mul(4)
+            })
+            .collect()
+    }
+}
+
+impl Animation for GifAnimation {
+    fn next_frame(&mut self) -> Result<Option<Frame>, FormatError> {
+        // The previous frame's disposal, now that it has been shown.
+        match self.after.take() {
+            Some((rect, gif::DisposalMethod::Background)) => {
+                for range in self.rows(rect) {
+                    if let Some(row) = self.image.get_mut(range) {
+                        row.fill(0);
+                    }
+                }
+            }
+            Some((_, gif::DisposalMethod::Previous)) => {
+                if let Some(saved) = self.saved.take() {
+                    self.image = saved;
+                }
+            }
+            Some((_, gif::DisposalMethod::Keep | gif::DisposalMethod::Any)) | None => {}
+        }
+        let Some(frame) = self.decoder.read_next_frame().map_err(|e| error(&e))? else {
+            return Ok(None);
+        };
+        let rect = Rect {
+            left: usize::from(frame.left),
+            top: usize::from(frame.top),
+            width: usize::from(frame.width),
+            height: usize::from(frame.height),
+        };
+        let (dispose, centis) = (frame.dispose, frame.delay);
+        let pixels = frame.buffer.to_vec();
+        self.passes = match self.decoder.repeat() {
+            gif::Repeat::Infinite => Passes::Forever,
+            // NETSCAPE's count is repeats after the first pass, as browsers play it.
+            gif::Repeat::Finite(n) => Passes::Times(u32::from(n).saturating_add(1)),
+        };
+        if dispose == gif::DisposalMethod::Previous {
+            self.saved = Some(self.image.clone());
+        }
+        // Drawn over the canvas; a transparent pixel leaves what was there.
+        let row_bytes = rect.width.saturating_mul(4).max(1);
+        for (src, range) in pixels.chunks_exact(row_bytes).zip(self.rows(rect)) {
+            let Some(dst) = self.image.get_mut(range) else { continue };
+            for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                if s[3] != 0 {
+                    *d = *s;
+                }
+            }
+        }
+        self.after = Some((rect, dispose));
+        let raster = Raster::new(self.canvas, Channels::Rgba, self.image.clone())?;
+        Ok(Some(Frame { raster, delay_ms: clamp_delay(u32::from(centis).saturating_mul(10)) }))
+    }
+
+    fn restart(&mut self) -> Result<(), FormatError> {
+        self.decoder = decoder(Cursor::new(Arc::clone(&self.data)), self.limits)?;
+        self.image.fill(0);
+        self.saved = None;
+        self.after = None;
+        Ok(())
+    }
+
+    fn passes(&self) -> Passes {
+        self.passes
     }
 }
 
