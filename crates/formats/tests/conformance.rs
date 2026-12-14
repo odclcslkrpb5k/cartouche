@@ -367,20 +367,29 @@ fn one_pixel_thin_jpegs_decode_at_least_every_hint() {
 fn animations_compose_every_frame_like_the_reference() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/anim");
     let list = std::fs::read_to_string(dir.join("expect.txt")).unwrap();
-    let same = |a: &[u8], b: &[u8]| {
+    // RGBA, whatever the raster's channels.
+    let rgba = |r: &Raster| -> Vec<u8> {
+        match r.channels {
+            Channels::Rgba => r.pixels.clone(),
+            Channels::Rgb => {
+                r.pixels.as_chunks::<3>().0.iter().flat_map(|&[a, b, c]| [a, b, c, 255]).collect()
+            }
+        }
+    };
+    // Equal within `max` a channel; a transparent pixel's colour is not compared.
+    let same = |a: &[u8], b: &[u8], max: u8| {
         a.len() == b.len()
-            && a.as_chunks::<4>()
-                .0
-                .iter()
-                .zip(b.as_chunks::<4>().0)
-                .all(|(p, q)| p == q || (p[3] == 0 && q[3] == 0))
+            && a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).all(|(p, q)| {
+                (p[3] == 0 && q[3] == 0) || p.iter().zip(q).all(|(x, y)| x.abs_diff(*y) <= max)
+            })
     };
     let mut checked = 0;
     for line in list.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let [name, frames, passes, delays] = fields[..] else { panic!("bad line: {line}") };
-        let frames: usize = frames.parse().unwrap();
+        let [name, frames, passes, delays, max] = fields[..] else { panic!("bad line: {line}") };
+        let (frames, max): (usize, u8) = (frames.parse().unwrap(), max.parse().unwrap());
         let delays: Vec<u32> = delays.split(',').map(|d| d.parse().unwrap()).collect();
+        assert_eq!(delays.len(), frames, "{name}: a delay a frame");
         let data: std::sync::Arc<[u8]> = std::fs::read(dir.join(name)).unwrap().into();
         let format = sniff(&data).unwrap();
         let info = format.probe(&data, Limits::default()).unwrap();
@@ -388,7 +397,7 @@ fn animations_compose_every_frame_like_the_reference() {
             format.animation(data.clone(), &info, Limits::default()).unwrap().expect("animated");
         let stem = name.rsplit_once('.').unwrap().0;
         let reference = |i: usize| read_pam(&dir.join(format!("{stem}.f{i}.pam")));
-        for (i, want_delay) in delays.iter().enumerate().take(frames) {
+        for (i, want_delay) in delays.iter().enumerate() {
             let frame =
                 anim.next_frame().unwrap().unwrap_or_else(|| panic!("{name}: frame {i} missing"));
             let (w, h, depth, px) = reference(i);
@@ -398,23 +407,23 @@ fn animations_compose_every_frame_like_the_reference() {
                 "{name} f{i}"
             );
             assert!(
-                same(&frame.raster.pixels, &px),
+                same(&rgba(&frame.raster), &px, max),
                 "{name}: frame {i} differs from the reference"
             );
             assert_eq!(frame.delay_ms, *want_delay, "{name}: frame {i}'s delay");
         }
         assert!(anim.next_frame().unwrap().is_none(), "{name}: more than {frames} frames");
-        assert_eq!(
-            anim.passes(),
-            cartouche_format::Passes::Times(passes.parse().unwrap()),
-            "{name}"
-        );
+        let want = match passes.parse().unwrap() {
+            0 => cartouche_format::Passes::Forever,
+            n => cartouche_format::Passes::Times(n),
+        };
+        assert_eq!(anim.passes(), want, "{name}");
         anim.restart().unwrap();
         let first = anim.next_frame().unwrap().unwrap();
-        assert!(same(&first.raster.pixels, &reference(0).3), "{name}: a restart begins again");
+        assert!(same(&rgba(&first.raster), &reference(0).3, max), "{name}: a restart begins again");
         checked += 1;
     }
-    assert!(checked > 0, "no animation fixtures");
+    assert!(checked >= 4, "only {checked} animation fixtures");
 }
 
 /// Still formats have no animation.

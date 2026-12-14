@@ -1,2 +1,5 @@
-# name frames passes delays-ms
-disposal.gif 4 2 100,20,100,100
+# name frames passes(0 forever) delays-ms max-diff
+disposal.gif 4 2 100,20,100,100 0
+blend.apng 4 2 100,20,100,100 1
+default-image.apng 2 0 50,50 0
+alpha.webp 3 3 40,100,120 0

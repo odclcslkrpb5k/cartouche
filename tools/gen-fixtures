@@ -474,6 +474,80 @@ def large_fixtures():
     with open(os.path.join(out, "huge.png"), "wb") as f:
         f.write(encode(huge, "PNG", optimize=True))
 
+def apng_bytes(size, frames, plays, default=None):
+    """An APNG, chunk by chunk: IHDR (RGBA, 8-bit), acTL, then per frame fcTL and its data (the
+    first in IDAT unless a separate default image takes IDAT)."""
+    import zlib
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    def data(img):
+        rows = img.tobytes()
+        stride = img.width * 4
+        return zlib.compress(b"".join(b"\0" + rows[y * stride:(y + 1) * stride] for y in range(img.height)))
+
+    out = [b"\x89PNG\r\n\x1a\n", chunk(b"IHDR", struct.pack(">IIBBBBB", size[0], size[1], 8, 6, 0, 0, 0)),
+           chunk(b"acTL", struct.pack(">II", len(frames), plays))]
+    seq = 0
+    if default is not None:
+        out.append(chunk(b"IDAT", data(default)))
+    for i, fr in enumerate(frames):
+        img, (x, y), (num, den) = fr["img"], fr["at"], fr["delay"]
+        out.append(chunk(b"fcTL", struct.pack(">IIIIIHHBB", seq, img.width, img.height, x, y, num, den, fr["dispose"], fr["blend"])))
+        seq += 1
+        if i == 0 and default is None:
+            out.append(chunk(b"IDAT", data(img)))
+        else:
+            out.append(chunk(b"fdAT", struct.pack(">I", seq) + data(img)))
+            seq += 1
+    out.append(chunk(b"IEND", b""))
+    return b"".join(out)
+
+
+def apng_compose(size, frames):
+    """Each frame as the APNG spec composes it, in floating point, rounded: the canvas starts
+    transparent black; "over" is straight-alpha source-over; after a frame shows, dispose 1
+    clears its rectangle and dispose 2 restores the canvas as it was before it (dispose 2 on the
+    first frame counts as 1)."""
+    w, h = size
+    canvas = [(0, 0, 0, 0)] * (w * h)
+    shown, after = [], None
+    for i, fr in enumerate(frames):
+        if after is not None:
+            (ax, ay, aw, ah), op, saved = after
+            if op == 1:
+                for yy in range(ay, ay + ah):
+                    for xx in range(ax, ax + aw):
+                        canvas[yy * w + xx] = (0, 0, 0, 0)
+            elif op == 2:
+                canvas = saved
+        img, (x, y) = fr["img"], fr["at"]
+        op = 1 if (fr["dispose"] == 2 and i == 0) else fr["dispose"]
+        saved = list(canvas) if op == 2 else None
+        px = img.load()
+        for yy in range(img.height):
+            for xx in range(img.width):
+                s = px[xx, yy]
+                at = (y + yy) * w + (x + xx)
+                if fr["blend"] == 0:
+                    canvas[at] = s
+                    continue
+                d = canvas[at]
+                sa, da = s[3] / 255, d[3] / 255
+                oa = sa + da * (1 - sa)
+                if oa == 0:
+                    canvas[at] = (0, 0, 0, 0)
+                    continue
+                c = [round((s[k] * sa + d[k] * da * (1 - sa)) / oa) for k in range(3)]
+                canvas[at] = (c[0], c[1], c[2], round(oa * 255))
+        after = ((x, y, img.width, img.height), op, saved)
+        out = Image.new("RGBA", size)
+        out.putdata(canvas)
+        shown.append(out)
+    return shown
+
+
 def anim_fixtures():
     """Animations (plan §5, M6): each frame composed on the canvas, referenced by ImageMagick's
     `-coalesce` (a composer of its own). anim/expect.txt: name, frame count, passes in all, and
@@ -481,7 +555,9 @@ def anim_fixtures():
     import tempfile
     d = os.path.join(ROOT, "anim")
     os.makedirs(d, exist_ok=True)
-    lines = ["# name frames passes delays-ms"]
+    for old in os.listdir(d):  # no reference outlives its fixture
+        os.remove(os.path.join(d, old))
+    lines = ["# name frames passes(0 forever) delays-ms max-diff"]
     with tempfile.TemporaryDirectory() as tmp:
         def part(name, img):
             path = os.path.join(tmp, name)
@@ -511,7 +587,69 @@ def anim_fixtures():
             frame = Image.open(os.path.join(tmp, f"f-{i}.png")).convert("RGBA")
             with open(os.path.join(d, f"disposal.f{i}.pam"), "wb") as f:
                 f.write(pam(frame))
-        lines.append("disposal.gif 4 2 100,20,100,100")
+        lines.append("disposal.gif 4 2 100,20,100,100 0")
+
+    def frames_of(path):
+        """Each frame as Pillow composes it (its APNG and WebP readers apply blend and dispose)."""
+        img = Image.open(path)
+        out = []
+        for i in range(img.n_frames):
+            img.seek(i)
+            out.append(img.convert("RGBA"))
+        return out
+
+    def write_frames(stem, frames):
+        for i, frame in enumerate(frames):
+            with open(os.path.join(d, f"{stem}.f{i}.pam"), "wb") as f:
+                f.write(pam(frame))
+
+    def square(colour, size=(16, 12), at=(0, 0), base=None):
+        img = base.copy() if base is not None else Image.new("RGBA", (64, 48), (0, 0, 0, 0))
+        img.paste(Image.new("RGBA", size, colour), at)
+        return img
+
+    # APNG, written chunk by chunk so every frame's pixels are exactly as chosen, and referenced
+    # by apng_compose below, written from the APNG spec (Pillow cannot serve: its reader pastes
+    # an "over" frame with itself as the mask, blending alpha linearly where APNG composes it,
+    # and its writer relies on that). Frames: an opaque-and-translucent base; a red ring blended
+    # over (clear inside, translucent on one edge), disposed to background; a green square
+    # blended source, undone after showing (previous); a blue square over. Delays 5, 20, 100
+    # and 1 ms; two passes.
+    base = pattern(64, 48, alpha=True)
+    ring = Image.new("RGBA", (16, 12), (255, 0, 0, 255))
+    ring.paste(Image.new("RGBA", (8, 6), (0, 0, 0, 0)), (4, 3))
+    ring.paste(Image.new("RGBA", (16, 2), (255, 0, 0, 100)), (0, 10))
+    apng = [
+        dict(img=base, at=(0, 0), delay=(5, 1000), dispose=0, blend=0),
+        dict(img=ring, at=(10, 8), delay=(20, 1000), dispose=1, blend=1),
+        dict(img=Image.new("RGBA", (16, 12), (0, 255, 0, 255)), at=(30, 20), delay=(10, 100), dispose=2, blend=0),
+        dict(img=Image.new("RGBA", (8, 8), (0, 0, 255, 160)), at=(2, 2), delay=(1, 1000), dispose=0, blend=1),
+    ]
+    with open(os.path.join(d, "blend.apng"), "wb") as f:
+        f.write(apng_bytes((64, 48), apng, plays=2))
+    write_frames("blend", apng_compose((64, 48), apng))
+    lines.append("blend.apng 4 2 100,20,100,100 1")
+    # A default image that is not part of the animation (no fcTL before IDAT), then two frames.
+    default = Image.new("RGBA", (64, 48), (255, 255, 0, 255))
+    frames = [
+        dict(img=pattern(64, 48, alpha=True), at=(0, 0), delay=(50, 1000), dispose=0, blend=0),
+        dict(img=Image.new("RGBA", (16, 12), (0, 0, 255, 255)), at=(5, 5), delay=(50, 1000), dispose=0, blend=1),
+    ]
+    with open(os.path.join(d, "default-image.apng"), "wb") as f:
+        f.write(apng_bytes((64, 48), frames, plays=0, default=default))
+    write_frames("default-image", apng_compose((64, 48), frames))
+    lines.append("default-image.apng 2 0 50,50 0")
+    # Animated WebP, lossless, with transparency: three frames, three passes.
+    path = os.path.join(d, "alpha.webp")
+    webp_frames = [
+        pattern(64, 48, alpha=True),
+        square((255, 0, 0, 255), at=(20, 10)),
+        square((0, 255, 0, 200), size=(30, 20), at=(4, 4), base=pattern(64, 48, alpha=True)),
+    ]
+    webp_frames[0].save(path, "WEBP", save_all=True, append_images=webp_frames[1:], lossless=True,
+                        exact=True, duration=[40, 8, 120], loop=3)
+    write_frames("alpha", frames_of(path))
+    lines.append("alpha.webp 3 3 40,100,120 0")
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 

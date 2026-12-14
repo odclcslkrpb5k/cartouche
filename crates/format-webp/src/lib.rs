@@ -16,10 +16,12 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
+    Raster, Size, clamp_delay,
 };
 use image_webp::{DecodingError, WebPDecoder};
 use std::io::Cursor;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Webp;
@@ -42,8 +44,11 @@ fn error(e: &DecodingError) -> FormatError {
 }
 
 /// A decoder whose own allocations are capped by `limits` (as RGBA of the largest image).
-fn decoder(data: &[u8], limits: Limits) -> Result<WebPDecoder<Cursor<&[u8]>>, FormatError> {
-    let mut d = WebPDecoder::new(Cursor::new(data)).map_err(|e| error(&e))?;
+fn decoder<R: std::io::BufRead + std::io::Seek>(
+    input: R,
+    limits: Limits,
+) -> Result<WebPDecoder<R>, FormatError> {
+    let mut d = WebPDecoder::new(input).map_err(|e| error(&e))?;
     d.set_memory_limit(usize::try_from(limits.max_pixels.saturating_mul(4)).unwrap_or(usize::MAX));
     Ok(d)
 }
@@ -68,7 +73,7 @@ impl Format for Webp {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let mut d = decoder(data, limits)?;
+        let mut d = decoder(Cursor::new(data), limits)?;
         let (w, h) = d.dimensions();
         let stored = Size::new(w, h).ok_or(FormatError::Corrupt("zero-sized WebP"))?;
         limits.check(stored)?;
@@ -92,7 +97,7 @@ impl Format for Webp {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let mut d = decoder(data, limits)?;
+        let mut d = decoder(Cursor::new(data), limits)?;
         let (w, h) = d.dimensions();
         let size = Size::new(w, h).ok_or(FormatError::Corrupt("zero-sized WebP"))?;
         if size != info.stored {
@@ -103,6 +108,70 @@ impl Format for Webp {
         d.read_image(&mut buf).map_err(|e| error(&e))?;
         let channels = if d.has_alpha() { Channels::Rgba } else { Channels::Rgb };
         Raster::new(size, channels, buf)
+    }
+
+    fn animation(
+        &self,
+        data: Arc<[u8]>,
+        info: &ImageInfo,
+        limits: Limits,
+    ) -> Result<Option<Box<dyn Animation>>, FormatError> {
+        limits.check(info.stored)?;
+        let d = decoder(Cursor::new(Arc::clone(&data)), limits)?;
+        // `read_frame` panics on a still image: only an animation with frames to play gets here.
+        if !d.is_animated() || d.num_frames() < 2 {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(WebpAnimation::new(data, info.stored, limits)?)))
+    }
+}
+
+/// An animated WebP played: `image-webp` composes each frame on its canvas (blend and dispose
+/// included) and gives its duration.
+struct WebpAnimation {
+    data: Arc<[u8]>,
+    limits: Limits,
+    canvas: Size,
+    decoder: WebPDecoder<Cursor<Arc<[u8]>>>,
+    buf: Vec<u8>,
+    channels: Channels,
+    passes: Passes,
+}
+
+impl WebpAnimation {
+    fn new(data: Arc<[u8]>, canvas: Size, limits: Limits) -> Result<Self, FormatError> {
+        let decoder = decoder(Cursor::new(Arc::clone(&data)), limits)?;
+        let too_large = FormatError::TooLarge { width: canvas.width(), height: canvas.height() };
+        let buf = vec![0; decoder.output_buffer_size().ok_or(too_large)?];
+        let channels = if decoder.has_alpha() { Channels::Rgba } else { Channels::Rgb };
+        // WebP's loop count is passes in all; 0 plays forever.
+        let passes = match decoder.loop_count() {
+            image_webp::LoopCount::Forever => Passes::Forever,
+            image_webp::LoopCount::Times(n) => Passes::Times(u32::from(n.get())),
+        };
+        Ok(Self { data, limits, canvas, decoder, buf, channels, passes })
+    }
+}
+
+impl Animation for WebpAnimation {
+    fn next_frame(&mut self) -> Result<Option<Frame>, FormatError> {
+        match self.decoder.read_frame(&mut self.buf) {
+            Ok(ms) => {
+                let raster = Raster::new(self.canvas, self.channels, self.buf.clone())?;
+                Ok(Some(Frame { raster, delay_ms: clamp_delay(ms) }))
+            }
+            Err(DecodingError::NoMoreFrames) => Ok(None),
+            Err(e) => Err(error(&e)),
+        }
+    }
+
+    fn restart(&mut self) -> Result<(), FormatError> {
+        *self = Self::new(Arc::clone(&self.data), self.canvas, self.limits)?;
+        Ok(())
+    }
+
+    fn passes(&self) -> Passes {
+        self.passes
     }
 }
 

@@ -382,6 +382,26 @@ plant_gif_passes_off_by_one() {
   sed -i 's/Passes::Times(u32::from(n).saturating_add(1))/Passes::Times(u32::from(n).saturating_add(2))/' crates/format-gif/src/lib.rs
 }
 
+# M6b: APNG "over" composes the canvas over the frame, not the frame over the canvas.
+plant_apng_over_as_source() {
+  sed -i 's/^                    png::BlendOp::Over => over(\*s, \*d),$/                    png::BlendOp::Over => over(*d, *s),/' crates/format-png/src/lib.rs
+}
+
+# M6b: an APNG's default image (not part of the animation) is played as its first frame.
+plant_apng_default_image_played() {
+  sed -i 's/^        if self.reader.info().frame_control.is_none() {$/        if self.reader.info().frame_control.is_none() \&\& self.frames == 0 {/' crates/format-png/src/lib.rs
+}
+
+# M6b: animated WebP treated as a still.
+plant_webp_never_animated() {
+  sed -i 's/^        if !d.is_animated() || d.num_frames() < 2 {$/        if !d.is_animated() || d.num_frames() < 99 {/' crates/format-webp/src/lib.rs
+}
+
+# M6b: APNG "over" alpha scaled wrongly.
+plant_apng_over_alpha() {
+  sed -i 's|let a = u8::try_from(alpha.saturating_add(127) / 255).unwrap_or(u8::MAX);|let a = u8::try_from(alpha.saturating_add(127) / 256).unwrap_or(u8::MAX);|' crates/format-png/src/lib.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -548,6 +568,10 @@ plants=(
   "gif_background_white|tests|animations_compose_every_frame_like_the_reference"
   "delay_clamp_short|tests|delays_of_ten_ms_or_less_are_a_tenth_of_a_second|animations_compose_every_frame_like_the_reference"
   "gif_passes_off_by_one|tests|animations_compose_every_frame_like_the_reference"
+  "apng_over_as_source|tests|animations_compose_every_frame_like_the_reference"
+  "apng_default_image_played|tests|animations_compose_every_frame_like_the_reference"
+  "webp_never_animated|tests|animations_compose_every_frame_like_the_reference"
+  "apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

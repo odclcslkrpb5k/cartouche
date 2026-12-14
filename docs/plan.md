@@ -961,6 +961,18 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   pass (ImageMagick writes `-loop 2` as 1). The fixture `anim/disposal.gif` exercises every
   disposal and the clamp; its references are ImageMagick's `-coalesce` frames. The fuzz target
   plays animations too. Next: APNG and animated WebP (M6b), then playback (M6c).
+  **M6b (2026-12-14): APNG and animated WebP.** APNG composes the `png` crate's subframes on an
+  RGBA canvas: source or straight-alpha "over" blending; after a frame shows, dispose to
+  background or to the canvas before it ("previous" on the first frame counts as background); a
+  default image that is not part of the animation is passed by; delays are num/den seconds (den
+  0 is 100); `num_plays` 0 is forever. Animated WebP comes composed from `image-webp`
+  (`read_frame`, which panics on a still, so only an animation with two or more frames gets
+  there); its loop count is passes in all. References: the APNG fixtures are written chunk by
+  chunk in tools/gen-fixtures and composed there from the APNG spec, because Pillow's reader
+  blends "over" alpha linearly (its writer relies on it), so its frames are wrong wherever a
+  translucent pixel lands on a translucent canvas; `over` is also checked against the spec's
+  formula in a unit test. The WebP references are Pillow's (libwebp's animation decoder). The
+  animations seed the fuzz corpus.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager
