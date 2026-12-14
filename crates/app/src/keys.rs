@@ -14,6 +14,16 @@ pub(crate) enum Action {
     ToggleFullscreen,
     /// Escape: leave fullscreen; it never closes the window.
     LeaveFullscreen,
+    /// `0`, `F`, keypad 0: fit the window (docs/plan.md §4.5).
+    Fit,
+    /// `1`, keypad 1: actual size, about the pointer.
+    ActualSize,
+    /// `+` (or `=`, its unshifted key), keypad plus: one step in, about the pointer.
+    ZoomIn,
+    /// `-`, keypad minus: one step out.
+    ZoomOut,
+    /// The arrows, when zoomed: pan by an eighth of the window (dx, dy in eighths).
+    Pan(i8, i8),
 }
 
 /// The view keys.
@@ -47,6 +57,14 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0x72, false) => Some(Action::View(ViewKey::RotateClockwise)),
         (0x52, false) => Some(Action::View(ViewKey::RotateCounterClockwise)),
         (0xffc8, _) => Some(Action::ToggleFullscreen),
+        (0x30 | 0x46 | 0xffb0 | 0xff9e, false) => Some(Action::Fit),
+        (0x31 | 0xffb1 | 0xff9c, false) => Some(Action::ActualSize),
+        (0x2b | 0x3d | 0xffab, false) => Some(Action::ZoomIn),
+        (0x2d | 0xffad, false) => Some(Action::ZoomOut),
+        (0xff51, false) => Some(Action::Pan(1, 0)),
+        (0xff53, false) => Some(Action::Pan(-1, 0)),
+        (0xff52, false) => Some(Action::Pan(0, 1)),
+        (0xff54, false) => Some(Action::Pan(0, -1)),
         (0xff1b, _) => Some(Action::LeaveFullscreen),
         _ => None,
     }
@@ -82,5 +100,11 @@ mod tests {
         assert_eq!(action(0x61, false), None);
         assert_eq!(action(0xffc8, false), Some(Action::ToggleFullscreen), "F11");
         assert_eq!(action(0xff1b, false), Some(Action::LeaveFullscreen), "Escape never closes");
+        assert_eq!(action(0x30, false), Some(Action::Fit), "0");
+        assert_eq!(action(0x46, false), Some(Action::Fit), "F");
+        assert_eq!(action(0x31, false), Some(Action::ActualSize), "1");
+        assert_eq!(action(0x2b, false), Some(Action::ZoomIn), "+");
+        assert_eq!(action(0x2d, false), Some(Action::ZoomOut), "-");
+        assert_eq!(action(0xff51, false), Some(Action::Pan(1, 0)), "Left shows more of the left");
     }
 }

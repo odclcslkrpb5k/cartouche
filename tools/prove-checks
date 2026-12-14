@@ -271,6 +271,26 @@ plant_fullscreen_not_prestaged() {
   sed -i 's/^            .background_pixmap(pixmap)$/            .background_pixmap(x11rb::NONE)/' crates/display/src/x11.rs
 }
 
+# M4d: zoom about the window's centre whatever the pointer: `1` shows the wrong crop.
+plant_zoom_ignores_pointer() {
+  sed -i 's/^            let at = display.pointer(shown)?;$/            let at = display.pointer(shown)?.filter(|_| shown.size().width() == 0);/' crates/app/src/view.rs
+}
+
+# M4d: never decode above the window's size: a zoom past it upscales a small raster.
+plant_zoom_decodes_window_size() {
+  sed -i 's/^            let full = orientation.display_size(info.stored);$/            let full = params.plan.window;/' crates/app/src/decode.rs
+}
+
+# M4d: zoomed pixels always filtered, never nearest: 400% is no longer crisp blocks.
+plant_zoom_never_nearest() {
+  sed -i 's|fx <= 1.0 / 3.0)|fx < 0.0)|' crates/pipeline/src/render.rs
+}
+
+# M4d: actual size has no key.
+plant_actual_size_key_missing() {
+  sed -i 's/^        (0x31 | 0xffb1 | 0xff9c, false) => Some(Action::ActualSize),$/        (0xffb1 | 0xff9c, false) => Some(Action::ActualSize),/' crates/app/src/keys.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -415,6 +435,10 @@ plants=(
   "view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the key was never shown"
   "resize_exposes_wrong_colour|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference"
   "resize_ignored|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown"
+  "zoom_ignores_pointer|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
+  "zoom_decodes_window_size|tests|a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution"
+  "zoom_never_nearest|tests|four_hundred_percent_is_blocks_of_one_source_pixel_each"
+  "actual_size_key_missing|tests|keys::tests"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

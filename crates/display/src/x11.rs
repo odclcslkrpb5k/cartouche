@@ -161,6 +161,12 @@ pub enum UiEvent {
     Resized(Size),
     /// A double click without movement (docs/plan.md §4.5: fullscreen).
     DoubleClick,
+    /// A mouse button pressed at a window position (4 and 5 are the wheel), with Ctrl or not.
+    Press { button: u8, x: i32, y: i32, ctrl: bool },
+    /// The pointer moved while button 1 was held (the latest of a burst).
+    Drag { x: i32, y: i32 },
+    /// A mouse button released.
+    Release { button: u8 },
     /// A key, as its keysym with Shift and Lock applied (ICCCM's selection: `R` with Shift, `r`
     /// without), and whether Ctrl was held. The app decides what each means (docs/plan.md §4.5).
     Key { keysym: u32, ctrl: bool },
@@ -359,7 +365,9 @@ impl Display {
                     | EventMask::STRUCTURE_NOTIFY
                     | EventMask::PROPERTY_CHANGE
                     | EventMask::KEY_PRESS
-                    | EventMask::BUTTON_PRESS,
+                    | EventMask::BUTTON_PRESS
+                    | EventMask::BUTTON_RELEASE
+                    | EventMask::BUTTON1_MOTION,
             );
         self.conn.create_window(
             self.depth,
@@ -620,6 +628,19 @@ impl Display {
         self.conn.flush()?;
         shown.presented = Some(frame);
         Ok(())
+    }
+
+    /// The pointer's position in the window, if it is inside it (zoom about the pointer).
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn pointer(&mut self, shown: &Shown) -> Result<Option<(i32, i32)>, DisplayError> {
+        let p = self.conn.query_pointer(shown.window)?.reply()?;
+        let (x, y) = (i32::from(p.win_x), i32::from(p.win_y));
+        let inside = p.same_screen
+            && (0..i32::try_from(shown.size.width()).unwrap_or(i32::MAX)).contains(&x)
+            && (0..i32::try_from(shown.size.height()).unwrap_or(i32::MAX)).contains(&y);
+        Ok(inside.then_some((x, y)))
     }
 
     /// The size of the monitor the window is on (the `RandR` monitor holding its centre), the
@@ -900,18 +921,43 @@ impl Display {
                     self.answer_sync()?;
                 }
                 Event::Expose(e) if e.window == shown.window => self.repaint(shown, &e)?,
-                Event::ButtonPress(b) if b.event == shown.window && b.detail == 1 => {
-                    // Two presses within 400 ms, 3 pixels of each other: a double click.
-                    let now = Instant::now();
-                    let double = self.last_click.is_some_and(|(t, x, y)| {
-                        now.duration_since(t) <= Duration::from_millis(400)
-                            && (b.event_x - x).abs() <= 3
-                            && (b.event_y - y).abs() <= 3
-                    });
-                    self.last_click = if double { None } else { Some((now, b.event_x, b.event_y)) };
-                    if double {
-                        return Ok(Some(UiEvent::DoubleClick));
+                Event::ButtonPress(b) if b.event == shown.window => {
+                    let ctrl = u16::from(b.state) & 4 != 0;
+                    if b.detail == 1 {
+                        // Two presses within 400 ms, 3 pixels of each other: a double click.
+                        let now = Instant::now();
+                        let double = self.last_click.is_some_and(|(t, x, y)| {
+                            now.duration_since(t) <= Duration::from_millis(400)
+                                && (b.event_x - x).abs() <= 3
+                                && (b.event_y - y).abs() <= 3
+                        });
+                        self.last_click =
+                            if double { None } else { Some((now, b.event_x, b.event_y)) };
+                        if double {
+                            return Ok(Some(UiEvent::DoubleClick));
+                        }
                     }
+                    let (x, y) = (i32::from(b.event_x), i32::from(b.event_y));
+                    return Ok(Some(UiEvent::Press { button: b.detail, x, y, ctrl }));
+                }
+                Event::ButtonRelease(b) if b.event == shown.window => {
+                    return Ok(Some(UiEvent::Release { button: b.detail }));
+                }
+                Event::MotionNotify(m) if m.event == shown.window => {
+                    // Only the latest position of a burst counts.
+                    let (mut x, mut y) = (i32::from(m.event_x), i32::from(m.event_y));
+                    while let Some(next) = self.conn.poll_for_event()? {
+                        match next {
+                            Event::MotionNotify(n) if n.event == shown.window => {
+                                (x, y) = (i32::from(n.event_x), i32::from(n.event_y));
+                            }
+                            other => {
+                                self.queued.push_back(other);
+                                break;
+                            }
+                        }
+                    }
+                    return Ok(Some(UiEvent::Drag { x, y }));
                 }
                 Event::MappingNotify(_) => self.keymap = None,
                 _ => {}

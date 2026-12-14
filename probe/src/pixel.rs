@@ -158,6 +158,13 @@ fn keycode_for(conn: &RustConnection, keysym: u32) -> Result<Option<(u8, u16)>, 
 /// Sends a key press and release to `window`, as a synthetic event.
 fn press(conn: &RustConnection, root: u32, window: u32, keysym: u32) -> Result<(), String> {
     let (code, state) = keycode_for(conn, keysym)?.ok_or("no key types that keysym")?;
+    // The pointer to (w/4, h/3) in the window first, so a key that zooms about the pointer
+    // (`1`, `+`) has a known point, and one that is not the centre (zoom's fallback when the
+    // pointer is outside). No other key reads it.
+    let geometry = conn.get_geometry(window).map_err(s)?.reply().map_err(s)?;
+    let (cx, cy) = (geometry.width / 4, geometry.height / 3);
+    let to = (i16::try_from(cx).unwrap_or(0), i16::try_from(cy).unwrap_or(0));
+    conn.warp_pointer(x11rb::NONE, window, 0, 0, 0, 0, to.0, to.1).map_err(s)?;
     for response_type in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
         let event = KeyPressEvent {
             response_type,

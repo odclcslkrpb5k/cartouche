@@ -868,6 +868,21 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   to the size before. xtest takes a 3000×2000 pattern (planned by xtest from the work area and
   decorations, with the planner's rounding) to a 1620×1080 rendering on the 1920×1080 screen,
   with a non-black margin colour so that an unpainted gap cannot pass for it.
+  **M4d (2026-12-13): zoom and pan.** The keys and mouse of §4.5. Zoom is clamped between fit
+  and 3200%, about the pointer (the window's centre when the pointer is outside); fit is the
+  absence of a zoom, so a resize while fitted stays fitted, and a flip or turn fits again. The
+  renderer draws only the viewport: the visible rectangle is mapped back through the
+  orientation, cropped from the cached raster and resampled alone (nearest from 300%, Lanczos3
+  below). The helper decodes again only when the zoomed size needs more pixels than its cache
+  holds (a JPEG fitted by DCT scaling, then 100%). The title's percentage follows the zoom.
+  **Not yet as §4.5 says:** no idle full decode, mip pyramid or pre-rendered pan pixmap. A pan
+  step renders the viewport again from the cached raster (a drag step is `fast`, so a raster
+  too small for it is upscaled softly and sharpened after 200 ms of quiet). Whether that holds
+  a frame per refresh at intermediate zooms of large images is measured on the desktop, with
+  M5's memory budget, before the pyramid is built.
+  xtest presses `1` on a 2400×1800 coordinate-coded PNG with the pointer off-centre: the
+  fitted frame is judged close to Pillow's reduction, the 100% frame exactly against the crop
+  that keeps the point under the pointer still.
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,

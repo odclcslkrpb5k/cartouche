@@ -152,6 +152,50 @@ for path in "--compositor" ""; do
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
+# Actual size (M4d): `1` on a 2400x1800 PNG whose every pixel encodes its own coordinates. The
+# fitted first frame is a Lanczos reduction, judged close to Pillow's; at 100% nothing is
+# resampled, so the zoomed frame is judged exactly: the crop that keeps the image point under
+# the pointer (the probe puts it at a quarter across, a third down) where it was, clamped.
+# Every capture after the key must be the old frame or that crop: nothing in between.
+python3 -I -c "
+import sys; from PIL import Image
+w, h = 2400, 1800
+img = Image.new(\"RGB\", (w, h))
+img.putdata([(x & 255, y & 255, (x >> 8) << 4 | (y >> 8)) for y in range(h) for x in range(w)])
+img.save(sys.argv[1])
+" "$out/coords.png"
+read -r fit_w fit_h zoom_x zoom_y < <(python3 -I -c "
+import math, sys
+l, r, t, b = (int(v) for v in sys.argv[1].split(\", \"))
+_, _, aw, ah = (int(v) for v in sys.argv[2].split(\", \"))
+W, H = 2400, 1800
+bw, bh = aw - l - r, ah - t - b
+if W * bh >= H * bw: ww, wh = bw, max(1, min(bh, (2 * H * bw + W) // (2 * W)))
+else: ww, wh = max(1, min(bw, (2 * W * bh + H) // (2 * H))), bh
+away = lambda v: math.floor(v + 0.5) if v >= 0 else -math.floor(-v + 0.5)
+s = min(ww / W, wh / H, 1.0)
+def origin(win, size, at):
+    shown = max(1, away(size * s))
+    fitted = (win - shown) // 2
+    point = (at - fitted) / s
+    return min(0, max(win - size, away(at - point)))
+print(ww, wh, origin(ww, W, ww // 4), origin(wh, H, wh // 3))
+" "$extents" "$area")
+python3 -I -c "
+import sys; from PIL import Image
+w, h, x, y = (int(v) for v in sys.argv[3:7])
+src = Image.open(sys.argv[1])
+src.resize((w, h), Image.Resampling.LANCZOS).save(sys.argv[2])
+src.crop((-x, -y, -x + w, -y + h)).save(sys.argv[7])
+" "$out/coords.png" "$out/coords-fit.ppm" "$fit_w" "$fit_h" "$zoom_x" "$zoom_y" "$out/coords-1to1.ppm"
+for path in "--compositor" ""; do
+  label=actual-size${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/coords-fit.ppm" --close 400 --key 0x31 \
+      --then "$out/coords-1to1.ppm" --runs "$runs" -- "$app" "$out/coords.png"; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
 # Errors: the frame is the logo centred on the background, black (plan §4.6), and the title
 # (set before the frame, which the oracle checks) says why. Not an image: the 640x480 error
 # window. The reference composites the compiled-in 256-pixel logo here, by the rule

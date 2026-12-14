@@ -11,9 +11,10 @@ use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
 use crate::helper::Helper;
 use crate::keys::{self, Action};
 use crate::title;
+use crate::zoom::{self, Zoom};
 use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
 use cartouche_format::{Orientation, Size};
-use cartouche_pipeline::{Plan, fit, plan};
+use cartouche_pipeline::{Plan, plan};
 use std::fmt;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -280,6 +281,7 @@ pub(crate) fn show(
         transparency: config.transparency.clone(),
         view: Orientation::Identity,
         fast: false,
+        viewport: None,
     };
     let (frame, outcome) = decoder.render(params, frame)?;
     let note = outcome.note.clone();
@@ -310,6 +312,8 @@ pub(crate) fn show(
         config_error,
         note,
         restore: None,
+        zoom: None,
+        drag: None,
     };
     session.run(&mut display, &mut shown, &mut decoder)
 }
@@ -327,6 +331,17 @@ struct Session {
     note: Option<String>,
     /// While fullscreen, the size to return to.
     restore: Option<Size>,
+    /// The zoom; `None` is fitted to the window.
+    zoom: Option<Zoom>,
+    /// A drag in progress: where it started, and the zoom then.
+    drag: Option<((i32, i32), Zoom)>,
+}
+
+/// What the loop does after an event.
+enum Step {
+    Close,
+    Redraw,
+    Nothing,
 }
 
 impl Session {
@@ -347,31 +362,109 @@ impl Session {
             } else {
                 Some(display.next_event(shown)?)
             };
-            let action = match event {
-                None => {
-                    soft = self.reshow(display, shown, decoder, self.view, false)?;
-                    continue;
-                }
-                Some(UiEvent::Close) => Some(Action::Close),
-                Some(UiEvent::Key { keysym, ctrl }) => keys::action(keysym, ctrl),
-                Some(UiEvent::DoubleClick) => Some(Action::ToggleFullscreen),
-                Some(UiEvent::Resized(_)) => {
-                    soft = self.reshow(display, shown, decoder, self.view, true)?;
-                    continue;
-                }
+            let Some(event) = event else {
+                soft = self.reshow(display, shown, decoder, self.view, false)?;
+                continue;
             };
-            match action {
-                Some(Action::Close) => return Ok(()),
-                Some(Action::View(key)) => {
-                    soft = self.reshow(display, shown, decoder, key.apply(self.view), false)?;
-                }
-                Some(Action::ToggleFullscreen) => self.fullscreen(display, shown, decoder)?,
-                Some(Action::LeaveFullscreen) if self.restore.is_some() => {
-                    self.fullscreen(display, shown, decoder)?;
-                }
-                Some(Action::LeaveFullscreen) | None => {}
+            let fast = matches!(event, UiEvent::Resized(_) | UiEvent::Drag { .. });
+            match self.handle(display, shown, decoder, event)? {
+                Step::Close => return Ok(()),
+                Step::Redraw => soft = self.reshow(display, shown, decoder, self.view, fast)?,
+                Step::Nothing => {}
             }
         }
+    }
+
+    /// What `event` asks for, with the zoom and view changed accordingly.
+    fn handle(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        event: UiEvent,
+    ) -> Result<Step, ViewError> {
+        let window = shown.size();
+        let displayed = self.image.map(|i| self.view.display_size(i));
+        let centre = (f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0);
+        let scale = |z: Option<Zoom>| match (z, displayed) {
+            (Some(z), _) => z.scale,
+            (None, Some(d)) => zoom::fit_scale(d, window),
+            (None, None) => 1.0,
+        };
+        let zoom_to = |s: &mut Self, factor_or_scale: f64, absolute: bool, at: (f64, f64)| {
+            if let Some(d) = displayed {
+                let target =
+                    if absolute { factor_or_scale } else { scale(s.zoom) * factor_or_scale };
+                s.zoom = Zoom::about(s.zoom, target, at, d, window);
+            }
+            Step::Redraw
+        };
+        let action = match event {
+            UiEvent::Close => Some(Action::Close),
+            UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
+            UiEvent::DoubleClick => Some(Action::ToggleFullscreen),
+            UiEvent::Resized(_) => return Ok(Step::Redraw),
+            UiEvent::Press { button: 4 | 5, x, y, ctrl: true } => {
+                let factor = if matches!(event, UiEvent::Press { button: 4, .. }) {
+                    zoom::STEP
+                } else {
+                    1.0 / zoom::STEP
+                };
+                return Ok(zoom_to(self, factor, false, (f64::from(x), f64::from(y))));
+            }
+            UiEvent::Press { button: 1, x, y, .. } => {
+                self.drag = self.zoom.map(|z| ((x, y), z));
+                return Ok(Step::Nothing);
+            }
+            UiEvent::Drag { x, y } => {
+                let (Some(((sx, sy), z)), Some(d)) = (self.drag, displayed) else {
+                    return Ok(Step::Nothing);
+                };
+                self.zoom = Some(z.panned(f64::from(x - sx), f64::from(y - sy), d, window));
+                return Ok(Step::Redraw);
+            }
+            UiEvent::Release { button: 1 } => {
+                self.drag = None;
+                return Ok(Step::Nothing);
+            }
+            UiEvent::Press { .. } | UiEvent::Release { .. } => None,
+        };
+        // Zooming by key is about the pointer when it is in the window, else the centre.
+        let mut pointer = || -> Result<(f64, f64), ViewError> {
+            let at = display.pointer(shown)?;
+            Ok(at.map_or(centre, |(x, y)| (f64::from(x), f64::from(y))))
+        };
+        Ok(match action {
+            None => Step::Nothing,
+            Some(Action::LeaveFullscreen) if self.restore.is_none() => Step::Nothing,
+            Some(Action::Close) => Step::Close,
+            Some(Action::View(key)) => {
+                // A flip or a turn fits the image again inside the unchanged window (§4.5).
+                self.zoom = None;
+                self.view = key.apply(self.view);
+                Step::Redraw
+            }
+            Some(Action::ToggleFullscreen | Action::LeaveFullscreen) => {
+                self.fullscreen(display, shown, decoder)?;
+                Step::Nothing
+            }
+            Some(Action::Fit) => {
+                self.zoom = None;
+                Step::Redraw
+            }
+            Some(Action::ActualSize) => zoom_to(self, 1.0, true, pointer()?),
+            Some(Action::ZoomIn) => zoom_to(self, zoom::STEP, false, pointer()?),
+            Some(Action::ZoomOut) => zoom_to(self, 1.0 / zoom::STEP, false, pointer()?),
+            Some(Action::Pan(dx, dy)) => match (self.zoom, displayed) {
+                (Some(z), Some(d)) => {
+                    let (ex, ey) =
+                        (f64::from(window.width()) / 8.0, f64::from(window.height()) / 8.0);
+                    self.zoom = Some(z.panned(f64::from(dx) * ex, f64::from(dy) * ey, d, window));
+                    Step::Redraw
+                }
+                _ => Step::Nothing,
+            },
+        })
     }
 
     /// Enters fullscreen, or leaves it for the size the window had: the frame for the new size is
@@ -387,17 +480,19 @@ impl Session {
             Some(size) => (size, false),
             None => (display.monitor_size(shown)?, true),
         };
-        let image = match self.image {
-            Some(image) => fit(self.view.display_size(image), target),
-            None => target,
+        let (plan, viewport) = match self.image {
+            Some(image) => zoom::layout(self.zoom, self.view.display_size(image), target),
+            None => (Plan { window: target, image: target }, None),
         };
+        let image = plan.image;
         let params = JobParams {
-            plan: Plan { window: target, image },
+            plan,
             layout: display.layout(),
             margin: self.config.background,
             transparency: self.config.transparency.clone(),
             view: self.view,
             fast: false,
+            viewport,
         };
         let frame = display.stage_at(shown, target)?;
         let (frame, outcome) = decoder.render(params, frame)?;
@@ -435,6 +530,7 @@ impl Session {
             transparency: self.config.transparency.clone(),
             view,
             fast,
+            viewport: None,
         };
         let Some(image) = self.image else {
             // An error window: the logo again, at the new size.
@@ -445,9 +541,9 @@ impl Session {
             return Ok(false);
         };
         let displayed = view.display_size(image);
-        let plan = Plan { window, image: fit(displayed, window) };
+        let (plan, viewport) = zoom::layout(self.zoom, displayed, window);
         let frame = display.stage(shown)?;
-        let (frame, outcome) = decoder.render(params(plan), frame)?;
+        let (frame, outcome) = decoder.render(JobParams { viewport, ..params(plan) }, frame)?;
         if let Some(reason) = outcome.failed {
             // The old frame stays; the staged one is released by the next stage.
             drop(frame);
@@ -520,6 +616,7 @@ mod tests {
             transparency: Transparency::Checker,
             view: Orientation::Identity,
             fast: false,
+            viewport: None,
         }
     }
 

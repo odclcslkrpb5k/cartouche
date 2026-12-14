@@ -9,6 +9,7 @@ mod logo;
 mod output;
 mod title;
 mod view;
+mod zoom;
 
 use std::process::ExitCode;
 

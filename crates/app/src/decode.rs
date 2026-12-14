@@ -8,7 +8,8 @@ use cartouche_format::{
     Channels, Format, ImageInfo, Limits, Orientation, PixelLayout, Raster, Size,
 };
 use cartouche_pipeline::{
-    Backdrop, Plan, Underlay, contain, render_image, render_pattern, stored_target,
+    Backdrop, Plan, Underlay, Viewport, contain, render_image, render_pattern, render_view,
+    stored_target,
 };
 use std::path::PathBuf;
 
@@ -43,6 +44,9 @@ pub(crate) struct JobParams {
     /// A drag step (owner, §11): render from the cached raster even if it is smaller than the
     /// target, rather than decode again; a later render without it sharpens.
     pub(crate) fast: bool,
+    /// A zoomed view (docs/plan.md §4.5): the image's displayed size at this zoom and where its
+    /// top-left sits in the window. `None`: the image fitted, centred, as `plan` says.
+    pub(crate) viewport: Option<Viewport>,
 }
 
 /// The second answer: the error that replaced the image, if any, and a note for the title.
@@ -202,7 +206,13 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
         }
         Loaded::Image { format, data, info, cache, under } => {
             let orientation = info.orientation.then(params.view);
-            let hint = stored_target(params.plan.image, orientation);
+            // A zoomed view needs the raster at its zoomed size, never above full resolution.
+            let full = orientation.display_size(info.stored);
+            let wanted = params.viewport.map_or(params.plan.image, |v| {
+                Size::new(v.image.width().min(full.width()), v.image.height().min(full.height()))
+                    .unwrap_or(full)
+            });
+            let hint = stored_target(wanted, orientation);
             let (sw, sh) = (info.stored.width(), info.stored.height());
             let covers = |r: &Raster| {
                 r.size.width() >= hint.width().min(sw) && r.size.height() >= hint.height().min(sh)
@@ -232,15 +242,27 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             };
             let backdrop = Backdrop { margin: params.margin, underlay: underlay_now };
             let frame = slot.frame().ok_or(NO_FRAME)?;
-            let drawn = render_image(
-                &raster,
-                info.icc.as_deref(),
-                orientation,
-                params.plan,
-                params.layout,
-                &backdrop,
-                frame.bytes_mut(),
-            )
+            let drawn = match params.viewport {
+                Some(view) => render_view(
+                    &raster,
+                    info.icc.as_deref(),
+                    orientation,
+                    params.plan.window,
+                    view,
+                    params.layout,
+                    &backdrop,
+                    frame.bytes_mut(),
+                ),
+                None => render_image(
+                    &raster,
+                    info.icc.as_deref(),
+                    orientation,
+                    params.plan,
+                    params.layout,
+                    &backdrop,
+                    frame.bytes_mut(),
+                ),
+            }
             .map(|rendered| {
                 let [resample, colour, write] = rendered.micros;
                 micros[1..].copy_from_slice(&[resample, colour, write]);
@@ -288,6 +310,7 @@ mod tests {
             transparency: Transparency::Checker,
             view: Orientation::Identity,
             fast: false,
+            viewport: None,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -296,6 +319,46 @@ mod tests {
         // White ground, black text: some pixels are dark.
         let dark = frame.bytes_mut().as_chunks::<4>().0.iter().filter(|p| p[1] < 64).count();
         assert!(dark > 20, "only {dark} dark pixels: was the text drawn?");
+    }
+
+    #[test]
+    fn a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution() {
+        use super::{JobParams, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::{PixelLayout, Size};
+        use cartouche_pipeline::{Plan, Viewport};
+        let jpeg = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/jpeg/baseline-444.jpg");
+        let params = |plan: Plan, viewport: Option<Viewport>| JobParams {
+            plan,
+            layout: PixelLayout::Bgrx,
+            margin: [0, 0, 0],
+            transparency: Transparency::Checker,
+            view: Orientation::Identity,
+            fast: false,
+            viewport,
+        };
+        let frame_for = |size: Size| FrameMemory::new(usize::try_from(size.pixels() * 4).unwrap());
+        // The reference: the whole image at its own size, from a fresh load.
+        let (mut fresh, probed) = load(&Source::File(jpeg.clone()));
+        let super::Probed::Image { shown: full } = probed else { panic!("the fixture probes") };
+        let (mut whole, _fd) = frame_for(full).unwrap();
+        render(&mut fresh, &params(Plan { window: full, image: full }, None), &mut whole);
+        // Fitted to a window a quarter its size first (a DCT-scaled decode), then 100% there.
+        let (mut loaded, _probed) = load(&Source::File(jpeg));
+        let window = Size::new(16, 12).unwrap();
+        let (mut frame, _fd) = frame_for(window).unwrap();
+        render(&mut loaded, &params(Plan { window, image: window }, None), &mut frame);
+        let view = Viewport { image: full, origin: (-20, -10) };
+        let outcome =
+            render(&mut loaded, &params(Plan { window, image: full }, Some(view)), &mut frame);
+        assert_eq!(outcome.failed, None);
+        let whole = whole.bytes_mut().as_chunks::<4>().0.to_vec();
+        for (i, px) in frame.bytes_mut().as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 16, i / 16);
+            assert_eq!(*px, whole[(y + 10) * 64 + x + 20], "({x},{y})");
+        }
     }
 
     #[test]
@@ -316,6 +379,7 @@ mod tests {
             transparency: Transparency::Image("/nonexistent/tile.png".into()),
             view: Orientation::Identity,
             fast: false,
+            viewport: None,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -372,6 +436,7 @@ mod tests {
             transparency: Transparency::Checker,
             view: Orientation::Identity,
             fast: false,
+            viewport: None,
         };
         let (mut frame, _fd) = FrameMemory::new(4 * 2 * 4).unwrap();
         frame.bytes_mut().fill(0xab);

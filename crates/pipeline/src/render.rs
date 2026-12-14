@@ -83,13 +83,93 @@ pub fn render_image(
     backdrop: &Backdrop,
     frame: &mut [u8],
 ) -> Result<Rendered, RenderError> {
-    let expected = frame_len(plan).unwrap_or(usize::MAX);
+    // The whole image, centred: the viewport of a fitted image.
+    let centre = |window: u32, image: u32| {
+        i64::from(window.saturating_sub(image).checked_div(2).unwrap_or(0))
+    };
+    let view = Viewport {
+        image: plan.image,
+        origin: (
+            centre(plan.window.width(), plan.image.width()),
+            centre(plan.window.height(), plan.image.height()),
+        ),
+    };
+    render_view(raster, icc, orientation, plan.window, view, layout, backdrop, frame)
+}
+
+/// The image as a zoomed view shows it: `image` is its whole displayed size at this zoom (it may
+/// exceed the window), `origin` its top-left corner in window coordinates (negative when the
+/// view is panned into it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewport {
+    pub image: Size,
+    pub origin: (i64, i64),
+}
+
+/// Renders the part of `raster` (stored axes) that `view` puts inside `window`: only that part is
+/// cropped from the source and resampled, so a 400% view of a 12 MP image resamples one window,
+/// not 190 MP (docs/plan.md §4.5). Nearest neighbour from 300% up, so pixels stay crisp; Lanczos3
+/// below. The rest of the window is the margin colour.
+///
+/// # Errors
+/// [`RenderError::Frame`] if `frame` is not `window`'s size; [`RenderError::Resample`] on a
+/// raster whose buffer does not match its size.
+#[expect(clippy::too_many_arguments, reason = "a render's inputs, as render_image's plus the view")]
+pub fn render_view(
+    raster: &Raster,
+    icc: Option<&[u8]>,
+    orientation: Orientation,
+    window: Size,
+    view: Viewport,
+    layout: PixelLayout,
+    backdrop: &Backdrop,
+    frame: &mut [u8],
+) -> Result<Rendered, RenderError> {
+    let expected = frame_len(Plan { window, image: window }).unwrap_or(usize::MAX);
     if frame.len() != expected {
         return Err(RenderError::Frame(FrameSizeMismatch { expected, actual: frame.len() }));
     }
-    let target = stored_target(plan.image, orientation);
+    // The visible part of the displayed image, in its own coordinates: (start, length).
+    let (ox, oy) = view.origin;
+    let clip = |origin: i64, image: u32, window: u32| {
+        let start = origin.saturating_neg().clamp(0, i64::from(image));
+        let end = i64::from(window).saturating_sub(origin).clamp(start, i64::from(image));
+        let start32 = u32::try_from(start).unwrap_or(0);
+        (start32, u32::try_from(end.saturating_sub(start)).unwrap_or(0))
+    };
+    let (vx, vw) = clip(ox, view.image.width(), window.width());
+    let (vy, vh) = clip(oy, view.image.height(), window.height());
+    let place = |origin: i64, start: u32| {
+        u32::try_from(origin.saturating_add(i64::from(start))).unwrap_or(0)
+    };
+    let at = (place(ox, vx), place(oy, vy));
+    if Size::new(vw, vh).is_none() {
+        // Nothing of the image is in the window: the margin colour alone.
+        let [r, g, b] = backdrop.margin;
+        frame.as_chunks_mut::<4>().0.fill(layout.encode(r, g, b));
+        return Ok(Rendered { resampled: window, colour_managed: false, micros: [0; 3] });
+    }
+    // The visible rectangle in stored axes, at the zoomed size: its corners mapped back through
+    // the orientation.
+    let target = stored_target(view.image, orientation);
+    let back = orientation.inverse();
+    let last = |start: u32, len: u32| start.saturating_add(len).saturating_sub(1);
+    let a = back.map_pixel(view.image, vx, vy).ok_or(RenderError::Resample)?;
+    let b = back.map_pixel(view.image, last(vx, vw), last(vy, vh)).ok_or(RenderError::Resample)?;
+    let (sx, sy) = (a.0.min(b.0), a.1.min(b.1));
+    let span = |p: u32, q: u32, from: u32| p.max(q).saturating_sub(from).saturating_add(1);
+    let piece = Size::new(span(a.0, b.0, sx), span(a.1, b.1, sy)).ok_or(RenderError::Resample)?;
+    // ...and in the source raster, which may be smaller or larger than the zoomed size.
+    let fx = f64::from(raster.size.width()) / f64::from(target.width());
+    let fy = f64::from(raster.size.height()) / f64::from(target.height());
+    let crop = (
+        f64::from(sx) * fx,
+        f64::from(sy) * fy,
+        f64::from(piece.width()) * fx,
+        f64::from(piece.height()) * fy,
+    );
     let start = std::time::Instant::now();
-    let resampled_pixels = resample(raster, target)?;
+    let resampled_pixels = resample_crop(raster, piece, crop, fx <= 1.0 / 3.0)?;
     let resampled = micros_since(start);
     let start = std::time::Instant::now();
     let converted = icc.and_then(|profile| to_srgb(profile, raster.channels, &resampled_pixels));
@@ -97,9 +177,20 @@ pub fn render_image(
     let pixels: &[u8] = converted.as_deref().unwrap_or(&resampled_pixels);
     let coloured = micros_since(start);
     let start = std::time::Instant::now();
-    write(pixels, raster.channels, target, orientation, plan, layout, backdrop, frame);
+    write(
+        pixels,
+        raster.channels,
+        piece,
+        orientation,
+        window,
+        at,
+        view.origin,
+        layout,
+        backdrop,
+        frame,
+    );
     let written = micros_since(start);
-    Ok(Rendered { resampled: target, colour_managed, micros: [resampled, coloured, written] })
+    Ok(Rendered { resampled: piece, colour_managed, micros: [resampled, coloured, written] })
 }
 
 /// The side of a transparency checker square, in screen pixels.
@@ -154,10 +245,19 @@ pub struct Backdrop {
     pub underlay: Underlay,
 }
 
-/// The raster's pixels at `target`: borrowed when it is already that size (M2 review: they were
-/// copied), resampled otherwise.
-fn resample(raster: &Raster, target: Size) -> Result<std::borrow::Cow<'_, [u8]>, RenderError> {
-    if raster.size == target {
+/// The `crop` (left, top, width, height in source pixels, fractional) of `raster` resampled to
+/// `target`: borrowed when it is the whole raster at its own size (M2 review: it was copied).
+/// Nearest neighbour when `nearest` (a zoom of 300% or more), Lanczos3 otherwise; alpha is
+/// premultiplied for the filter and divided out after (`fast_image_resize`'s default for 4-channel
+/// images), so edges get no dark fringe.
+fn resample_crop(
+    raster: &Raster,
+    target: Size,
+    crop: (f64, f64, f64, f64),
+    nearest: bool,
+) -> Result<std::borrow::Cow<'_, [u8]>, RenderError> {
+    let whole = (0.0, 0.0, f64::from(raster.size.width()), f64::from(raster.size.height()));
+    if raster.size == target && crop == whole {
         return Ok(std::borrow::Cow::Borrowed(&raster.pixels));
     }
     let kind = match raster.channels {
@@ -167,11 +267,19 @@ fn resample(raster: &Raster, target: Size) -> Result<std::borrow::Cow<'_, [u8]>,
     let src = ImageRef::new(raster.size.width(), raster.size.height(), &raster.pixels, kind)
         .map_err(|_e| RenderError::Resample)?;
     let mut dst = Image::new(target.width(), target.height(), kind);
-    // Lanczos3 for reductions; alpha is premultiplied for the filter and divided out after
-    // (fast_image_resize's default for 4-channel images), so edges get no dark fringe.
-    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    let alg =
+        if nearest { ResizeAlg::Nearest } else { ResizeAlg::Convolution(FilterType::Lanczos3) };
+    let (left, top, width, height) = crop;
+    let options = ResizeOptions::new().resize_alg(alg).crop(left, top, width, height);
     Resizer::new().resize(&src, &mut dst, &options).map_err(|_e| RenderError::Resample)?;
     Ok(std::borrow::Cow::Owned(dst.into_vec()))
+}
+
+/// The whole raster resampled to `target` (the tests' reference path).
+#[cfg(test)]
+fn resample(raster: &Raster, target: Size) -> Result<std::borrow::Cow<'_, [u8]>, RenderError> {
+    let whole = (0.0, 0.0, f64::from(raster.size.width()), f64::from(raster.size.height()));
+    resample_crop(raster, target, whole, false)
 }
 
 /// `pixels` converted from `profile` to sRGB; `None` if the profile does not parse or does not
@@ -256,7 +364,9 @@ fn write(
     channels: Channels,
     stored: Size,
     orientation: Orientation,
-    plan: Plan,
+    window: Size,
+    at: (u32, u32),
+    anchor: (i64, i64),
     layout: PixelLayout,
     backdrop: &Backdrop,
     frame: &mut [u8],
@@ -264,10 +374,9 @@ fn write(
     let [back_r, back_g, back_b] = backdrop.margin;
     let back = layout.encode(back_r, back_g, back_b);
     let (frame_px, _rest) = frame.as_chunks_mut::<4>();
-    let (ww, wh) = (plan.window.width(), plan.window.height());
     let shown = orientation.display_size(stored);
-    let (ox, oy) = (ww.saturating_sub(shown.width()) / 2, wh.saturating_sub(shown.height()) / 2);
-    let window_w = usize::try_from(ww).unwrap_or(usize::MAX);
+    let (ox, oy) = at;
+    let window_w = usize::try_from(window.width()).unwrap_or(usize::MAX);
     fill_margins(frame_px, back, window_w, (ox, oy), shown);
     let n = channels.count();
     // Every orientation is affine in pixel indices: the frame index of stored pixel (x, y) is
@@ -295,12 +404,15 @@ fn write(
                     Some(layout.encode(red, green, blue))
                 }
                 [red, green, blue, alpha] => {
-                    // The underlay at this pixel's place in the shown image (frame index back to
-                    // coordinates; only for pixels that are not fully opaque).
+                    // The underlay at this pixel's place in the whole image, which may start off
+                    // the window when zoomed (frame index back to coordinates; only for pixels
+                    // that are not fully opaque).
                     let place = usize::try_from(at).ok().and_then(|i| {
-                        let fx = u32::try_from(i.checked_rem(window_w)?).ok()?;
-                        let fy = u32::try_from(i.checked_div(window_w)?).ok()?;
-                        Some((fx.checked_sub(ox)?, fy.checked_sub(oy)?))
+                        let fx = i64::try_from(i.checked_rem(window_w)?).ok()?;
+                        let fy = i64::try_from(i.checked_div(window_w)?).ok()?;
+                        let x = u32::try_from(fx.checked_sub(anchor.0)?).ok()?;
+                        let y = u32::try_from(fy.checked_sub(anchor.1)?).ok()?;
+                        Some((x, y))
                     });
                     let [ur, ug, ub] =
                         place.map_or(backdrop.margin, |(x, y)| backdrop.underlay.at(x, y));
@@ -346,6 +458,122 @@ mod tests {
             super::RenderError::Resample.to_string(),
             "the resampler refused the decoded image"
         );
+    }
+
+    /// A `w`×`h` raster whose pixel (x, y) is (x, y, 7): every pixel tells where it came from.
+    fn coords(w: u32, h: u32) -> Raster {
+        let px: Vec<u8> =
+            (0..h).flat_map(|y| (0..w).flat_map(move |x| [x as u8, y as u8, 7])).collect();
+        Raster::new(Size::new(w, h).unwrap(), Channels::Rgb, px).unwrap()
+    }
+
+    /// The RGB of window pixel (x, y) in a BGRX `frame` `w` wide.
+    fn rgb_at(frame: &[u8], w: u32, x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * w + x) * 4) as usize;
+        [frame[i + 2], frame[i + 1], frame[i]]
+    }
+
+    #[test]
+    fn a_panned_one_to_one_view_shows_exactly_the_window_it_covers() {
+        use super::{Viewport, render_view};
+        let raster = coords(100, 80);
+        let window = Size::new(30, 20).unwrap();
+        // The image at its own size, its top-left 40 left of and 25 above the window's.
+        let view = Viewport { image: raster.size, origin: (-40, -25) };
+        let mut frame = vec![0u8; 30 * 20 * 4];
+        render_view(
+            &raster,
+            None,
+            Orientation::Identity,
+            window,
+            view,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            &mut frame,
+        )
+        .unwrap();
+        for (x, y) in [(0, 0), (29, 19), (10, 5)] {
+            assert_eq!(rgb_at(&frame, 30, x, y), [(x + 40) as u8, (y + 25) as u8, 7], "({x},{y})");
+        }
+    }
+
+    #[test]
+    fn four_hundred_percent_is_blocks_of_one_source_pixel_each() {
+        use super::{Viewport, render_view};
+        // Neighbours far apart in value (a ramp would not do: filtering a ramp rounds to the
+        // same blocks as nearest neighbour does).
+        let scramble =
+            |x: u32, y: u32| [(x * 97 + y * 31) as u8 % 251, (x * 13 + y * 181) as u8, 7];
+        let px: Vec<u8> = (0..10).flat_map(|y| (0..10).flat_map(move |x| scramble(x, y))).collect();
+        let raster = Raster::new(Size::new(10, 10).unwrap(), Channels::Rgb, px).unwrap();
+        let window = Size::new(16, 16).unwrap();
+        // 400%: the image is 40x40; the window shows source pixels (2..6, 3..7).
+        let view = Viewport { image: Size::new(40, 40).unwrap(), origin: (-8, -12) };
+        let mut frame = vec![0u8; 16 * 16 * 4];
+        render_view(
+            &raster,
+            None,
+            Orientation::Identity,
+            window,
+            view,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            &mut frame,
+        )
+        .unwrap();
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                assert_eq!(rgb_at(&frame, 16, x, y), scramble(2 + x / 4, 3 + y / 4), "({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rotated_panned_view_maps_each_pixel_through_the_orientation() {
+        use super::{Viewport, render_view};
+        let raster = coords(40, 30);
+        // Turned a quarter: shown 30x40. The window (12x10) sits 5 right, 7 down into it.
+        let window = Size::new(12, 10).unwrap();
+        let shown = Orientation::Rotate90.display_size(raster.size);
+        let view = Viewport { image: shown, origin: (-5, -7) };
+        let mut frame = vec![0u8; 12 * 10 * 4];
+        render_view(
+            &raster,
+            None,
+            Orientation::Rotate90,
+            window,
+            view,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            &mut frame,
+        )
+        .unwrap();
+        let back = Orientation::Rotate90.inverse();
+        for (x, y) in [(0, 0), (11, 9), (6, 3)] {
+            let (sx, sy) = back.map_pixel(shown, x + 5, y + 7).unwrap();
+            assert_eq!(rgb_at(&frame, 12, x, y), [sx as u8, sy as u8, 7], "({x},{y})");
+        }
+    }
+
+    #[test]
+    fn a_view_off_the_window_is_the_margin_colour() {
+        use super::{Viewport, render_view};
+        let raster = coords(10, 10);
+        let view = Viewport { image: raster.size, origin: (50, 50) };
+        let mut frame = vec![0u8; 8 * 8 * 4];
+        let backdrop = Backdrop { margin: [1, 2, 3], underlay: Underlay::Checker };
+        render_view(
+            &raster,
+            None,
+            Orientation::Identity,
+            Size::new(8, 8).unwrap(),
+            view,
+            PixelLayout::Bgrx,
+            &backdrop,
+            &mut frame,
+        )
+        .unwrap();
+        assert!(frame.chunks(4).all(|p| p == [3, 2, 1, 255]));
     }
 
     #[test]

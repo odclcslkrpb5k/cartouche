@@ -21,7 +21,7 @@ use crate::config::Transparency;
 use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
 use cartouche_display::FrameMemory;
 use cartouche_format::{Orientation, PixelLayout, Size};
-use cartouche_pipeline::{Plan, frame_len};
+use cartouche_pipeline::{Plan, Viewport, frame_len};
 use rustix::fd::OwnedFd;
 use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
@@ -180,6 +180,16 @@ pub(crate) fn encode_params(p: &JobParams) -> Vec<u8> {
     }
     out.push(u8::try_from(p.view.exif()).unwrap_or(1));
     out.push(u8::from(p.fast));
+    match p.viewport {
+        None => out.push(0),
+        Some(v) => {
+            out.push(1);
+            put_size(&mut out, v.image);
+            for at in [v.origin.0, v.origin.1] {
+                put_u32(&mut out, i32::try_from(at).unwrap_or(0).cast_unsigned());
+            }
+        }
+    }
     out
 }
 
@@ -204,7 +214,16 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
         1 => true,
         _ => return None,
     };
-    r.end(JobParams { plan, layout, margin, transparency, view, fast })
+    let viewport = match r.u8()? {
+        0 => None,
+        1 => {
+            let image = r.size()?;
+            let (x, y) = (r.u32()?.cast_signed(), r.u32()?.cast_signed());
+            Some(Viewport { image, origin: (i64::from(x), i64::from(y)) })
+        }
+        _ => return None,
+    };
+    r.end(JobParams { plan, layout, margin, transparency, view, fast, viewport })
 }
 
 pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
@@ -563,7 +582,7 @@ mod tests {
     use crate::decode::{JobParams, Outcome, Probed};
     use cartouche_display::FrameMemory;
     use cartouche_format::{Orientation, PixelLayout, Size};
-    use cartouche_pipeline::Plan;
+    use cartouche_pipeline::{Plan, Viewport};
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -576,11 +595,17 @@ mod tests {
             transparency,
             view: cartouche_format::Orientation::Rotate90,
             fast: false,
+            viewport: None,
         }
     }
 
     #[test]
     fn every_message_round_trips() {
+        // A zoomed view, its origin to the left of and below the window's corner.
+        let mut zoomed = params(Transparency::Checker);
+        zoomed.viewport =
+            Some(Viewport { image: Size::new(400, 300).unwrap(), origin: (-120, 35) });
+        assert_eq!(decode_params(&encode_params(&zoomed)), Some(zoomed));
         // A big-endian server's layout too.
         let mut xrgb = params(Transparency::Checker);
         xrgb.layout = PixelLayout::Xrgb;

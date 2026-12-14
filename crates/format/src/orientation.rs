@@ -133,6 +133,13 @@ impl Orientation {
         self.then(Self::FlipVertical)
     }
 
+    /// The orientation that undoes this one: `self.then(self.inverse())` is the identity. Maps a
+    /// displayed position back to the stored raster (zoomed viewports, docs/plan.md §4.5).
+    #[must_use]
+    pub fn inverse(self) -> Self {
+        Self::ALL.into_iter().find(|o| self.then(*o) == Self::Identity).unwrap_or(Self::Identity)
+    }
+
     /// True when the displayed raster's width is the stored raster's height.
     #[must_use]
     pub fn swaps_axes(self) -> bool {
@@ -171,6 +178,19 @@ impl Orientation {
 mod tests {
     use super::Orientation;
     use crate::Size;
+
+    #[test]
+    fn every_orientation_has_an_inverse_that_undoes_it() {
+        use super::Orientation;
+        let stored = crate::Size::new(5, 3).unwrap();
+        for o in Orientation::ALL {
+            let inv = o.inverse();
+            assert_eq!(o.then(inv), Orientation::Identity, "{o:?}");
+            assert_eq!(inv.then(o), Orientation::Identity, "{o:?}");
+            let (x, y) = o.map_pixel(stored, 4, 1).unwrap();
+            assert_eq!(inv.map_pixel(o.display_size(stored), x, y), Some((4, 1)), "{o:?}");
+        }
+    }
 
     #[test]
     fn exif_values_round_trip_and_others_are_refused() {
