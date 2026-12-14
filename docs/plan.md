@@ -995,6 +995,9 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   view, tiling, fullscreen, another image) empties it; Expose repaints from the frame showing,
   and a kept frame released while showing is first copied into the window's own pixmap. xtest
   requires the looping animation to play from the cache (the viewer says so on its timeline).
+  A step (`.`, `,`) to a kept frame presents it directly: stepping back no longer replays from
+  frame 0 while the animation fits the cache (only one too large for it still replays). Not yet
+  checked by the flicker gate: the step keys themselves (unit-tested in `Playback`).
   **Timing in the gate (2026-12-14), one-sided.** xtest plays four solid frames of 300 ms; the
   probe (`--timing`) requires that no frame is replaced sooner than its delay less 100 ms (the
   capture lag) and that six changes show within the 8 s watch. Load only makes frames later,

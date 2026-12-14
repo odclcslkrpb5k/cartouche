@@ -639,6 +639,10 @@ def anim_fixtures():
         f.write(apng_bytes((64, 48), frames, plays=0, default=default))
     write_frames("default-image", apng_compose((64, 48), frames))
     lines.append("default-image.apng 2 0 50,50 0")
+    # Single-frame "animations", which are stills (not listed in expect.txt): an APNG whose
+    # acTL says one frame, and an animated WebP container holding one frame.
+    with open(os.path.join(d, "one-frame.apng"), "wb") as f:
+        f.write(apng_bytes((64, 48), [dict(img=pattern(64, 48, alpha=True), at=(0, 0), delay=(50, 1000), dispose=0, blend=0)], plays=0))
     # Animated WebP, lossless, with transparency: three frames, three passes.
     path = os.path.join(d, "alpha.webp")
     webp_frames = [
@@ -650,6 +654,19 @@ def anim_fixtures():
                         exact=True, duration=[40, 8, 120], loop=3)
     write_frames("alpha", frames_of(path))
     lines.append("alpha.webp 3 3 40,100,120 0")
+    # An animated WebP container (VP8X, ANIM) holding one frame: alpha.webp's chunks up to and
+    # including its first ANMF, the RIFF size made right (Pillow writes a plain still instead).
+    data = open(path, "rb").read()
+    chunks, at = [], 12
+    while at < len(data):
+        kind, size = data[at:at + 4], struct.unpack("<I", data[at + 4:at + 8])[0]
+        chunks.append(data[at:at + 8 + size + (size & 1)])
+        at += 8 + size + (size & 1)
+        if kind == b"ANMF":
+            break
+    body = b"WEBP" + b"".join(chunks)
+    with open(os.path.join(d, "one-frame.webp"), "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 

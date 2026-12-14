@@ -429,10 +429,18 @@ fn animations_compose_every_frame_like_the_reference() {
 /// Still formats have no animation.
 #[test]
 fn still_formats_have_no_animation() {
-    let png =
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/png/rgb8.png"))
-            .unwrap();
-    let format = sniff(&png).unwrap();
-    let info = format.probe(&png, Limits::default()).unwrap();
-    assert!(format.animation(png.into(), &info, Limits::default()).unwrap().is_none());
+    // A plain PNG and WebP, and the single-frame APNG and animated WebP containers: one frame
+    // is a still image.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for name in
+        ["png/rgb8.png", "webp/lossless-rgb.webp", "anim/one-frame.apng", "anim/one-frame.webp"]
+    {
+        let data = std::fs::read(dir.join(name)).unwrap();
+        let format = sniff(&data).unwrap();
+        let info = format.probe(&data, Limits::default()).unwrap();
+        assert!(
+            format.animation(data.into(), &info, Limits::default()).unwrap().is_none(),
+            "{name}"
+        );
+    }
 }

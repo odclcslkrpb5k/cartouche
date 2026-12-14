@@ -362,6 +362,18 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_at_the_origin_smaller_than_the_canvas_is_placed_not_stretched() {
+        // 1x1 at (0, 0) on a 3x2 screen: one red pixel, the rest transparent, rows intact.
+        let (size, channels, px) = decode(&gif((3, 2), 0, 0, 1, 1, 1, false)).unwrap();
+        assert_eq!((size, channels), (Size::new(3, 2).unwrap(), Channels::Rgba));
+        assert_eq!(px[..4], [255, 0, 0, 255]);
+        assert!(px[4..].iter().all(|&b| b == 0), "{px:?}");
+        // As wide as the screen but not as tall.
+        let (_, _, px) = decode(&gif((2, 2), 0, 0, 2, 1, 1, false)).unwrap();
+        assert_eq!(px, [255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
     fn a_frame_at_an_offset_leaves_the_rest_transparent() {
         let (size, channels, px) = decode(&gif((3, 1), 1, 0, 1, 1, 1, false)).unwrap();
         assert_eq!((size, channels), (Size::new(3, 1).unwrap(), Channels::Rgba));

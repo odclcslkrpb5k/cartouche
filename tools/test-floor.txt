@@ -4,7 +4,7 @@ cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 12
 cartouche-format 18
 cartouche-format-bmp 9
-cartouche-format-gif 4
+cartouche-format-gif 5
 cartouche-format-ico 1
 cartouche-format-jpeg 3
 cartouche-format-png 3

@@ -734,6 +734,22 @@ impl Session {
     ) -> Result<(), ViewError> {
         self.ahead = None;
         let (mut params, drawn) = self.job(display.layout(), shown.size(), false);
+        // A kept frame is shown as it is: no render, and no replay from frame 0 to step back.
+        let count = self.playback.as_ref().and_then(|p| p.count);
+        let index = count.map_or(n, |c| n.checked_rem(c).unwrap_or(0));
+        if let (Some((kept, info)), Some(image)) =
+            (self.kept.get(usize::try_from(index).unwrap_or(usize::MAX)), self.image)
+        {
+            let info = FrameInfo { index, count, ..*info };
+            if let Some(playing) = self.playback.as_mut() {
+                playing.paused = true;
+                playing.jumped(info, Instant::now());
+            }
+            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+            display.present_kept(shown, kept)?;
+            report_timeline(&format!("stepped to kept frame {index}"));
+            return Ok(());
+        }
         params.frame = Some(n);
         let frame = display.stage(shown)?;
         let (frame, outcome) = decoder.render(params, frame)?;

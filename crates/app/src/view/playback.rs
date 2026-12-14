@@ -149,9 +149,14 @@ mod tests {
         // Drawn 7 ms late: the next is still due on the grid, not 100 ms after the late one.
         p.shown(f(1, 50), t0 + ms(107));
         assert_eq!(p.next_due(), Some(t0 + ms(150)));
+        // Exactly a frame late (150 + 50): still on the grid.
+        p.shown(f(2, 40), t0 + ms(200));
+        assert_eq!(p.next_due(), Some(t0 + ms(190)));
+        assert_eq!(p.next_index(), 3, "the frame after the one showing");
         // A stall of more than a frame: the grid restarts from now, no catching up.
-        p.shown(f(2, 40), t0 + ms(400));
+        p.shown(f(3, 40), t0 + ms(400));
         assert_eq!(p.next_due(), Some(t0 + ms(440)));
+        assert_eq!(p.next_index(), 4);
     }
 
     #[test]
