@@ -24,4 +24,4 @@ cartouche-metadata::no_panic 2
 cartouche-pipeline 37
 cartouche-pipeline::colour 2
 cartouche-pipeline::fit_props 3
-cartouche::bin/cartouche 65
+cartouche::bin/cartouche 66

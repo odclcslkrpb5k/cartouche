@@ -534,6 +534,42 @@ mod tests {
     }
 
     #[test]
+    fn a_render_without_a_frame_shows_the_still_not_the_animation() {
+        use super::{JobParams, Probed, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::PixelLayout;
+        use cartouche_pipeline::Plan;
+        // An APNG whose default image (yellow) is not part of its animation.
+        let apng = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/anim/default-image.apng");
+        let (mut loaded, probed) = load(&Source::File(apng));
+        let Probed::Image { shown, animated: true } = probed else { panic!("an animation") };
+        let (mut frame, _fd) =
+            FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
+        let mut corner = |n: Option<u32>| {
+            let params = JobParams {
+                plan: Plan { window: shown, image: shown },
+                layout: PixelLayout::Bgrx,
+                margin: [0, 0, 0],
+                transparency: Transparency::Checker,
+                view: Orientation::Identity,
+                fast: false,
+                viewport: None,
+                tiled: false,
+                frame: n,
+            };
+            let outcome = render(&mut loaded, &params, &mut frame);
+            assert_eq!(outcome.failed, None);
+            assert_eq!(outcome.frame.is_some(), n.is_some());
+            let px = frame.bytes_mut()[..4].to_vec();
+            [px[2], px[1], px[0]]
+        };
+        assert_eq!(corner(None), [255, 255, 0], "the still: the default image");
+        assert_ne!(corner(Some(0)), [255, 255, 0], "frame 0 of the animation");
+    }
+
+    #[test]
     fn a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution() {
         use super::{JobParams, Source, load, render};
         use crate::config::Transparency;

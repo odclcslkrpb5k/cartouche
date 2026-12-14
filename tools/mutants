@@ -8,7 +8,8 @@
 #
 # Speed (M6: 170 mutants took 13 minutes, a full sweep about an hour): every mutant used to run
 # every package's tests. Now the files are grouped by crate, and each crate's mutants run only
-# the suites that cover it (COVER below), four jobs at a time.
+# the suites that cover it (`cover` below), four jobs at a time, with no baseline pass on a tree
+# the gate has stamped.
 #
 # Traps this wrapper closes:
 # - CARGO_TARGET_DIR is cleared: cargo-mutants builds each scratch copy in its own target
@@ -85,6 +86,14 @@ for f in "${files[@]}"; do
   group[$crate]+="$f"$'\n'
 done
 
+# Each pass first tests an unmutated copy (about a minute). A tree the gate has passed (clean,
+# stamped in .cache/gate) needs no such check, so the baseline is skipped for it.
+baseline=run
+if [[ -z "$(git status --porcelain)" && -e ".cache/gate/$(git rev-parse 'HEAD^{tree}')" ]]; then
+  baseline=skip
+fi
+printf "mutants: baseline %s\n" "$baseline"
+
 rm -rf .cache/mutants
 mkdir -p .cache/mutants
 status=0
@@ -106,7 +115,7 @@ for crate in "${order[@]}"; do
   printf "mutants: %s (%d files), tested by: %s\n" "$crate" "${#crate_files[@]}" "${packages//$'\n'/ }"
   set +e
   cargo mutants --gitignore true --minimum-test-timeout 120 --test-tool nextest -j 4 \
-    -o ".cache/mutants/$crate" "${args[@]}"
+    --baseline "$baseline" -o ".cache/mutants/$crate" "${args[@]}"
   code=$?
   set -e
   # 0: all caught; 2: some missed; 3: timeouts. Anything else is a failure of the run itself.

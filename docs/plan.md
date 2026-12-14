@@ -998,6 +998,11 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   A step (`.`, `,`) to a kept frame presents it directly: stepping back no longer replays from
   frame 0 while the animation fits the cache (only one too large for it still replays). Not yet
   checked by the flicker gate: the step keys themselves (unit-tested in `Playback`).
+  **M6's checks (2026-12-14):** 103 of 103 plants caught; mutation testing of everything M6
+  changed (`tools/mutants --since`, 175 mutants) left only equivalents: restarting earlier or
+  later when stepping back gives the same frame (only the cost differs), an APNG's first frame
+  always covers the canvas, the rounding term of `over` within its tolerance, and
+  `render_ahead` returning nothing (prefetch is checked by the flicker gate's plant).
   **Timing in the gate (2026-12-14), one-sided.** xtest plays four solid frames of 300 ms; the
   probe (`--timing`) requires that no frame is replaced sooner than its delay less 100 ms (the
   capture lag) and that six changes show within the 8 s watch. Load only makes frames later,
