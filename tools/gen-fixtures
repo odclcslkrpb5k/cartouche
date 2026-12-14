@@ -654,19 +654,27 @@ def anim_fixtures():
                         exact=True, duration=[40, 8, 120], loop=3)
     write_frames("alpha", frames_of(path))
     lines.append("alpha.webp 3 3 40,100,120 0")
-    # An animated WebP container (VP8X, ANIM) holding one frame: alpha.webp's chunks up to and
-    # including its first ANMF, the RIFF size made right (Pillow writes a plain still instead).
+    # Animated WebP containers (VP8X, ANIM) holding alpha.webp's first one and two frames: its
+    # chunks up to and including that many ANMFs, the RIFF size made right (Pillow writes a plain
+    # still for one frame). One frame is a still; two are the smallest animation.
     data = open(path, "rb").read()
-    chunks, at = [], 12
-    while at < len(data):
-        kind, size = data[at:at + 4], struct.unpack("<I", data[at + 4:at + 8])[0]
-        chunks.append(data[at:at + 8 + size + (size & 1)])
-        at += 8 + size + (size & 1)
-        if kind == b"ANMF":
-            break
-    body = b"WEBP" + b"".join(chunks)
+
+    def first_frames(n):
+        chunks, at, seen = [], 12, 0
+        while at < len(data) and seen < n:
+            kind, size = data[at:at + 4], struct.unpack("<I", data[at + 4:at + 8])[0]
+            chunks.append(data[at:at + 8 + size + (size & 1)])
+            at += 8 + size + (size & 1)
+            seen += kind == b"ANMF"
+        body = b"WEBP" + b"".join(chunks)
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
     with open(os.path.join(d, "one-frame.webp"), "wb") as f:
-        f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
+        f.write(first_frames(1))
+    with open(os.path.join(d, "two-frames.webp"), "wb") as f:
+        f.write(first_frames(2))
+    write_frames("two-frames", frames_of(os.path.join(d, "two-frames.webp")))
+    lines.append("two-frames.webp 2 3 40,100 0")
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 

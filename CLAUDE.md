@@ -58,10 +58,11 @@ Licence: MIT.
   pinned nightly). New inputs go to `.cache/fuzz-corpus`, crashes to `.cache/fuzz-artifacts`;
   `fuzz/corpus/decode` is the committed seed. Not in the gate; part of each milestone's
   definition of done.
-- `./dev tools/mutants [FILE...]`: cargo-mutants on the core files, each tested by the suites
-  that cover it (results in `.cache/mutants/mutants.out`). Always use this wrapper: a shared
-  `CARGO_TARGET_DIR` made a whole run meaningless. Not in the gate; part of each milestone's
-  definition of done.
+- `./dev tools/mutants [--since REF] [FILE...]`: cargo-mutants on the core files, crate by
+  crate, each crate's mutants tested only by the suites that cover it; `--since REF` mutates
+  only the lines changed since REF (a milestone passes the commit it started from). Results in
+  `.cache/mutants/{missed,timeout}.txt`. Always use this wrapper: a shared `CARGO_TARGET_DIR`
+  made a whole run meaningless. Not in the gate; part of each milestone's definition of done.
 - `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
   without a deadline.
 - The Claude push guard matches command *text*. A shell command that only mentions the

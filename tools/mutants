@@ -1,51 +1,124 @@
 #!/usr/bin/env bash
 # Mutation testing for each milestone's definition of done (not in the gate: it takes minutes).
-# Runs in the build container:  ./dev tools/mutants [FILE...]   (default: the core files below)
+# Runs in the build container:
+#   ./dev tools/mutants [--since REF] [FILE...]   (default: the core files below)
 #
-# Two traps this wrapper exists to close (M2, 2026-12-13):
+# --since REF mutates only the lines changed since REF (cargo-mutants --in-diff): a milestone's
+# check passes the commit it started from, and covers its own code, not every core file again.
+#
+# Speed (M6: 170 mutants took 13 minutes, a full sweep about an hour): every mutant used to run
+# every package's tests. Now the files are grouped by crate, and each crate's mutants run only
+# the suites that cover it (COVER below), four jobs at a time.
+#
+# Traps this wrapper closes:
 # - CARGO_TARGET_DIR is cleared: cargo-mutants builds each scratch copy in its own target
-#   directory, and a shared one lets parallel jobs test each other's binaries (every result of
-#   that first run was meaningless).
-# - Every crate's mutants are tested against the suites that cover it, named one by one: the
-#   format crates are tested mostly by the `formats` conformance suite, and `--test-workspace`
-#   would build the lint canary, which is meant to fail.
-# Results: .cache/mutants/mutants.out/{missed,timeout,caught,unviable}.txt
+#   directory, and a shared one lets parallel jobs test each other's binaries (M2: every result
+#   of that first run was meaningless).
+# - Each crate's suites are named one by one: the format crates are tested mostly by the
+#   `formats` conformance suite, and `--test-workspace` would build the lint canary, which is
+#   meant to fail.
+# - Scratch copies go in the container's own filesystem, outside the source tree, and leave out
+#   what .gitignore lists (--gitignore true: this cargo-mutants does not by default). Each copy
+#   took in .cache, its build outputs and plant copies (about 16 GB, then the earlier scratch
+#   copies too) until the disk filled (M3, and M4 twice, "No space left on device").
+# - Tests get two minutes at least: the auto-set 20 s was shorter than the suite takes beside
+#   other builds, and turned 45 of 154 mutants into timeouts that proved nothing (M4).
+#
+# Results: .cache/mutants/<crate>/mutants.out/ per crate, and .cache/mutants/{missed,timeout}.txt
+# for all of them.
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
-# Scratch copies (a full build each, three at a time) go in the container's own filesystem,
-# outside the source tree, and leave out what .gitignore lists (--gitignore true below: this
-# cargo-mutants does not by default). Each copy took in .cache, its build outputs and plant
-# copies (about 16 GB, then the earlier scratch copies too) until the disk filled (M3, and M4
-# twice, "No space left on device").
 export TMPDIR=/var/tmp/cartouche-mutants
 case "$(realpath -m "$TMPDIR")/" in
   "$PWD"/*) printf "mutants: scratch directory %s is inside the tree\n" "$TMPDIR" >&2; exit 2 ;;
 esac
 rm -rf "$TMPDIR"
 mkdir -p "$TMPDIR"
-df -h "$TMPDIR" | tail -1
 
+since=""
+if [[ "${1:-}" == --since ]]; then
+  since=${2:?--since needs a commit}
+  git rev-parse --verify --quiet "$since^{commit}" >/dev/null ||
+    { printf "mutants: no such commit: %s\n" "$since" >&2; exit 2; }
+  shift 2
+fi
 files=("$@")
 if [[ ${#files[@]} -eq 0 ]]; then
   files=(crates/pipeline/src/*.rs crates/metadata/src/*.rs crates/format/src/*.rs
     crates/format-jpeg/src/lib.rs crates/format-png/src/lib.rs crates/display/src/layout.rs
     crates/app/src/helper.rs crates/app/src/config.rs crates/app/src/title.rs
-    crates/app/src/decode.rs crates/format-qoi/src/lib.rs crates/format-pnm/src/lib.rs
+    crates/app/src/decode.rs crates/app/src/zoom.rs crates/app/src/folder.rs
+    crates/app/src/view/playback.rs crates/app/src/view/prefetch.rs
+    crates/format-qoi/src/lib.rs crates/format-pnm/src/lib.rs
     crates/format-bmp/src/lib.rs crates/format-tga/src/lib.rs crates/format-ico/src/lib.rs
     crates/format-gif/src/lib.rs crates/format-webp/src/lib.rs crates/format-tiff/src/lib.rs
     crates/format-svg/src/lib.rs)
 fi
-args=()
-for f in "${files[@]}"; do args+=(-f "$f"); done
-packages=(cartouche-formats cartouche-format cartouche-format-jpeg cartouche-format-png
-  cartouche-format-qoi cartouche-format-pnm cartouche-format-bmp cartouche-format-tga cartouche-format-ico
-  cartouche-format-gif cartouche-format-webp cartouche-format-tiff cartouche-format-svg
-  cartouche-pipeline cartouche-metadata cartouche-display cartouche)
-for p in "${packages[@]}"; do args+=(--test-package "$p"); done
+
+format_crates=(cartouche-format-jpeg cartouche-format-png cartouche-format-qoi
+  cartouche-format-pnm cartouche-format-bmp cartouche-format-tga cartouche-format-ico
+  cartouche-format-gif cartouche-format-webp cartouche-format-tiff cartouche-format-svg)
+# The test packages that cover a crate's code: its own, and those that exercise it through
+# their own tests (the conformance suite for every decoder; the app for the pipeline).
+cover() {
+  case "$1" in
+    format) printf '%s\n' cartouche-format cartouche-formats cartouche-metadata "${format_crates[@]}" ;;
+    format-*) printf '%s\n' "cartouche-$1" cartouche-formats ;;
+    metadata) printf '%s\n' cartouche-metadata cartouche-formats ;;
+    pipeline) printf '%s\n' cartouche-pipeline cartouche ;;
+    display) printf '%s\n' cartouche-display ;;
+    app) printf '%s\n' cartouche ;;
+    *) printf 'mutants: no coverage known for crate %s\n' "$1" >&2; return 1 ;;
+  esac
+}
+
+# The files, grouped by crate (crates/<crate>/...), in the order first named.
+declare -A group=()
+order=()
+for f in "${files[@]}"; do
+  [[ "$f" == crates/*/* ]] || { printf "mutants: not a crate file: %s\n" "$f" >&2; exit 2; }
+  crate=${f#crates/}
+  crate=${crate%%/*}
+  [[ -n "${group[$crate]:-}" ]] || order+=("$crate")
+  group[$crate]+="$f"$'\n'
+done
 
 rm -rf .cache/mutants
-# Tests get two minutes at least: the auto-set 20 s was shorter than the suite takes beside two
-# other builds, and turned 45 of 154 mutants into timeouts that proved nothing (M4).
-cargo mutants --gitignore true --minimum-test-timeout 120 --test-tool nextest -j 3 -o .cache/mutants "${args[@]}"
+mkdir -p .cache/mutants
+status=0
+for crate in "${order[@]}"; do
+  mapfile -t crate_files < <(printf '%s' "${group[$crate]}")
+  args=()
+  for f in "${crate_files[@]}"; do args+=(-f "$f"); done
+  packages=$(cover "$crate")
+  while IFS= read -r p; do args+=(--test-package "$p"); done <<<"$packages"
+  if [[ -n "$since" ]]; then
+    diff=".cache/mutants/$crate.diff"
+    git diff "$since" -- "${crate_files[@]}" >"$diff"
+    if [[ ! -s "$diff" ]]; then
+      printf "mutants: %s: nothing changed since %s\n" "$crate" "$since"
+      continue
+    fi
+    args+=(--in-diff "$diff")
+  fi
+  printf "mutants: %s (%d files), tested by: %s\n" "$crate" "${#crate_files[@]}" "${packages//$'\n'/ }"
+  set +e
+  cargo mutants --gitignore true --minimum-test-timeout 120 --test-tool nextest -j 4 \
+    -o ".cache/mutants/$crate" "${args[@]}"
+  code=$?
+  set -e
+  # 0: all caught; 2: some missed; 3: timeouts. Anything else is a failure of the run itself.
+  case $code in
+    0 | 2 | 3) ;;
+    *) printf "mutants: %s: cargo-mutants failed (exit %d)\n" "$crate" "$code" >&2; status=1 ;;
+  esac
+  for kind in missed timeout; do
+    cat ".cache/mutants/$crate/mutants.out/$kind.txt" >>".cache/mutants/$kind.txt" 2>/dev/null || true
+  done
+done
+touch .cache/mutants/missed.txt .cache/mutants/timeout.txt
+printf "mutants: %d missed, %d timeouts (.cache/mutants/missed.txt, timeout.txt)\n" \
+  "$(wc -l <.cache/mutants/missed.txt)" "$(wc -l <.cache/mutants/timeout.txt)"
+exit "$status"

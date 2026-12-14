@@ -371,6 +371,10 @@ mod tests {
         // As wide as the screen but not as tall.
         let (_, _, px) = decode(&gif((2, 2), 0, 0, 2, 1, 1, false)).unwrap();
         assert_eq!(px, [255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Narrower than the screen and two rows tall: each row lands on its own canvas row (a
+        // frame taken as filling the canvas would put both pixels on the first row).
+        let (_, _, px) = decode(&gif((2, 2), 0, 0, 1, 2, 1, false)).unwrap();
+        assert_eq!(px, [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]);
     }
 
     #[test]
