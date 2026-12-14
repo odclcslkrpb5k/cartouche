@@ -973,6 +973,22 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   translucent pixel lands on a translucent canvas; `over` is also checked against the spec's
   formula in a unit test. The WebP references are Pillow's (libwebp's animation decoder). The
   animations seed the fuzz corpus.
+  **M6c-d (2026-12-14): playback.** The helper keeps the animation beside the file; the probe
+  says whether the image animates (headers only). A render may name a frame: the helper
+  advances to it, restarts for an earlier one (GIF and APNG have no keyframes), wraps past the
+  end, and reports the index drawn, its delay, the frames in a pass once one has ended, and the
+  passes. The viewer opens an animation on frame 0 and plays it on absolute deadlines (each
+  frame due its delay after the last was due; resynced only when more than a frame late). The
+  next frame is drawn and staged as soon as one is shown, and presented at its deadline, so
+  every frame shows whole; anything else that renders drops it first. After its passes it stops
+  on the last frame. Space pauses and plays; `.` and `,` step, paused; the title says `paused
+  3/17` (or `paused 3` before the count is known) and is never updated per frame. Prefetched
+  neighbours start on frame 0. xtest plays the four-frame GIF in the floor: every capture must
+  be one of its frames, whole, and three must show. **Not yet:** stepping back replays from
+  frame 0 (no checkpoints); frames are composed and drawn again on every pass (no frame cache
+  within the budget); presents are `CopyArea` at the deadline, not `PresentPixmap` with a target
+  MSC; and the gate checks that frames are whole, not their timing (the scheduler's arithmetic
+  is unit-tested).
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager

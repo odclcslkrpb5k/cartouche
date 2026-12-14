@@ -402,6 +402,26 @@ plant_apng_over_alpha() {
   sed -i 's|let a = u8::try_from(alpha.saturating_add(127) / 255).unwrap_or(u8::MAX);|let a = u8::try_from(alpha.saturating_add(127) / 256).unwrap_or(u8::MAX);|' crates/format-png/src/lib.rs
 }
 
+# M6c: the next frame is never drawn ahead: the animation shows its first frame only.
+plant_animation_never_plays() {
+  sed -i 's/^            .filter(|p| p.next_due().is_some())$/            .filter(|p| p.next_due().is_none())/' crates/app/src/view.rs
+}
+
+# M6c: the next deadline is the last one, without the delay: frames race.
+plant_deadline_without_delay() {
+  sed -i 's/self.due.checked_add(self.delay).unwrap_or(self.due)/self.due.checked_add(Duration::ZERO).unwrap_or(self.due)/' crates/app/src/view/playback.rs
+}
+
+# M6c: Space never pauses.
+plant_pause_ignored() {
+  sed -i 's/^        self.paused = !self.paused;$/        self.paused = self.paused \&\& now < self.due;/' crates/app/src/view/playback.rs
+}
+
+# M6c: an animation with a pass count never stops.
+plant_passes_never_end() {
+  sed -i 's/^            if self.passes != 0 \&\& self.done >= self.passes {$/            if self.passes != 0 \&\& self.done > self.passes.saturating_add(9) {/' crates/app/src/view/playback.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -572,6 +592,10 @@ plants=(
   "apng_default_image_played|tests|animations_compose_every_frame_like_the_reference"
   "webp_never_animated|tests|animations_compose_every_frame_like_the_reference"
   "apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says"
+  "animation_never_plays|display (Xvfb flicker gate)|VIOLATION: the reference image was never shown"
+  "deadline_without_delay|tests|deadlines_are_absolute_and_a_stall_resyncs"
+  "pause_ignored|tests|pause_steps_and_the_title"
+  "passes_never_end|tests|the_last_pass_ends_on_its_last_frame"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

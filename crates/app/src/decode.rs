@@ -5,13 +5,15 @@
 use crate::config::Transparency;
 use cartouche_display::FrameMemory;
 use cartouche_format::{
-    Channels, Format, ImageInfo, Limits, Orientation, PixelLayout, Raster, Size,
+    Animation, Channels, Format, FormatError, Frame as AnimFrame, ImageInfo, Limits, Orientation,
+    Passes, PixelLayout, Raster, Size,
 };
 use cartouche_pipeline::{
     Backdrop, Plan, Pyramid, RenderError, Rendered, Underlay, Viewport, contain, render_image,
     render_pattern, render_tiled, render_view, stored_target,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// What to show.
 #[derive(Debug, Clone)]
@@ -24,9 +26,10 @@ pub(crate) enum Source {
 /// The first answer: what the window must hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Probed {
-    /// The image's size as shown.
+    /// The image's size as shown, and whether it animates.
     Image {
         shown: Size,
+        animated: bool,
     },
     Failed(String),
 }
@@ -49,6 +52,20 @@ pub(crate) struct JobParams {
     pub(crate) viewport: Option<Viewport>,
     /// Tiled at 1:1 from the window's top-left (docs/plan.md §4.5); `viewport` is then unused.
     pub(crate) tiled: bool,
+    /// For an animation, the frame to draw (wrapping past the end of a pass); `None` draws the
+    /// image as a still.
+    pub(crate) frame: Option<u32>,
+}
+
+/// The animation frame a render drew: its index in the pass (after wrapping), how long it
+/// shows, and the frames in a pass once one pass has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FrameInfo {
+    pub(crate) index: u32,
+    pub(crate) delay_ms: u32,
+    pub(crate) count: Option<u32>,
+    /// Passes in all; 0 plays forever.
+    pub(crate) passes: u32,
 }
 
 /// The second answer: the error that replaced the image, if any, and a note for the title.
@@ -61,13 +78,64 @@ pub(crate) struct Outcome {
     pub(crate) micros: [u32; 4],
     /// Drawn from a cached raster smaller than the target (a fast render): soft until redone.
     pub(crate) soft: bool,
+    /// The animation frame drawn, when one was asked for.
+    pub(crate) frame: Option<FrameInfo>,
+}
+
+/// An animation being drawn: the frame it gave last with that frame's index in the pass, and
+/// the frames in a pass once one pass has ended.
+pub(crate) struct Animated {
+    anim: Box<dyn Animation>,
+    at: Option<(u32, AnimFrame)>,
+    count: Option<u32>,
+}
+
+impl Animated {
+    /// Frame `n` of the pass, wrapping past its end: from the frame given last when `n` is that
+    /// one or later, from the start when it is earlier (GIF and APNG have no keyframes).
+    /// Also gives the frames in a pass (once known) and the passes in all (0: forever).
+    fn frame(&mut self, n: u32) -> Result<(u32, Option<u32>, u32, &AnimFrame), FormatError> {
+        let mut want = match self.count {
+            Some(count) => n.checked_rem(count).unwrap_or(0),
+            None => n,
+        };
+        if self.at.as_ref().is_some_and(|(i, _)| *i > want) {
+            self.anim.restart()?;
+            self.at = None;
+        }
+        while self.at.as_ref().is_none_or(|(i, _)| *i != want) {
+            if let Some(frame) = self.anim.next_frame()? {
+                let i = self.at.as_ref().map_or(0, |(i, _)| i.saturating_add(1));
+                self.at = Some((i, frame));
+            } else {
+                {
+                    // The pass ended before `want`: the count is known now; wrap.
+                    let count = self.at.as_ref().map_or(0, |(i, _)| i.saturating_add(1));
+                    if count == 0 {
+                        return Err(FormatError::Corrupt("an animation with no frames"));
+                    }
+                    self.count = Some(count);
+                    want = want.checked_rem(count).unwrap_or(0);
+                    self.anim.restart()?;
+                    self.at = None;
+                }
+            }
+        }
+        let passes = match self.anim.passes() {
+            Passes::Forever => 0,
+            Passes::Times(n) => n.max(1),
+        };
+        let (i, frame) = self.at.as_ref().ok_or(FormatError::Corrupt("an animation frame"))?;
+        Ok((*i, self.count, passes, frame))
+    }
 }
 
 /// Everything held between probe and render.
 pub(crate) enum Loaded {
     Image {
         format: &'static dyn Format,
-        data: Vec<u8>,
+        /// The file, shared with its animation if it has one.
+        data: Arc<[u8]>,
         info: ImageInfo,
         /// The last decoded raster (stored axes): a later render reuses it when it covers the new
         /// target, so a flip or rotation re-renders without decoding again (docs/plan.md §4.5).
@@ -75,6 +143,8 @@ pub(crate) enum Loaded {
         cache: Option<Box<Pyramid>>,
         /// The transparency underlay, once resolved, and why it fell back if it did.
         under: Option<(Underlay, Option<String>)>,
+        /// The animation, if the file is one.
+        animated: Option<Box<Animated>>,
     },
     Pattern,
     Failed,
@@ -126,7 +196,7 @@ pub(crate) fn read_limited(path: &std::path::Path, max_bytes: u64) -> Result<Vec
 
 pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
     match source {
-        Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size }),
+        Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size, animated: false }),
         Source::File(path) => {
             let data = match read_limited(path, Limits::default().max_bytes) {
                 Ok(d) => d,
@@ -139,8 +209,19 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
             match contain(|| format.probe(&data, Limits::default())) {
                 Ok(Ok(info)) => {
                     let shown = info.display_size();
-                    let image = Loaded::Image { format, data, info, cache: None, under: None };
-                    (image, Probed::Image { shown })
+                    let data: Arc<[u8]> = data.into();
+                    // Headers only: an animation reads its frames when they are drawn. One that
+                    // cannot be set up is shown as a still.
+                    let animated =
+                        contain(|| format.animation(Arc::clone(&data), &info, Limits::default()))
+                            .ok()
+                            .and_then(Result::ok)
+                            .flatten()
+                            .map(|anim| Box::new(Animated { anim, at: None, count: None }));
+                    let probed = Probed::Image { shown, animated: animated.is_some() };
+                    let image =
+                        Loaded::Image { format, data, info, cache: None, under: None, animated };
+                    (image, probed)
                 }
                 Ok(Err(e)) => (Loaded::Failed, Probed::Failed(e.to_string())),
                 Err(panicked) => (Loaded::Failed, Probed::Failed(panicked.to_string())),
@@ -192,6 +273,30 @@ impl FrameSlot for FrameMemory {
 
 const NO_FRAME: &str = "the frame could not be mapped";
 
+/// Draws `raster` into `frame` over its backdrop: the underlay is only resolved (an image only
+/// read) when something shows through. Gives the phase times (resample, colour, write) and the
+/// underlay's note.
+fn finish(
+    raster: &Raster,
+    icc: Option<&[u8]>,
+    orientation: Orientation,
+    params: &JobParams,
+    under: &mut Option<(Underlay, Option<String>)>,
+    frame: &mut FrameMemory,
+) -> (Result<[u32; 3], String>, Option<String>) {
+    let (underlay_now, note) = if raster.channels == Channels::Rgba {
+        let (u, why) = under.get_or_insert_with(|| underlay(&params.transparency));
+        (u.clone(), why.clone())
+    } else {
+        (Underlay::Checker, None)
+    };
+    let backdrop = Backdrop { margin: params.margin, underlay: underlay_now };
+    let drawn = draw(raster, icc, orientation, params, &backdrop, frame.bytes_mut())
+        .map(|rendered| rendered.micros)
+        .map_err(|e| e.to_string());
+    (drawn, note)
+}
+
 /// The image drawn as `params` says: tiled, a zoomed viewport, or fitted and centred.
 fn draw(
     raster: &Raster,
@@ -217,6 +322,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
     let mut note = None;
     let mut micros = [0u32; 4];
     let mut soft = false;
+    let mut frame_info = None;
     let rendered = contain(|| match loaded {
         Loaded::Pattern => {
             let frame = slot.frame().ok_or(NO_FRAME)?;
@@ -226,7 +332,21 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             micros[3] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
             drawn.map_err(|e| e.to_string())
         }
-        Loaded::Image { format, data, info, cache, under } => {
+        Loaded::Image { info, under, animated: Some(anim), .. } if params.frame.is_some() => {
+            // An animation frame: composed by the format, drawn as it is (frames change too
+            // often to keep a pyramid of each).
+            let orientation = info.orientation.then(params.view);
+            let (index, count, passes, composed) =
+                anim.frame(params.frame.unwrap_or(0)).map_err(|e| e.to_string())?;
+            frame_info = Some(FrameInfo { index, delay_ms: composed.delay_ms, count, passes });
+            let icc = info.icc.as_deref();
+            let target = slot.frame().ok_or(NO_FRAME)?;
+            let (drawn, why) = finish(&composed.raster, icc, orientation, params, under, target);
+            note = why;
+            micros[1..].copy_from_slice(&drawn?);
+            Ok(())
+        }
+        Loaded::Image { format, data, info, cache, under, .. } => {
             let orientation = info.orientation.then(params.view);
             // A zoomed view needs the raster at its zoomed size, never above full resolution;
             // tiles are at full resolution.
@@ -262,23 +382,11 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             };
             // A reduction starts from the smallest level that covers the target (plan §4.5).
             let raster = if fresh { pyramid.base() } else { pyramid.level_for(hint) };
-            // The underlay is only resolved (an image only read) when something shows through.
-            let underlay_now = if raster.channels == Channels::Rgba {
-                let (u, why) = under.get_or_insert_with(|| underlay(&params.transparency));
-                note.clone_from(why);
-                u.clone()
-            } else {
-                Underlay::Checker
-            };
-            let backdrop = Backdrop { margin: params.margin, underlay: underlay_now };
-            let frame = slot.frame().ok_or(NO_FRAME)?;
             let icc = info.icc.as_deref();
-            let drawn = draw(raster, icc, orientation, params, &backdrop, frame.bytes_mut())
-                .map(|rendered| {
-                    let [resample, colour, write] = rendered.micros;
-                    micros[1..].copy_from_slice(&[resample, colour, write]);
-                })
-                .map_err(|e| e.to_string());
+            let target = slot.frame().ok_or(NO_FRAME)?;
+            let (drawn, why) = finish(raster, icc, orientation, params, under, target);
+            note = why;
+            let drawn = drawn.map(|m| micros[1..].copy_from_slice(&m));
             *cache = Some(pyramid);
             drawn
         }
@@ -294,7 +402,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
     {
         crate::logo::render(params.layout, params.margin, params.plan.window, frame.bytes_mut());
     }
-    Outcome { failed, note, micros, soft }
+    Outcome { failed, note, micros, soft, frame: frame_info }
 }
 
 #[cfg(test)]
@@ -313,7 +421,7 @@ mod tests {
         let svg = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/edge/with-text.svg");
         let (mut loaded, probed) = load(&Source::File(svg));
-        let super::Probed::Image { shown } = probed else { panic!("the SVG probes") };
+        let super::Probed::Image { shown, .. } = probed else { panic!("the SVG probes") };
         let params = JobParams {
             plan: Plan { window: shown, image: shown },
             layout: PixelLayout::Bgrx,
@@ -323,6 +431,7 @@ mod tests {
             fast: false,
             viewport: None,
             tiled: false,
+            frame: None,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -353,6 +462,7 @@ mod tests {
             fast: false,
             viewport,
             tiled: false,
+            frame: None,
         };
         let halvings = |l: &Loaded| {
             let Loaded::Image { cache: Some(p), .. } = l else {
@@ -380,6 +490,50 @@ mod tests {
     }
 
     #[test]
+    fn animation_frames_are_drawn_by_index_and_wrap_once_the_count_is_known() {
+        use super::{FrameInfo, JobParams, Probed, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::PixelLayout;
+        use cartouche_pipeline::Plan;
+        let gif = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/anim/disposal.gif");
+        let (mut loaded, probed) = load(&Source::File(gif));
+        let Probed::Image { shown, animated: true } = probed else { panic!("an animation") };
+        let (mut frame, _fd) =
+            FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
+        let mut draw = |n: u32| {
+            let params = JobParams {
+                plan: Plan { window: shown, image: shown },
+                layout: PixelLayout::Bgrx,
+                margin: [0, 0, 0],
+                transparency: Transparency::Checker,
+                view: Orientation::Identity,
+                fast: false,
+                viewport: None,
+                tiled: false,
+                frame: Some(n),
+            };
+            let outcome = render(&mut loaded, &params, &mut frame);
+            assert_eq!(outcome.failed, None);
+            (outcome.frame.unwrap(), frame.bytes_mut().to_vec())
+        };
+        // The fixture plays twice in all.
+        let info = |index, delay_ms, count| FrameInfo { index, delay_ms, count, passes: 2 };
+        let (f0, first) = draw(0);
+        assert_eq!(f0, info(0, 100, None));
+        assert_eq!(draw(1).0, info(1, 20, None));
+        assert_eq!(draw(3).0, info(3, 100, None), "forwards, skipping one");
+        // Past the end: the pass is counted and the index wraps.
+        let (wrapped, pixels) = draw(4);
+        assert_eq!(wrapped, info(0, 100, Some(4)));
+        assert_eq!(pixels, first, "frame 0 again, composed afresh");
+        // Backwards: replayed from the start.
+        assert_eq!(draw(2).0, info(2, 100, Some(4)));
+        assert_eq!(draw(1).0, info(1, 20, Some(4)));
+    }
+
+    #[test]
     fn a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution() {
         use super::{JobParams, Source, load, render};
         use crate::config::Transparency;
@@ -397,11 +551,12 @@ mod tests {
             fast: false,
             viewport,
             tiled: false,
+            frame: None,
         };
         let frame_for = |size: Size| FrameMemory::new(usize::try_from(size.pixels() * 4).unwrap());
         // The reference: the whole image at its own size, from a fresh load.
         let (mut fresh, probed) = load(&Source::File(jpeg.clone()));
-        let super::Probed::Image { shown: full } = probed else { panic!("the fixture probes") };
+        let super::Probed::Image { shown: full, .. } = probed else { panic!("the fixture probes") };
         let (mut whole, _fd) = frame_for(full).unwrap();
         render(&mut fresh, &params(Plan { window: full, image: full }, None), &mut whole);
         // Fitted to a window a quarter its size first (a DCT-scaled decode), then 100% there.
@@ -430,7 +585,7 @@ mod tests {
         let png =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/rgb8.png");
         let (mut loaded, probed) = load(&Source::File(png));
-        let super::Probed::Image { shown } = probed else { panic!("the fixture probes") };
+        let super::Probed::Image { shown, .. } = probed else { panic!("the fixture probes") };
         let params = JobParams {
             plan: Plan { window: shown, image: shown },
             layout: PixelLayout::Bgrx,
@@ -440,6 +595,7 @@ mod tests {
             fast: false,
             viewport: None,
             tiled: false,
+            frame: None,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -498,6 +654,7 @@ mod tests {
             fast: false,
             viewport: None,
             tiled: false,
+            frame: None,
         };
         let (mut frame, _fd) = FrameMemory::new(4 * 2 * 4).unwrap();
         frame.bytes_mut().fill(0xab);

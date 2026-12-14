@@ -7,7 +7,7 @@
 //! being written. A helper that dies, hangs or answers garbage fails the image, not the viewer.
 
 use crate::config::{Config, ConfigError};
-use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
+use crate::decode::{FrameInfo, JobParams, Outcome, Probed, Source, load, render};
 use crate::folder::{self, Navigation};
 use crate::helper::Helper;
 use crate::keys::{self, Action};
@@ -47,6 +47,7 @@ impl From<DisplayError> for ViewError {
     }
 }
 
+mod playback;
 mod prefetch;
 
 /// Where decoding happens: the helper process (docs/plan.md §7), or a worker thread when the
@@ -274,11 +275,12 @@ pub(crate) fn show(
     timeline.mark("probed");
     let area = display.client_area(&pending).ok_or(ViewError::NoRoom)?;
     let probed_image = match &probed {
-        Probed::Image { shown } => Some(*shown),
+        Probed::Image { shown, .. } => Some(*shown),
         Probed::Failed(_) => None,
     };
+    let animated = matches!(probed, Probed::Image { animated: true, .. });
     let (planned, mut caption, probe_failed) = match probed {
-        Probed::Image { shown } => {
+        Probed::Image { shown, .. } => {
             let p = plan(shown, area, config.min);
             (p, title::for_image(&name, shown, p.image), false)
         }
@@ -303,9 +305,12 @@ pub(crate) fn show(
         fast: false,
         viewport: None,
         tiled: false,
+        // An animation opens on its first frame.
+        frame: animated.then_some(0),
     };
     let (frame, outcome) = decoder.render(params, frame)?;
     let note = outcome.note.clone();
+    let first_frame = outcome.frame;
     timeline.mark("rendered");
     timeline.phases = outcome.micros;
     // The title is final before the frame is shown, so the window never shows a picture under a
@@ -343,6 +348,8 @@ pub(crate) fn show(
         last_wheel: None,
         sniffing: None,
         skipped: Skipped::default(),
+        playback: first_frame.map(|f| playback::Playback::new(f, Instant::now())),
+        ahead: None,
         prefetch: prefetch::Prefetch::new(prefetch::render_ahead),
     };
     session.run(&mut display, &mut shown, &mut decoder)
@@ -384,6 +391,11 @@ struct Session {
     skipped: Skipped,
     /// The neighbours drawn ahead.
     prefetch: prefetch::Prefetch,
+    /// The animation being played, if the image is one.
+    playback: Option<playback::Playback>,
+    /// The animation's next frame, drawn and staged, waiting for its deadline, and the index it
+    /// was asked for. Dropped before anything else is staged.
+    ahead: Option<(FrameMemory, FrameInfo)>,
 }
 
 /// A one-time note for the title.
@@ -424,23 +436,39 @@ impl Session {
         self.start_sniff();
         self.prefetch_neighbours(display, shown);
         let mut soft = false;
+        let mut last_event = Instant::now();
         loop {
             self.poll_sniff(display, shown)?;
-            let wait = if soft {
-                Some(SHARPEN_AFTER)
-            } else {
-                self.sniffing.is_some().then_some(SNIFF_POLL)
-            };
+            // An animation's next frame is drawn as soon as the last is shown, and presented at
+            // its deadline: every frame whole, on time (docs/plan.md §5).
+            if self.ahead.is_none() {
+                self.draw_ahead(display, shown, decoder)?;
+            }
+            let now = Instant::now();
+            let due = self
+                .ahead
+                .as_ref()
+                .and(self.playback.as_ref())
+                .and_then(playback::Playback::next_due);
+            let sharpen = soft.then(|| (last_event + SHARPEN_AFTER).saturating_duration_since(now));
+            let poll = self.sniffing.is_some().then_some(SNIFF_POLL);
+            let frame_wait = due.map(|d| d.saturating_duration_since(now));
+            let wait = [sharpen, poll, frame_wait].into_iter().flatten().min();
             let event = match wait {
                 Some(limit) => display.next_event_within(shown, limit)?,
                 None => Some(display.next_event(shown)?),
             };
             let Some(event) = event else {
-                if soft {
+                let now = Instant::now();
+                if due.is_some_and(|d| now >= d) {
+                    self.present_ahead(display, shown, now)?;
+                }
+                if soft && now.saturating_duration_since(last_event) >= SHARPEN_AFTER {
                     soft = self.reshow(display, shown, decoder, false)?;
                 }
                 continue;
             };
+            last_event = Instant::now();
             let fast = matches!(event, UiEvent::Resized(_) | UiEvent::Drag { .. });
             match self.handle(display, shown, decoder, event)? {
                 Step::Close => return Ok(()),
@@ -494,6 +522,132 @@ impl Session {
         Ok(())
     }
 
+    /// Draws the animation's next frame and stages it, to be presented at its deadline. When
+    /// it wraps past the last pass, playback stops on the frame showing.
+    fn draw_ahead(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+    ) -> Result<(), ViewError> {
+        let Some(next) = self
+            .playback
+            .as_ref()
+            .filter(|p| p.next_due().is_some())
+            .map(playback::Playback::next_index)
+        else {
+            return Ok(());
+        };
+        let (mut params, _drawn) = self.job(display.layout(), shown.size(), false);
+        params.frame = Some(next);
+        let frame = display.stage(shown)?;
+        let (frame, outcome) = decoder.render(params, frame)?;
+        let Some(playing) = self.playback.as_mut() else { return Ok(()) };
+        match outcome.frame {
+            Some(drawn) if outcome.failed.is_none() => {
+                if !playing.ends_with(next, drawn) {
+                    self.ahead = Some((frame, drawn));
+                }
+            }
+            // A frame that cannot be drawn ends the playback on the frame showing.
+            Some(_) | None => playing.stopped = true,
+        }
+        Ok(())
+    }
+
+    /// Presents the frame drawn ahead: its deadline has come.
+    fn present_ahead(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        now: Instant,
+    ) -> Result<(), ViewError> {
+        let Some((frame, drawn)) = self.ahead.take() else { return Ok(()) };
+        display.present(shown, frame)?;
+        if let Some(playing) = self.playback.as_mut() {
+            playing.shown(drawn, now);
+        }
+        Ok(())
+    }
+
+    /// Button 1 down, dragged, up: panning a zoomed image.
+    fn drag_event(&mut self, event: UiEvent, window: Size) -> Step {
+        let displayed = self.image.map(|i| self.view.display_size(i));
+        match event {
+            UiEvent::Press { x, y, .. } => {
+                self.drag = self.zoom.map(|z| ((x, y), z));
+                Step::Nothing
+            }
+            UiEvent::Drag { x, y } => {
+                let (Some(((sx, sy), z)), Some(d)) = (self.drag, displayed) else {
+                    return Step::Nothing;
+                };
+                self.zoom = Some(z.panned(f64::from(x - sx), f64::from(y - sy), d, window));
+                Step::Redraw
+            }
+            UiEvent::Release { .. } => {
+                self.drag = None;
+                Step::Nothing
+            }
+            UiEvent::Close | UiEvent::Key { .. } | UiEvent::DoubleClick | UiEvent::Resized(_) => {
+                Step::Nothing
+            }
+        }
+    }
+
+    /// Space: the animation paused, or playing again; the title says which.
+    fn toggle_pause(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+    ) -> Result<Step, ViewError> {
+        if let (Some(playing), Some(image)) = (self.playback.as_mut(), self.image) {
+            playing.toggle_pause(Instant::now());
+            let drawn = self.job(display.layout(), shown.size(), false).1;
+            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+        }
+        Ok(Step::Nothing)
+    }
+
+    /// `.` or `,`: the next or previous frame, paused.
+    fn step_frame(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        forward: bool,
+    ) -> Result<Step, ViewError> {
+        if let Some(target) = self.playback.as_ref().and_then(|p| p.step_target(forward)) {
+            self.show_frame(display, shown, decoder, target)?;
+        }
+        Ok(Step::Nothing)
+    }
+
+    /// Shows frame `n` of the animation now (a step), paused, with the title saying where.
+    fn show_frame(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        n: u32,
+    ) -> Result<(), ViewError> {
+        self.ahead = None;
+        let (mut params, drawn) = self.job(display.layout(), shown.size(), false);
+        params.frame = Some(n);
+        let frame = display.stage(shown)?;
+        let (frame, outcome) = decoder.render(params, frame)?;
+        let (Some(info), None, Some(image)) = (outcome.frame, outcome.failed, self.image) else {
+            return Ok(());
+        };
+        if let Some(playing) = self.playback.as_mut() {
+            playing.paused = true;
+            playing.jumped(info, Instant::now());
+        }
+        display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+        display.present(shown, frame)?;
+        Ok(())
+    }
+
     /// What `event` asks for, with the zoom and view changed accordingly.
     fn handle(
         &mut self,
@@ -537,20 +691,10 @@ impl Session {
             UiEvent::Press { button: b @ (4 | 5), ctrl: false, .. } => {
                 return self.wheel(display, shown, decoder, b == 4);
             }
-            UiEvent::Press { button: 1, x, y, .. } => {
-                self.drag = self.zoom.map(|z| ((x, y), z));
-                return Ok(Step::Nothing);
-            }
-            UiEvent::Drag { x, y } => {
-                let (Some(((sx, sy), z)), Some(d)) = (self.drag, displayed) else {
-                    return Ok(Step::Nothing);
-                };
-                self.zoom = Some(z.panned(f64::from(x - sx), f64::from(y - sy), d, window));
-                return Ok(Step::Redraw);
-            }
-            UiEvent::Release { button: 1 } => {
-                self.drag = None;
-                return Ok(Step::Nothing);
+            UiEvent::Press { button: 1, .. }
+            | UiEvent::Drag { .. }
+            | UiEvent::Release { button: 1 } => {
+                return Ok(self.drag_event(event, window));
             }
             UiEvent::Press { .. } | UiEvent::Release { .. } => None,
         };
@@ -574,6 +718,10 @@ impl Session {
                 Step::Nothing
             }
             Some(Action::ToggleTile) => self.tile(display, shown, decoder)?,
+            Some(Action::TogglePause) => self.toggle_pause(display, shown)?,
+            Some(Action::StepFrame { forward }) => {
+                self.step_frame(display, shown, decoder, forward)?
+            }
             // Tiles are at 1:1: zoom and pan wait until tiling ends.
             Some(
                 Action::Fit
@@ -674,6 +822,9 @@ impl Session {
         self.view = Orientation::Identity;
         self.zoom = None;
         self.drag = None;
+        // A new image: any animation before it stops, and its frame ahead is dropped.
+        self.playback = None;
+        self.ahead = None;
         // Drawn ahead for this window (and not tiled, which the neighbours never are): shown
         // at once; the image then gets its own decoder for zoom, resize and the like.
         let window = shown.size();
@@ -681,6 +832,7 @@ impl Session {
             && let Some(ready) = self.prefetch.take(path, window)
         {
             self.image = Some(ready.image);
+            self.playback = ready.first.map(|f| playback::Playback::new(f, Instant::now()));
             self.note = ready.note;
             display.stage_ready(shown, window, ready.server_fd)?;
             let drawn = fit(ready.image, window);
@@ -697,8 +849,9 @@ impl Session {
         report_navigation(false);
         let mut next = Decoder::spawn(Source::File(path.to_path_buf()));
         let probed = next.probed();
+        let animated = matches!(probed, Probed::Image { animated: true, .. });
         let mut failure = match probed {
-            Probed::Image { shown: size } => {
+            Probed::Image { shown: size, .. } => {
                 self.image = Some(size);
                 None
             }
@@ -710,10 +863,12 @@ impl Session {
         if self.image.is_some_and(|i| !self.config.tile_max.admits(i)) {
             self.tiled = false;
         }
-        let (params, drawn) = self.job(display.layout(), shown.size(), false);
+        let (mut params, drawn) = self.job(display.layout(), shown.size(), false);
+        params.frame = animated.then_some(0);
         let frame = display.stage(shown)?;
         let (frame, outcome) = next.render(params, frame)?;
         self.note = outcome.note;
+        self.playback = outcome.frame.map(|f| playback::Playback::new(f, Instant::now()));
         if failure.is_none() {
             failure = outcome.failed;
         }
@@ -839,6 +994,7 @@ impl Session {
         target: Size,
         fullscreen: Option<bool>,
     ) -> Result<bool, ViewError> {
+        self.ahead = None;
         let (params, drawn) = self.job(display.layout(), target, false);
         let frame = display.stage_at(shown, target)?;
         let (frame, outcome) = decoder.render(params, frame)?;
@@ -887,6 +1043,7 @@ impl Session {
             fast,
             viewport,
             tiled: self.tiled && self.image.is_some(),
+            frame: self.playback.as_ref().map(|p| p.frame),
         };
         (params, drawn)
     }
@@ -901,6 +1058,7 @@ impl Session {
         decoder: &mut Decoder,
         fast: bool,
     ) -> Result<bool, ViewError> {
+        self.ahead = None;
         let (params, drawn) = self.job(display.layout(), shown.size(), fast);
         let frame = display.stage(shown)?;
         let (frame, outcome) = decoder.render(params, frame)?;
@@ -930,6 +1088,7 @@ impl Session {
             self.skipped.take_note(),
             title::view(self.view),
             self.tiled.then(|| "tiled".to_owned()),
+            self.playback.as_ref().and_then(playback::Playback::title),
             self.note.clone(),
             self.config_error.map(|e| format!("config error: {e}")),
         ]
@@ -985,6 +1144,7 @@ mod tests {
             fast: false,
             viewport: None,
             tiled: false,
+            frame: None,
         }
     }
 
@@ -1010,7 +1170,7 @@ mod tests {
     fn a_helper_that_dies_mid_render_leaves_the_background_not_its_scribbles() {
         // A valid probe answer (64x48), then exit instead of rendering.
         let mut d = stand_in(
-            "printf '\\011\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000' >&0; exit 0",
+            "printf '\\012\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000\\000' >&0; exit 0",
         );
         assert!(matches!(d.probed(), Probed::Image { .. }));
         let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();

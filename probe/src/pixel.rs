@@ -82,6 +82,14 @@ pub enum Expect<'a> {
     /// ever shown), and the final one within `max_mean_milli`/1000 mean difference per channel of
     /// an independent reference (another decoder and resampler cannot match to the bit).
     Close { reference: &'a Rgb, max_mean_milli: u64 },
+    /// An animation: every visible capture equal to one of these frames, and at least three of
+    /// them seen (it plays).
+    OneOf(&'a [Rgb]),
+}
+
+/// How many different frames an animation must be seen to show.
+fn frames_needed(frames: &[Rgb]) -> usize {
+    frames.len().min(3)
 }
 
 impl Expect<'_> {
@@ -89,6 +97,7 @@ impl Expect<'_> {
         match self {
             Self::Exact(_) => "the reference",
             Self::Close { .. } => "the final frame",
+            Self::OneOf(_) => "every frame",
         }
     }
 }
@@ -262,6 +271,8 @@ pub fn watch(
             Expect::Close { reference, max_mean_milli } => {
                 mean_milli(&img, reference).is_some_and(|m| m <= max_mean_milli)
             }
+            // Judged over everything seen, below.
+            Expect::OneOf(_) => false,
         };
         seen.push((img, format!("{why} at {} ms", start.elapsed().as_millis()), after));
         Ok(())
@@ -271,6 +282,11 @@ pub fn watch(
     let mut reached_at: Option<Instant> = None;
     let mut phase_start = start;
     loop {
+        if let Expect::OneOf(frames) = expect {
+            let distinct =
+                frames.iter().filter(|f| seen.iter().any(|(img, _, _)| img == *f)).count();
+            run.reached_reference = distinct >= frames_needed(frames);
+        }
         let reached_now = if pressed {
             seen.iter().any(|(img, _, after)| *after && then.is_some_and(|t| img == t.reference))
         } else {
@@ -321,6 +337,20 @@ pub fn watch(
     let standard = match expect {
         Expect::Exact(reference) => Some(reference.clone()),
         Expect::Close { .. } => seen.iter().rev().find(|c| !c.2).map(|(img, _, _)| img.clone()),
+        Expect::OneOf(frames) => {
+            for (img, when, _) in &seen {
+                if !frames.contains(img) && run.violations.len() < 8 {
+                    dump(img, run.violations.len());
+                    run.violations.push(format!(
+                        "{when}: the visible client area ({}x{}) is none of the {} frames",
+                        img.width,
+                        img.height,
+                        frames.len()
+                    ));
+                }
+            }
+            None
+        }
     };
     if let Some(standard) = standard {
         for (img, when, after) in &seen {

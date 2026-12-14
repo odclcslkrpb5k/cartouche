@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,...] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -62,6 +62,7 @@ struct Args {
     resize: Option<(u16, u16)>,
     then: Option<String>,
     between: Option<String>,
+    frames: Option<String>,
     margin: [u8; 3],
     runs: u32,
     app: Vec<String>,
@@ -79,6 +80,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
         resize: None,
         then: None,
         between: None,
+        frames: None,
         margin: [0, 0, 0],
         runs: 1,
         app: Vec::new(),
@@ -94,6 +96,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
             }
             "--then" => a.then = Some(it.next()?),
             "--between" => a.between = Some(it.next()?),
+            "--frames" => a.frames = Some(it.next()?),
             "--margin" => {
                 let hex = u32::from_str_radix(it.next()?.trim_start_matches('#'), 16).ok()?;
                 let [_, r, g, b] = hex.to_be_bytes();
@@ -170,6 +173,16 @@ fn screen_mode(args: &[String]) -> ExitCode {
     }
 }
 
+/// The frames named, comma-separated, as PPMs.
+fn read_frames(list: &str) -> Result<Vec<pixel::Rgb>, String> {
+    list.split(',')
+        .filter(|p| !p.is_empty())
+        .map(|path| {
+            std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| pixel::read_ppm(&b))
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let Some(("screen", rest)) = raw.split_first().map(|(m, r)| (m.as_str(), r)) {
@@ -233,9 +246,18 @@ fn main() -> ExitCode {
                 between: between.as_ref(),
                 margin: args.margin,
             });
+            // An animation's frames (--frames A.ppm,B.ppm,...): each capture must be one of them.
+            let frames = match read_frames(args.frames.as_deref().unwrap_or_default()) {
+                Ok(f) => f,
+                Err(e) => {
+                    report(&format!("pixel: cannot read a frame: {e}"));
+                    return ExitCode::from(2);
+                }
+            };
             let mut failed = false;
             for i in 0..args.runs {
                 let expect = match args.close {
+                    _ if !frames.is_empty() => pixel::Expect::OneOf(&frames),
                     Some(max_mean_milli) => {
                         pixel::Expect::Close { reference: &reference, max_mean_milli }
                     }

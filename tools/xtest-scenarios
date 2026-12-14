@@ -125,6 +125,39 @@ for path in "--compositor" ""; do
     printf "xtest: FAILED: %s: the next image was not drawn ahead\n" "$label"; fail=1
   fi
 done
+# Animation (M6): the four-frame GIF in the 128 floor plays; every visible capture must be one
+# of its frames, whole (ImageMagick's composition over the checker underlay, centred), and at
+# least three must show. Its transparent pixels are fully clear, so the references are exact.
+frames=""
+for i in 0 1 2 3; do
+  python3 -I -c "
+import sys
+data = open(sys.argv[1], \"rb\").read()
+end = data.index(b\"ENDHDR\\n\") + 7
+w, h = 64, 48
+px = data[end:]
+out = bytearray(128 * 128 * 3)
+ox, oy = (128 - w) // 2, (128 - h) // 2
+for y in range(h):
+  for x in range(w):
+    r, g, b, a = px[(y * w + x) * 4:(y * w + x) * 4 + 4]
+    if a == 0:
+      v = 255 if ((x // 16) + (y // 16)) % 2 == 0 else 0
+      r = g = b = v
+    at = ((oy + y) * 128 + ox + x) * 3
+    out[at:at + 3] = bytes((r, g, b))
+open(sys.argv[2], \"wb\").write(b\"P6\\n128 128\\n255\\n\" + bytes(out))
+" "crates/formats/tests/fixtures/anim/disposal.f$i.pam" "$out/anim-f$i.ppm"
+  frames+="${frames:+,}$out/anim-f$i.ppm"
+done
+for path in "--compositor" ""; do
+  label=animation${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/anim-f0.ppm" --frames "$frames" --runs "$runs" -- \
+      "$app" crates/formats/tests/fixtures/anim/disposal.gif; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
 # Tiling (M4e): t on the same fixture doubles the 128x128 window to 256x256, filled with the
 # 64x48 image at 1:1 from the top-left corner. Pre-staged, so the resize paints the tiles.
 python3 -I -c "

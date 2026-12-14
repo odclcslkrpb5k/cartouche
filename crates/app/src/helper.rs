@@ -18,7 +18,7 @@
 //! this exists for.
 
 use crate::config::Transparency;
-use crate::decode::{JobParams, Outcome, Probed, Source, load, render};
+use crate::decode::{FrameInfo, JobParams, Outcome, Probed, Source, load, render};
 use cartouche_display::FrameMemory;
 use cartouche_format::{Orientation, PixelLayout, Size};
 use cartouche_pipeline::{Plan, Viewport, frame_len};
@@ -136,9 +136,10 @@ fn get_text(r: &mut Reader<'_>) -> Result<Option<String>, ()> {
 pub(crate) fn encode_probed(p: &Probed) -> Vec<u8> {
     let mut out = Vec::new();
     match p {
-        Probed::Image { shown } => {
+        Probed::Image { shown, animated } => {
             out.push(1);
             put_size(&mut out, *shown);
+            out.push(u8::from(*animated));
         }
         Probed::Failed(reason) => {
             out.push(2);
@@ -151,7 +152,15 @@ pub(crate) fn encode_probed(p: &Probed) -> Vec<u8> {
 pub(crate) fn decode_probed(b: &[u8]) -> Option<Probed> {
     let mut r = Reader(b);
     let p = match r.u8()? {
-        1 => Probed::Image { shown: r.size()? },
+        1 => {
+            let shown = r.size()?;
+            let animated = match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            Probed::Image { shown, animated }
+        }
         2 => Probed::Failed(r.text()?),
         _ => return None,
     };
@@ -191,6 +200,7 @@ pub(crate) fn encode_params(p: &JobParams) -> Vec<u8> {
         }
     }
     out.push(u8::from(p.tiled));
+    put_frame_index(&mut out, p.frame);
     out
 }
 
@@ -229,7 +239,8 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
         1 => true,
         _ => return None,
     };
-    r.end(JobParams { plan, layout, margin, transparency, view, fast, viewport, tiled })
+    let frame = get_frame_index(&mut r).ok()?;
+    r.end(JobParams { plan, layout, margin, transparency, view, fast, viewport, tiled, frame })
 }
 
 pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
@@ -240,7 +251,36 @@ pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
         put_u32(&mut out, m);
     }
     out.push(u8::from(o.soft));
+    match o.frame {
+        None => out.push(0),
+        Some(f) => {
+            out.push(1);
+            put_u32(&mut out, f.index);
+            put_u32(&mut out, f.delay_ms);
+            put_frame_index(&mut out, f.count);
+            put_u32(&mut out, f.passes);
+        }
+    }
     out
+}
+
+/// An optional frame index or count: 0, or 1 and the value.
+fn put_frame_index(out: &mut Vec<u8>, v: Option<u32>) {
+    match v {
+        None => out.push(0),
+        Some(n) => {
+            out.push(1);
+            put_u32(out, n);
+        }
+    }
+}
+
+fn get_frame_index(r: &mut Reader<'_>) -> Result<Option<u32>, ()> {
+    match r.u8().ok_or(())? {
+        0 => Ok(None),
+        1 => r.u32().map(Some).ok_or(()),
+        _ => Err(()),
+    }
 }
 
 pub(crate) fn decode_outcome(b: &[u8]) -> Option<Outcome> {
@@ -256,7 +296,16 @@ pub(crate) fn decode_outcome(b: &[u8]) -> Option<Outcome> {
         1 => true,
         _ => return None,
     };
-    r.end(Outcome { failed, note, micros, soft })
+    let frame = match r.u8()? {
+        0 => None,
+        1 => {
+            let (index, delay_ms) = (r.u32()?, r.u32()?);
+            let count = get_frame_index(&mut r).ok()?;
+            Some(FrameInfo { index, delay_ms, count, passes: r.u32()? })
+        }
+        _ => return None,
+    };
+    r.end(Outcome { failed, note, micros, soft, frame })
 }
 
 // --- the transport ---------------------------------------------------------------------------
@@ -585,7 +634,7 @@ mod tests {
         encode_params, encode_probed,
     };
     use crate::config::Transparency;
-    use crate::decode::{JobParams, Outcome, Probed};
+    use crate::decode::{FrameInfo, JobParams, Outcome, Probed};
     use cartouche_display::FrameMemory;
     use cartouche_format::{Orientation, PixelLayout, Size};
     use cartouche_pipeline::{Plan, Viewport};
@@ -603,6 +652,7 @@ mod tests {
             fast: false,
             viewport: None,
             tiled: false,
+            frame: None,
         }
     }
 
@@ -620,7 +670,7 @@ mod tests {
         xrgb.layout = PixelLayout::Xrgb;
         assert_eq!(decode_params(&encode_params(&xrgb)), Some(xrgb));
         for p in [
-            Probed::Image { shown: Size::new(4000, 3000).unwrap() },
+            Probed::Image { shown: Size::new(4000, 3000).unwrap(), animated: true },
             Probed::Failed("corrupt: x".into()),
         ] {
             assert_eq!(decode_probed(&encode_probed(&p)), Some(p));
@@ -640,6 +690,7 @@ mod tests {
                 note: Some("n".into()),
                 micros: [1, 2, 3, u32::MAX],
                 soft: true,
+                frame: Some(FrameInfo { index: 7, delay_ms: 20, count: Some(9), passes: 3 }),
             },
         ] {
             assert_eq!(decode_outcome(&encode_outcome(&o)), Some(o));
@@ -678,7 +729,7 @@ mod tests {
     fn the_real_helper_side_renders_a_pattern_through_the_shared_frame() {
         let size = Size::new(64, 48).unwrap();
         let mut h = in_process(crate::decode::Source::Pattern(size));
-        assert_eq!(h.probed(), Ok(Probed::Image { shown: size }));
+        assert_eq!(h.probed(), Ok(Probed::Image { shown: size, animated: false }));
         let p = params(Transparency::Checker);
         let (mut frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
         let (outcome, _helper) = h.render(&p, &frame).unwrap();
@@ -693,7 +744,7 @@ mod tests {
         let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/png/rgb8.png");
         let mut h = in_process(crate::decode::Source::File(png));
-        let Ok(Probed::Image { shown }) = h.probed() else { panic!("the fixture probes") };
+        let Ok(Probed::Image { shown, .. }) = h.probed() else { panic!("the fixture probes") };
         let mut p = params(Transparency::Checker);
         p.plan = Plan { window: shown, image: shown };
         let len = usize::try_from(shown.pixels() * 4).unwrap();
@@ -723,7 +774,7 @@ mod tests {
         let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/png/rgb8.png");
         let mut h = in_process(crate::decode::Source::File(png));
-        let Ok(Probed::Image { shown }) = h.probed() else { panic!("the fixture probes") };
+        let Ok(Probed::Image { shown, .. }) = h.probed() else { panic!("the fixture probes") };
         let render = |h: Helper, view: Orientation, window: Size| {
             let mut p = params(Transparency::Checker);
             p.view = view;
@@ -755,7 +806,7 @@ mod tests {
         let jpeg = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/jpeg/baseline-444.jpg");
         let mut h = in_process(crate::decode::Source::File(jpeg));
-        let Ok(Probed::Image { shown }) = h.probed() else { panic!("the fixture probes") };
+        let Ok(Probed::Image { shown, .. }) = h.probed() else { panic!("the fixture probes") };
         let render = |h: Helper, window: Size, fast: bool| {
             let mut p = params(Transparency::Checker);
             (p.view, p.fast) = (Orientation::Identity, fast);
@@ -848,9 +899,12 @@ mod tests {
     fn a_helper_that_dies_mid_render_leaves_the_viewer_standing() {
         // A valid probe answer (an image of 64x48), then exit before rendering.
         let mut h = stand_in(
-            "printf '\\011\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000' >&0; exit 0",
+            "printf '\\012\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000\\000' >&0; exit 0",
         );
-        assert_eq!(h.probed(), Ok(Probed::Image { shown: Size::new(64, 48).unwrap() }));
+        assert_eq!(
+            h.probed(),
+            Ok(Probed::Image { shown: Size::new(64, 48).unwrap(), animated: false })
+        );
         let (frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
         assert_eq!(
             h.render(&params(Transparency::Checker), &frame).err(),

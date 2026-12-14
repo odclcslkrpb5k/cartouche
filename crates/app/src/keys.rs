@@ -27,6 +27,10 @@ pub(crate) enum Action {
     Pan(i8, i8),
     /// `t`: tiling on or off (docs/plan.md §4.5).
     ToggleTile,
+    /// Space: pause or play an animation (docs/plan.md §4.5).
+    TogglePause,
+    /// `.` and `,` by keysym: one frame forwards or backwards, pausing.
+    StepFrame { forward: bool },
     /// Page Down/Up, Home, End: the next, previous, first or last image (Right and Left are
     /// [`Action::Pan`] keys that navigate when not zoomed).
     Navigate(Step),
@@ -65,6 +69,9 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0xffc8, _) => Some(Action::ToggleFullscreen),
         (0x30 | 0x46 | 0xffb0 | 0xff9e, false) => Some(Action::Fit),
         (0x74, false) => Some(Action::ToggleTile),
+        (0x20, false) => Some(Action::TogglePause),
+        (0x2e, false) => Some(Action::StepFrame { forward: true }),
+        (0x2c, false) => Some(Action::StepFrame { forward: false }),
         (0xff56, false) => Some(Action::Navigate(Step::Next)),
         (0xff55, false) => Some(Action::Navigate(Step::Previous)),
         (0xff50, false) => Some(Action::Navigate(Step::First)),
@@ -115,6 +122,9 @@ mod tests {
         assert_eq!(action(0x30, false), Some(Action::Fit), "0");
         assert_eq!(action(0x74, false), Some(Action::ToggleTile), "t");
         assert_eq!(action(0x74, true), None, "Ctrl+T is not t");
+        assert_eq!(action(0x20, false), Some(Action::TogglePause), "Space");
+        assert_eq!(action(0x2e, false), Some(Action::StepFrame { forward: true }), "period");
+        assert_eq!(action(0x2c, false), Some(Action::StepFrame { forward: false }), "comma");
         assert_eq!(action(0xff56, false), Some(Action::Navigate(Step::Next)), "Page Down");
         assert_eq!(action(0xff55, false), Some(Action::Navigate(Step::Previous)), "Page Up");
         assert_eq!(action(0xff50, false), Some(Action::Navigate(Step::First)), "Home");

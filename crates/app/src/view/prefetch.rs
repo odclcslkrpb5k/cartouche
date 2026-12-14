@@ -5,7 +5,7 @@
 
 use super::Decoder;
 use crate::config::Transparency;
-use crate::decode::{JobParams, Probed, Source};
+use crate::decode::{FrameInfo, JobParams, Probed, Source};
 use cartouche_display::FrameMemory;
 use cartouche_format::{Orientation, PixelLayout, Size};
 use cartouche_pipeline::{Plan, fit};
@@ -34,6 +34,8 @@ pub(super) struct Ready {
     pub(super) frame: FrameMemory,
     pub(super) server_fd: OwnedFd,
     pub(super) note: Option<String>,
+    /// For an animation: its first frame, drawn here.
+    pub(super) first: Option<FrameInfo>,
 }
 
 /// How a neighbour is drawn: [`render_ahead`] in use; a fake in tests.
@@ -104,7 +106,7 @@ impl Prefetch {
 /// helper exits, and its decoded raster with it).
 pub(super) fn render_ahead(path: &Path, look: &Look) -> Option<Ready> {
     let mut decoder = Decoder::spawn(Source::File(path.to_path_buf()));
-    let Probed::Image { shown } = decoder.probed() else { return None };
+    let Probed::Image { shown, animated } = decoder.probed() else { return None };
     let plan = Plan { window: look.window, image: fit(shown, look.window) };
     let (memory, server_fd) = FrameMemory::new(frame_bytes(look.window)).ok()?;
     let params = JobParams {
@@ -116,12 +118,13 @@ pub(super) fn render_ahead(path: &Path, look: &Look) -> Option<Ready> {
         fast: false,
         viewport: None,
         tiled: false,
+        frame: animated.then_some(0),
     };
     let (frame, outcome) = decoder.render(params, memory).ok()?;
     if outcome.failed.is_some() {
         return None;
     }
-    Some(Ready { image: shown, frame, server_fd, note: outcome.note })
+    Some(Ready { image: shown, frame, server_fd, note: outcome.note, first: outcome.frame })
 }
 
 #[cfg(test)]
@@ -138,7 +141,7 @@ mod tests {
         let len = usize::try_from(look.window.pixels() * 4).unwrap();
         let (mut frame, server_fd) = FrameMemory::new(len).unwrap();
         frame.bytes_mut()[0] = u8::try_from(path.as_os_str().len()).unwrap();
-        Some(Ready { image: look.window, frame, server_fd, note: None })
+        Some(Ready { image: look.window, frame, server_fd, note: None, first: None })
     }
 
     fn look(w: u32, h: u32) -> Look {
