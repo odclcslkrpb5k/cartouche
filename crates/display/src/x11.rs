@@ -219,6 +219,15 @@ impl Pending {
     }
 }
 
+/// How a pre-staged change of size is asked for.
+#[derive(Clone, Copy)]
+enum Resize {
+    /// `_NET_WM_STATE_FULLSCREEN` on or off.
+    Fullscreen(bool),
+    /// A plain resize of the client window.
+    Window,
+}
+
 /// A window with its frame pixmap.
 #[derive(Debug)]
 pub struct Shown {
@@ -687,6 +696,34 @@ impl Display {
         size: Size,
         on: bool,
     ) -> Result<(), DisplayError> {
+        self.present_resizing(shown, frame, size, Resize::Fullscreen(on))
+    }
+
+    /// Pre-stages a resize of the window to `size` (tiling, docs/plan.md §4.5), as
+    /// [`Display::present_fullscreen`] does fullscreen: `frame` becomes the background before the
+    /// window is resized. If the window manager grants another size, the next event is
+    /// `Resized` with it, and the background (tiled from the window's corner by the server)
+    /// shows until that is drawn.
+    ///
+    /// # Errors
+    /// As [`Display::present_fullscreen`].
+    pub fn present_resized(
+        &mut self,
+        shown: &mut Shown,
+        frame: FrameMemory,
+        size: Size,
+    ) -> Result<(), DisplayError> {
+        self.present_resizing(shown, frame, size, Resize::Window)
+    }
+
+    /// The shared body of the pre-staged changes of size.
+    fn present_resizing(
+        &mut self,
+        shown: &mut Shown,
+        frame: FrameMemory,
+        size: Size,
+        how: Resize,
+    ) -> Result<(), DisplayError> {
         let expected = usize::try_from(size.pixels()).unwrap_or(usize::MAX).saturating_mul(4);
         let staged = shown.staged.take().filter(|s| frame.len() == expected && s.2 == size);
         let Some((pixmap, segment, _)) = staged else {
@@ -696,20 +733,28 @@ impl Display {
             .background_pixmap(pixmap)
             .bit_gravity(Gravity::BIT_FORGET);
         self.conn.change_window_attributes(shown.window, &staging)?;
-        let a = self.atoms;
-        // _NET_WM_STATE: 1 adds, 0 removes; source 1 is a normal application.
-        let message = ClientMessageEvent::new(
-            32,
-            shown.window,
-            a._NET_WM_STATE,
-            [u32::from(on), a._NET_WM_STATE_FULLSCREEN, 0, 1, 0],
-        );
-        self.conn.send_event(
-            false,
-            self.root,
-            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
-            message,
-        )?;
+        match how {
+            Resize::Fullscreen(on) => {
+                let a = self.atoms;
+                // _NET_WM_STATE: 1 adds, 0 removes; source 1 is a normal application.
+                let message = ClientMessageEvent::new(
+                    32,
+                    shown.window,
+                    a._NET_WM_STATE,
+                    [u32::from(on), a._NET_WM_STATE_FULLSCREEN, 0, 1, 0],
+                );
+                self.conn.send_event(
+                    false,
+                    self.root,
+                    EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
+                    message,
+                )?;
+            }
+            Resize::Window => {
+                let aux = ConfigureWindowAux::new().width(size.width()).height(size.height());
+                self.conn.configure_window(shown.window, &aux)?;
+            }
+        }
         self.conn.free_pixmap(shown.pixmap)?;
         self.conn.shm_detach(shown.segment)?;
         self.conn.flush()?;

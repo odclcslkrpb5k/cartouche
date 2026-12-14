@@ -105,6 +105,25 @@ for path in "--compositor" ""; do
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
+# Tiling (M4e): t on the same fixture doubles the 128x128 window to 256x256, filled with the
+# 64x48 image at 1:1 from the top-left corner. Pre-staged, so the resize paints the tiles.
+python3 -I -c "
+import sys; from PIL import Image
+img = Image.open(sys.argv[1]).convert(\"RGB\")
+out = Image.new(\"RGB\", (256, 256))
+for y in range(0, 256, img.height):
+  for x in range(0, 256, img.width):
+    out.paste(img, (x, y))
+out.save(sys.argv[2])
+" crates/formats/tests/fixtures/png/rgb8.png "$out/tiled-ref.ppm"
+for path in "--compositor" ""; do
+  label=tile${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/upright-ref.ppm" --key 0x74 --then "$out/tiled-ref.ppm" \
+      --runs "$runs" -- "$app" crates/formats/tests/fixtures/png/rgb8.png; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
 # A resize (M4b): the 640x400 pattern's window shrunk to 320x200. Until the new frame shows,
 # only the old picture kept centred by bit gravity (so cropped about its centre) may show;
 # then the pattern re-rendered at 320x200. Never a tiled copy, never garbage (plan §4.2).

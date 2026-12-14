@@ -190,6 +190,7 @@ pub(crate) fn encode_params(p: &JobParams) -> Vec<u8> {
             }
         }
     }
+    out.push(u8::from(p.tiled));
     out
 }
 
@@ -223,7 +224,12 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
         }
         _ => return None,
     };
-    r.end(JobParams { plan, layout, margin, transparency, view, fast, viewport })
+    let tiled = match r.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    r.end(JobParams { plan, layout, margin, transparency, view, fast, viewport, tiled })
 }
 
 pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
@@ -596,6 +602,7 @@ mod tests {
             view: cartouche_format::Orientation::Rotate90,
             fast: false,
             viewport: None,
+            tiled: false,
         }
     }
 
@@ -605,7 +612,9 @@ mod tests {
         let mut zoomed = params(Transparency::Checker);
         zoomed.viewport =
             Some(Viewport { image: Size::new(400, 300).unwrap(), origin: (-120, 35) });
-        assert_eq!(decode_params(&encode_params(&zoomed)), Some(zoomed));
+        assert_eq!(decode_params(&encode_params(&zoomed)), Some(zoomed.clone()));
+        let tiled = JobParams { tiled: true, ..zoomed };
+        assert_eq!(decode_params(&encode_params(&tiled)), Some(tiled));
         // A big-endian server's layout too.
         let mut xrgb = params(Transparency::Checker);
         xrgb.layout = PixelLayout::Xrgb;

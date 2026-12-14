@@ -8,8 +8,8 @@ use cartouche_format::{
     Channels, Format, ImageInfo, Limits, Orientation, PixelLayout, Raster, Size,
 };
 use cartouche_pipeline::{
-    Backdrop, Plan, Underlay, Viewport, contain, render_image, render_pattern, render_view,
-    stored_target,
+    Backdrop, Plan, RenderError, Rendered, Underlay, Viewport, contain, render_image,
+    render_pattern, render_tiled, render_view, stored_target,
 };
 use std::path::PathBuf;
 
@@ -47,6 +47,8 @@ pub(crate) struct JobParams {
     /// A zoomed view (docs/plan.md §4.5): the image's displayed size at this zoom and where its
     /// top-left sits in the window. `None`: the image fitted, centred, as `plan` says.
     pub(crate) viewport: Option<Viewport>,
+    /// Tiled at 1:1 from the window's top-left (docs/plan.md §4.5); `viewport` is then unused.
+    pub(crate) tiled: bool,
 }
 
 /// The second answer: the error that replaced the image, if any, and a note for the title.
@@ -189,6 +191,25 @@ impl FrameSlot for FrameMemory {
 
 const NO_FRAME: &str = "the frame could not be mapped";
 
+/// The image drawn as `params` says: tiled, a zoomed viewport, or fitted and centred.
+fn draw(
+    raster: &Raster,
+    icc: Option<&[u8]>,
+    orientation: Orientation,
+    params: &JobParams,
+    backdrop: &Backdrop,
+    frame: &mut [u8],
+) -> Result<Rendered, RenderError> {
+    let (window, layout) = (params.plan.window, params.layout);
+    match params.viewport {
+        _ if params.tiled => {
+            render_tiled(raster, icc, orientation, window, layout, backdrop, frame)
+        }
+        Some(view) => render_view(raster, icc, orientation, window, view, layout, backdrop, frame),
+        None => render_image(raster, icc, orientation, params.plan, layout, backdrop, frame),
+    }
+}
+
 /// Renders the frame for `params` into the frame `slot` gives.
 pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn FrameSlot) -> Outcome {
     let failed_load = matches!(loaded, Loaded::Failed);
@@ -206,12 +227,14 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
         }
         Loaded::Image { format, data, info, cache, under } => {
             let orientation = info.orientation.then(params.view);
-            // A zoomed view needs the raster at its zoomed size, never above full resolution.
+            // A zoomed view needs the raster at its zoomed size, never above full resolution;
+            // tiles are at full resolution.
             let full = orientation.display_size(info.stored);
-            let wanted = params.viewport.map_or(params.plan.image, |v| {
+            let zoomed = params.viewport.map_or(params.plan.image, |v| {
                 Size::new(v.image.width().min(full.width()), v.image.height().min(full.height()))
                     .unwrap_or(full)
             });
+            let wanted = if params.tiled { full } else { zoomed };
             let hint = stored_target(wanted, orientation);
             let (sw, sh) = (info.stored.width(), info.stored.height());
             let covers = |r: &Raster| {
@@ -242,32 +265,13 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             };
             let backdrop = Backdrop { margin: params.margin, underlay: underlay_now };
             let frame = slot.frame().ok_or(NO_FRAME)?;
-            let drawn = match params.viewport {
-                Some(view) => render_view(
-                    &raster,
-                    info.icc.as_deref(),
-                    orientation,
-                    params.plan.window,
-                    view,
-                    params.layout,
-                    &backdrop,
-                    frame.bytes_mut(),
-                ),
-                None => render_image(
-                    &raster,
-                    info.icc.as_deref(),
-                    orientation,
-                    params.plan,
-                    params.layout,
-                    &backdrop,
-                    frame.bytes_mut(),
-                ),
-            }
-            .map(|rendered| {
-                let [resample, colour, write] = rendered.micros;
-                micros[1..].copy_from_slice(&[resample, colour, write]);
-            })
-            .map_err(|e| e.to_string());
+            let icc = info.icc.as_deref();
+            let drawn = draw(&raster, icc, orientation, params, &backdrop, frame.bytes_mut())
+                .map(|rendered| {
+                    let [resample, colour, write] = rendered.micros;
+                    micros[1..].copy_from_slice(&[resample, colour, write]);
+                })
+                .map_err(|e| e.to_string());
             *cache = Some(raster);
             drawn
         }
@@ -311,6 +315,7 @@ mod tests {
             view: Orientation::Identity,
             fast: false,
             viewport: None,
+            tiled: false,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -338,6 +343,7 @@ mod tests {
             view: Orientation::Identity,
             fast: false,
             viewport,
+            tiled: false,
         };
         let frame_for = |size: Size| FrameMemory::new(usize::try_from(size.pixels() * 4).unwrap());
         // The reference: the whole image at its own size, from a fresh load.
@@ -380,6 +386,7 @@ mod tests {
             view: Orientation::Identity,
             fast: false,
             viewport: None,
+            tiled: false,
         };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
@@ -437,6 +444,7 @@ mod tests {
             view: Orientation::Identity,
             fast: false,
             viewport: None,
+            tiled: false,
         };
         let (mut frame, _fd) = FrameMemory::new(4 * 2 * 4).unwrap();
         frame.bytes_mut().fill(0xab);

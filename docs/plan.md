@@ -883,6 +883,15 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   xtest presses `1` on a 2400×1800 coordinate-coded PNG with the pointer off-centre: the
   fitted frame is judged close to Pillow's reduction, the 100% frame exactly against the crop
   that keeps the point under the pointer still.
+  **M4e (2026-12-13): tiling.** As §4.5 proposes. `t` doubles the window (within the client
+  area) to a 2×2 grid at 1:1 from the top-left, pre-staged like fullscreen (the server tiles
+  the staged background from the window's corner, so even a size the window manager trims
+  shows tiles); growing the window or fullscreen shows more tiles; `t` again returns to the
+  size before. An image at or above `tile_max` is not tiled and the title says why until the
+  next redraw (not a timed message: no timer is needed for it). While tiled, zoom and pan keys
+  do nothing; view transforms turn each tile. The title adds "tiled". xtest presses `t` on the
+  64×48 fixture in the 128 floor: 256×256 of tiles, exactly as Pillow pastes them.
+  **M4 is done** with this, apart from the desktop measurement of pan steps (M4d).
 - **M5: folder navigation** with prefetch and the memory budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,

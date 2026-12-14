@@ -27,5 +27,5 @@ pub use pattern::{
 pub use plan::{MinSize, Plan, fit, plan, stored_target};
 pub use render::{
     Backdrop, CHECKER_SIDE, RenderError, Rendered, Underlay, Viewport, orient, render_image,
-    render_view,
+    render_tiled, render_view,
 };

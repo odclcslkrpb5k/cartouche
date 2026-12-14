@@ -24,6 +24,8 @@ pub(crate) enum Action {
     ZoomOut,
     /// The arrows, when zoomed: pan by an eighth of the window (dx, dy in eighths).
     Pan(i8, i8),
+    /// `t`: tiling on or off (docs/plan.md §4.5).
+    ToggleTile,
 }
 
 /// The view keys.
@@ -58,6 +60,7 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0x52, false) => Some(Action::View(ViewKey::RotateCounterClockwise)),
         (0xffc8, _) => Some(Action::ToggleFullscreen),
         (0x30 | 0x46 | 0xffb0 | 0xff9e, false) => Some(Action::Fit),
+        (0x74, false) => Some(Action::ToggleTile),
         (0x31 | 0xffb1 | 0xff9c, false) => Some(Action::ActualSize),
         (0x2b | 0x3d | 0xffab, false) => Some(Action::ZoomIn),
         (0x2d | 0xffad, false) => Some(Action::ZoomOut),
@@ -101,6 +104,8 @@ mod tests {
         assert_eq!(action(0xffc8, false), Some(Action::ToggleFullscreen), "F11");
         assert_eq!(action(0xff1b, false), Some(Action::LeaveFullscreen), "Escape never closes");
         assert_eq!(action(0x30, false), Some(Action::Fit), "0");
+        assert_eq!(action(0x74, false), Some(Action::ToggleTile), "t");
+        assert_eq!(action(0x74, true), None, "Ctrl+T is not t");
         assert_eq!(action(0x46, false), Some(Action::Fit), "F");
         assert_eq!(action(0x31, false), Some(Action::ActualSize), "1");
         assert_eq!(action(0x2b, false), Some(Action::ZoomIn), "+");

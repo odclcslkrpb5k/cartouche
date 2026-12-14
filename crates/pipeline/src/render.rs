@@ -97,6 +97,43 @@ pub fn render_image(
     render_view(raster, icc, orientation, plan.window, view, layout, backdrop, frame)
 }
 
+/// Renders `raster` repeated edge to edge at 1:1 across `window`, anchored at its top-left
+/// corner, so the grid never moves as the window grows (docs/plan.md §4.5, tiling). One tile is
+/// rendered (with the orientation, colour management and underlay, as untiled) and then copied.
+///
+/// # Errors
+/// As [`render_view`].
+pub fn render_tiled(
+    raster: &Raster,
+    icc: Option<&[u8]>,
+    orientation: Orientation,
+    window: Size,
+    layout: PixelLayout,
+    backdrop: &Backdrop,
+    frame: &mut [u8],
+) -> Result<Rendered, RenderError> {
+    let expected = frame_len(Plan { window, image: window }).unwrap_or(usize::MAX);
+    if frame.len() != expected {
+        return Err(RenderError::Frame(FrameSizeMismatch { expected, actual: frame.len() }));
+    }
+    // One tile: the raster at 1:1, as turned.
+    let tile = orientation.display_size(raster.size);
+    let mut one = vec![0u8; frame_len(Plan { window: tile, image: tile }).unwrap_or(0)];
+    let view = Viewport { image: tile, origin: (0, 0) };
+    let rendered = render_view(raster, icc, orientation, tile, view, layout, backdrop, &mut one)?;
+    let window_row = usize::try_from(window.width()).unwrap_or(usize::MAX).saturating_mul(4);
+    let tile_row = usize::try_from(tile.width()).unwrap_or(usize::MAX).saturating_mul(4);
+    let rows = one.chunks_exact(tile_row).cycle();
+    for (dst, src) in frame.chunks_exact_mut(window_row).zip(rows) {
+        for piece in dst.chunks_mut(tile_row) {
+            if let Some(part) = src.get(..piece.len()) {
+                piece.copy_from_slice(part);
+            }
+        }
+    }
+    Ok(rendered)
+}
+
 /// The image as a zoomed view shows it: `image` is its whole displayed size at this zoom (it may
 /// exceed the window), `origin` its top-left corner in window coordinates (negative when the
 /// view is panned into it).
@@ -552,6 +589,36 @@ mod tests {
         for (x, y) in [(0, 0), (11, 9), (6, 3)] {
             let (sx, sy) = back.map_pixel(shown, x + 5, y + 7).unwrap();
             assert_eq!(rgb_at(&frame, 12, x, y), [sx as u8, sy as u8, 7], "({x},{y})");
+        }
+    }
+
+    #[test]
+    fn tiles_repeat_from_the_top_left_at_one_to_one_and_turn_with_the_view() {
+        use super::render_tiled;
+        let raster = coords(5, 3);
+        let window = Size::new(13, 11).unwrap();
+        let mut frame = vec![0u8; 13 * 11 * 4];
+        let backdrop = Backdrop::default();
+        let layout = PixelLayout::Bgrx;
+        render_tiled(&raster, None, Orientation::Identity, window, layout, &backdrop, &mut frame)
+            .unwrap();
+        for y in 0..11u32 {
+            for x in 0..13u32 {
+                assert_eq!(
+                    rgb_at(&frame, 13, x, y),
+                    [(x % 5) as u8, (y % 3) as u8, 7],
+                    "({x},{y})"
+                );
+            }
+        }
+        // Turned a quarter, each tile is 3x5, and each is the turned image.
+        render_tiled(&raster, None, Orientation::Rotate90, window, layout, &backdrop, &mut frame)
+            .unwrap();
+        let shown = Size::new(3, 5).unwrap();
+        let back = Orientation::Rotate90.inverse();
+        for (x, y) in [(0, 0), (4, 7), (12, 10), (7, 2)] {
+            let (sx, sy) = back.map_pixel(shown, x % 3, y % 5).unwrap();
+            assert_eq!(rgb_at(&frame, 13, x, y), [sx as u8, sy as u8, 7], "({x},{y})");
         }
     }
 

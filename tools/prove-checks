@@ -291,6 +291,17 @@ plant_actual_size_key_missing() {
   sed -i 's/^        (0x31 | 0xffb1 | 0xff9c, false) => Some(Action::ActualSize),$/        (0xffb1 | 0xff9c, false) => Some(Action::ActualSize),/' crates/app/src/keys.rs
 }
 
+# M4e: the window grows by a pixel, not doubled: t shows no 2x2 grid.
+plant_tile_window_not_doubled() {
+  sed -i 's/^            window.width().saturating_mul(2).min(self.area.width()),$/            window.width().saturating_add(1).min(self.area.width()),/' crates/app/src/view.rs
+  sed -i 's/^            window.height().saturating_mul(2).min(self.area.height()),$/            window.height().saturating_add(1).min(self.area.height()),/' crates/app/src/view.rs
+}
+
+# M4e: tile_max admits an image of its own size.
+plant_tile_max_inclusive() {
+  sed -i 's/^        image.width() < self.width \&\& image.height() < self.height$/        image.width() <= self.width \&\& image.height() <= self.height/' crates/app/src/config.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -439,6 +450,8 @@ plants=(
   "zoom_decodes_window_size|tests|a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution"
   "zoom_never_nearest|tests|four_hundred_percent_is_blocks_of_one_source_pixel_each"
   "actual_size_key_missing|tests|keys::tests"
+  "tile_window_not_doubled|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
+  "tile_max_inclusive|tests|tile_max_is_two_sides_and_admits_only_smaller_images"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

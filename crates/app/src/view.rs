@@ -282,6 +282,7 @@ pub(crate) fn show(
         view: Orientation::Identity,
         fast: false,
         viewport: None,
+        tiled: false,
     };
     let (frame, outcome) = decoder.render(params, frame)?;
     let note = outcome.note.clone();
@@ -312,6 +313,9 @@ pub(crate) fn show(
         config_error,
         note,
         restore: None,
+        area,
+        tiled: false,
+        untiled: None,
         zoom: None,
         drag: None,
     };
@@ -331,6 +335,12 @@ struct Session {
     note: Option<String>,
     /// While fullscreen, the size to return to.
     restore: Option<Size>,
+    /// The client area of the work area: the most a doubled (tiled) window may take.
+    area: Size,
+    /// Tiled (docs/plan.md §4.5).
+    tiled: bool,
+    /// While tiled, the size to return to when tiling ends (none if it began fullscreen).
+    untiled: Option<Size>,
     /// The zoom; `None` is fitted to the window.
     zoom: Option<Zoom>,
     /// A drag in progress: where it started, and the zoom then.
@@ -363,13 +373,13 @@ impl Session {
                 Some(display.next_event(shown)?)
             };
             let Some(event) = event else {
-                soft = self.reshow(display, shown, decoder, self.view, false)?;
+                soft = self.reshow(display, shown, decoder, false)?;
                 continue;
             };
             let fast = matches!(event, UiEvent::Resized(_) | UiEvent::Drag { .. });
             match self.handle(display, shown, decoder, event)? {
                 Step::Close => return Ok(()),
-                Step::Redraw => soft = self.reshow(display, shown, decoder, self.view, fast)?,
+                Step::Redraw => soft = self.reshow(display, shown, decoder, fast)?,
                 Step::Nothing => {}
             }
         }
@@ -392,6 +402,9 @@ impl Session {
             (None, None) => 1.0,
         };
         let zoom_to = |s: &mut Self, factor_or_scale: f64, absolute: bool, at: (f64, f64)| {
+            if s.tiled {
+                return Step::Nothing;
+            }
             if let Some(d) = displayed {
                 let target =
                     if absolute { factor_or_scale } else { scale(s.zoom) * factor_or_scale };
@@ -448,6 +461,15 @@ impl Session {
                 self.fullscreen(display, shown, decoder)?;
                 Step::Nothing
             }
+            Some(Action::ToggleTile) => self.tile(display, shown, decoder)?,
+            // Tiles are at 1:1: zoom and pan wait until tiling ends.
+            Some(
+                Action::Fit
+                | Action::ActualSize
+                | Action::ZoomIn
+                | Action::ZoomOut
+                | Action::Pan(..),
+            ) if self.tiled => Step::Nothing,
             Some(Action::Fit) => {
                 self.zoom = None;
                 Step::Redraw
@@ -480,34 +502,120 @@ impl Session {
             Some(size) => (size, false),
             None => (display.monitor_size(shown)?, true),
         };
-        let (plan, viewport) = match self.image {
-            Some(image) => zoom::layout(self.zoom, self.view.display_size(image), target),
-            None => (Plan { window: target, image: target }, None),
+        let before = shown.size();
+        if self.restage(display, shown, decoder, target, Some(on))? {
+            self.restore = on.then_some(before);
+        }
+        Ok(())
+    }
+
+    /// Tiling on or off (docs/plan.md §4.5). On: the window doubles on both axes (within the
+    /// client area) to show a 2×2 grid, pre-staged like fullscreen; in fullscreen it only
+    /// redraws. Off: back to the size before. An image at or above `tile_max` is not tiled, and
+    /// the title says why.
+    fn tile(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+    ) -> Result<Step, ViewError> {
+        let window = shown.size();
+        let Some(displayed) = self.image.map(|i| self.view.display_size(i)) else {
+            return Ok(Step::Nothing);
         };
-        let image = plan.image;
-        let params = JobParams {
-            plan,
-            layout: display.layout(),
-            margin: self.config.background,
-            transparency: self.config.transparency.clone(),
-            view: self.view,
-            fast: false,
-            viewport,
-        };
+        if self.tiled {
+            self.tiled = false;
+            return Ok(match self.untiled.take().filter(|s| *s != window) {
+                Some(size) if self.restore.is_none() => {
+                    if !self.restage(display, shown, decoder, size, None)? {
+                        self.tiled = true;
+                    }
+                    Step::Nothing
+                }
+                _ => Step::Redraw,
+            });
+        }
+        let max = self.config.tile_max;
+        if !max.admits(displayed) {
+            let why = format!("too large to tile (tile_max {}×{})", max.width, max.height);
+            let drawn = zoom::layout(self.zoom, displayed, window).0.image;
+            display.retitle(shown, &format!("{} — {why}", self.caption(displayed, drawn)))?;
+            return Ok(Step::Nothing);
+        }
+        self.zoom = None;
+        self.tiled = true;
+        let doubled = Size::new(
+            window.width().saturating_mul(2).min(self.area.width()),
+            window.height().saturating_mul(2).min(self.area.height()),
+        )
+        .unwrap_or(window);
+        if self.restore.is_some() || doubled == window {
+            self.untiled = None;
+            return Ok(Step::Redraw);
+        }
+        if self.restage(display, shown, decoder, doubled, None)? {
+            self.untiled = Some(window);
+        } else {
+            self.tiled = false;
+        }
+        Ok(Step::Nothing)
+    }
+
+    /// Renders the window's content at `target` and pre-stages the change to it: fullscreen on
+    /// or off (`Some`), or a plain resize (`None`). Returns false, changing nothing, if the
+    /// render fails.
+    fn restage(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        target: Size,
+        fullscreen: Option<bool>,
+    ) -> Result<bool, ViewError> {
+        let (params, drawn) = self.job(display.layout(), target, false);
         let frame = display.stage_at(shown, target)?;
         let (frame, outcome) = decoder.render(params, frame)?;
         if outcome.failed.is_some() {
             // Nothing changes: the window keeps its size and frame.
-            return Ok(());
+            return Ok(false);
         }
-        if let Some(image_size) = self.image {
-            let displayed = self.view.display_size(image_size);
-            display.retitle(shown, &self.caption(displayed, image))?;
+        if let Some(image) = self.image {
+            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
         }
-        let before = shown.size();
-        display.present_fullscreen(shown, frame, target, on)?;
-        self.restore = on.then_some(before);
-        Ok(())
+        match fullscreen {
+            Some(on) => display.present_fullscreen(shown, frame, target, on)?,
+            None => display.present_resized(shown, frame, target)?,
+        }
+        Ok(true)
+    }
+
+    /// The render of the window's content at `window`: tiled, zoomed or fitted (the logo for an
+    /// error window), and the size the image is drawn at, for the title.
+    fn job(
+        &self,
+        layout: cartouche_format::PixelLayout,
+        window: Size,
+        fast: bool,
+    ) -> (JobParams, Size) {
+        let (plan, viewport, drawn) = match self.image.map(|i| self.view.display_size(i)) {
+            None => (Plan { window, image: window }, None, window),
+            Some(displayed) if self.tiled => (Plan { window, image: window }, None, displayed),
+            Some(displayed) => {
+                let (plan, viewport) = zoom::layout(self.zoom, displayed, window);
+                (plan, viewport, plan.image)
+            }
+        };
+        let params = JobParams {
+            plan,
+            layout,
+            margin: self.config.background,
+            transparency: self.config.transparency.clone(),
+            view: self.view,
+            fast,
+            viewport,
+            tiled: self.tiled && self.image.is_some(),
+        };
+        (params, drawn)
     }
 
     /// Renders and shows the image with `view` in the window at its current size; `fast` for a
@@ -518,42 +626,25 @@ impl Session {
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
         decoder: &mut Decoder,
-        view: Orientation,
         fast: bool,
     ) -> Result<bool, ViewError> {
-        let window = shown.size();
-        let layout = display.layout();
-        let params = |plan| JobParams {
-            plan,
-            layout,
-            margin: self.config.background,
-            transparency: self.config.transparency.clone(),
-            view,
-            fast,
-            viewport: None,
-        };
+        let (params, drawn) = self.job(display.layout(), shown.size(), fast);
+        let frame = display.stage(shown)?;
+        let (frame, outcome) = decoder.render(params, frame)?;
         let Some(image) = self.image else {
             // An error window: the logo again, at the new size.
-            let frame = display.stage(shown)?;
-            let (frame, _outcome) =
-                decoder.render(params(Plan { window, image: window }), frame)?;
             display.present(shown, frame)?;
             return Ok(false);
         };
-        let displayed = view.display_size(image);
-        let (plan, viewport) = zoom::layout(self.zoom, displayed, window);
-        let frame = display.stage(shown)?;
-        let (frame, outcome) = decoder.render(JobParams { viewport, ..params(plan) }, frame)?;
+        let displayed = self.view.display_size(image);
         if let Some(reason) = outcome.failed {
             // The old frame stays; the staged one is released by the next stage.
             drop(frame);
             self.image = None;
-            display
-                .retitle(shown, &format!("{} — {reason}", self.caption(displayed, plan.image)))?;
+            display.retitle(shown, &format!("{} — {reason}", self.caption(displayed, drawn)))?;
             return Ok(false);
         }
-        self.view = view;
-        display.retitle(shown, &self.caption(displayed, plan.image))?;
+        display.retitle(shown, &self.caption(displayed, drawn))?;
         display.present(shown, frame)?;
         Ok(outcome.soft)
     }
@@ -563,6 +654,7 @@ impl Session {
         let mut caption = title::for_image(&self.name, displayed, drawn);
         for extra in [
             title::view(self.view),
+            self.tiled.then(|| "tiled".to_owned()),
             self.note.clone(),
             self.config_error.map(|e| format!("config error: {e}")),
         ]
@@ -617,6 +709,7 @@ mod tests {
             view: Orientation::Identity,
             fast: false,
             viewport: None,
+            tiled: false,
         }
     }
 

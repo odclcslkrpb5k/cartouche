@@ -25,6 +25,36 @@ pub(crate) struct Config {
     /// The margins around the image.
     pub(crate) background: [u8; 3],
     pub(crate) transparency: Transparency,
+    /// The largest image `t` tiles (docs/plan.md §4.5).
+    pub(crate) tile_max: TileMax,
+}
+
+/// `tile_max`: an image is tiled only when smaller than this on both axes. Default 1024×1024
+/// (owner, 2026-12-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TileMax {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl Default for TileMax {
+    fn default() -> Self {
+        Self { width: 1024, height: 1024 }
+    }
+}
+
+impl TileMax {
+    /// Whether an image of this size may be tiled.
+    pub(crate) fn admits(self, image: cartouche_format::Size) -> bool {
+        image.width() < self.width && image.height() < self.height
+    }
+}
+
+/// `WxH`, each side 1 to 16384.
+fn tile_max(value: &str) -> Option<TileMax> {
+    let (w, h) = value.split_once('x')?;
+    let side = |v: &str| v.parse::<u32>().ok().filter(|v| (1..=16_384).contains(v));
+    Some(TileMax { width: side(w)?, height: side(h)? })
 }
 
 /// `checker`, `#rrggbb`, or an image path: absolute, or `~/` for the home directory.
@@ -107,6 +137,7 @@ pub(crate) fn parse(text: &str) -> Result<Config, ConfigError> {
                 config.min.height = side(value).map_err(|()| ConfigError::Line(line))?;
             }
             "background" => config.background = colour(value).ok_or(ConfigError::Line(line))?,
+            "tile_max" => config.tile_max = tile_max(value).ok_or(ConfigError::Line(line))?,
             "transparency" => {
                 config.transparency = transparency(value).ok_or(ConfigError::Line(line))?;
             }
@@ -186,6 +217,24 @@ mod tests {
         // A relative path is ambiguous (relative to what?), and refused.
         assert_eq!(parse("transparency = tile.png"), Err(ConfigError::Line(1)));
         assert_eq!(parse("transparency = #12"), Err(ConfigError::Line(1)));
+    }
+
+    #[test]
+    fn tile_max_is_two_sides_and_admits_only_smaller_images() {
+        use super::TileMax;
+        use cartouche_format::Size;
+        let default = Config::default().tile_max;
+        assert_eq!(default, TileMax { width: 1024, height: 1024 });
+        assert!(default.admits(Size::new(1023, 1023).unwrap()));
+        assert!(!default.admits(Size::new(1024, 10).unwrap()), "smaller on both axes");
+        assert!(!default.admits(Size::new(10, 1024).unwrap()));
+        assert_eq!(
+            parse("tile_max = 300x200").unwrap().tile_max,
+            TileMax { width: 300, height: 200 }
+        );
+        for bad in ["300", "0x5", "5x", "x5", "20000x5", "3 x 4"] {
+            assert_eq!(parse(&format!("tile_max = {bad}")), Err(ConfigError::Line(1)), "{bad}");
+        }
     }
 
     #[test]
