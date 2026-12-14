@@ -83,8 +83,31 @@ pub enum Expect<'a> {
     /// an independent reference (another decoder and resampler cannot match to the bit).
     Close { reference: &'a Rgb, max_mean_milli: u64 },
     /// An animation: every visible capture equal to one of these frames, and at least three of
-    /// them seen (it plays).
-    OneOf(&'a [Rgb]),
+    /// them seen (it plays). With `timing` (each frame's delay in ms), also never early: no frame
+    /// is replaced sooner than its delay less [`EARLY_MARGIN_MS`], and at least
+    /// [`TIMED_CHANGES`] changes are seen. One-sided, so a loaded host cannot fail it: load only
+    /// makes frames later.
+    OneOf { frames: &'a [Rgb], timing: Option<&'a [u32]> },
+}
+
+/// How much earlier than its delay a frame may seem replaced: the probe's capture of a frame
+/// can lag its present by this much more than the capture of the next.
+const EARLY_MARGIN_MS: u128 = 100;
+
+/// Frame changes a timed animation must show (the watch ends after 8 s).
+const TIMED_CHANGES: usize = 6;
+
+/// The frame changes seen, in order: which frame appeared, and when (ms from the start).
+fn changes(seen: &[(Rgb, String, bool, u128)], frames: &[Rgb]) -> Vec<(usize, u128)> {
+    let mut out: Vec<(usize, u128)> = Vec::new();
+    for (img, _, _, ms) in seen {
+        if let Some(i) = frames.iter().position(|f| f == img)
+            && out.last().is_none_or(|(last, _)| *last != i)
+        {
+            out.push((i, *ms));
+        }
+    }
+    out
 }
 
 /// How many different frames an animation must be seen to show.
@@ -97,7 +120,7 @@ impl Expect<'_> {
         match self {
             Self::Exact(_) => "the reference",
             Self::Close { .. } => "the final frame",
-            Self::OneOf(_) => "every frame",
+            Self::OneOf { .. } => "every frame",
         }
     }
 }
@@ -253,10 +276,10 @@ pub fn watch(
 
     // Every visible capture, with when and why it was taken, and whether the key had been
     // pressed; judged at the end.
-    let mut seen: Vec<(Rgb, String, bool)> = Vec::new();
+    let mut seen: Vec<(Rgb, String, bool, u128)> = Vec::new();
     let mut pressed = false;
     let capture = |run: &mut Run,
-                   seen: &mut Vec<(Rgb, String, bool)>,
+                   seen: &mut Vec<(Rgb, String, bool, u128)>,
                    why: &str,
                    after: bool|
      -> Result<(), String> {
@@ -272,9 +295,10 @@ pub fn watch(
                 mean_milli(&img, reference).is_some_and(|m| m <= max_mean_milli)
             }
             // Judged over everything seen, below.
-            Expect::OneOf(_) => false,
+            Expect::OneOf { .. } => false,
         };
-        seen.push((img, format!("{why} at {} ms", start.elapsed().as_millis()), after));
+        let ms = start.elapsed().as_millis();
+        seen.push((img, format!("{why} at {ms} ms"), after, ms));
         Ok(())
     };
     // Strict: the window counts as shown from its map.
@@ -282,13 +306,14 @@ pub fn watch(
     let mut reached_at: Option<Instant> = None;
     let mut phase_start = start;
     loop {
-        if let Expect::OneOf(frames) = expect {
+        if let Expect::OneOf { frames, timing } = expect {
             let distinct =
-                frames.iter().filter(|f| seen.iter().any(|(img, _, _)| img == *f)).count();
-            run.reached_reference = distinct >= frames_needed(frames);
+                frames.iter().filter(|f| seen.iter().any(|(img, _, _, _)| img == *f)).count();
+            let timed = timing.is_none_or(|_| changes(&seen, frames).len() > TIMED_CHANGES);
+            run.reached_reference = distinct >= frames_needed(frames) && timed;
         }
         let reached_now = if pressed {
-            seen.iter().any(|(img, _, after)| *after && then.is_some_and(|t| img == t.reference))
+            seen.iter().any(|(img, _, after, _)| *after && then.is_some_and(|t| img == t.reference))
         } else {
             run.reached_reference
         };
@@ -336,9 +361,9 @@ pub fn watch(
     // The standard every visible capture is held to: the reference, or the final frame.
     let standard = match expect {
         Expect::Exact(reference) => Some(reference.clone()),
-        Expect::Close { .. } => seen.iter().rev().find(|c| !c.2).map(|(img, _, _)| img.clone()),
-        Expect::OneOf(frames) => {
-            for (img, when, _) in &seen {
+        Expect::Close { .. } => seen.iter().rev().find(|c| !c.2).map(|(img, _, _, _)| img.clone()),
+        Expect::OneOf { frames, timing } => {
+            for (img, when, _, _) in &seen {
                 if !frames.contains(img) && run.violations.len() < 8 {
                     dump(img, run.violations.len());
                     run.violations.push(format!(
@@ -349,11 +374,28 @@ pub fn watch(
                     ));
                 }
             }
+            if let Some(delays) = timing {
+                let seq = changes(&seen, frames);
+                for pair in seq.windows(2) {
+                    let [(i, shown), (_, replaced)] = pair else { continue };
+                    let delay = u128::from(delays.get(*i).copied().unwrap_or(0));
+                    let held = replaced.saturating_sub(*shown);
+                    if held.saturating_add(EARLY_MARGIN_MS) < delay && run.violations.len() < 8 {
+                        run.violations.push(format!(
+                            "frame {i} was replaced after {held} ms, before its delay of {delay} ms"
+                        ));
+                    }
+                }
+                let n = seq.len().saturating_sub(1);
+                if n < TIMED_CHANGES {
+                    run.violations.push(format!("only {n} frame changes in the watch"));
+                }
+            }
             None
         }
     };
     if let Some(standard) = standard {
-        for (img, when, after) in &seen {
+        for (img, when, after, _) in &seen {
             // After the key, the new reference is allowed too; nothing else ever is.
             let allowed = *img == standard
                 || (*after
@@ -381,7 +423,7 @@ pub fn watch(
     }
     if !run.reached_reference {
         let detail = match (expect, seen.last()) {
-            (Expect::Close { reference, .. }, Some((last, _, _))) => mean_milli(last, reference)
+            (Expect::Close { reference, .. }, Some((last, _, _, _))) => mean_milli(last, reference)
                 .map_or(" (sizes differ)".to_owned(), |m| format!(" (mean difference {m}/1000)")),
             _ => String::new(),
         };
@@ -390,7 +432,7 @@ pub fn watch(
     if let Some(t) = then {
         if !pressed {
             run.violations.push("the action never happened (the first frame never settled)".into());
-        } else if !seen.iter().any(|(img, _, after)| *after && img == t.reference) {
+        } else if !seen.iter().any(|(img, _, after, _)| *after && img == t.reference) {
             run.violations.push("the image after the action was never shown".into());
         }
     }
@@ -533,6 +575,19 @@ fn differing(a: &Rgb, b: &Rgb) -> usize {
 #[cfg(test)]
 mod tests {
     use super::read_ppm;
+
+    #[test]
+    fn frame_changes_are_counted_once_each_in_order() {
+        let px = |v: u8| super::Rgb { width: 1, height: 1, pixels: vec![[v, v, v]] };
+        let frames = [px(1), px(2)];
+        let seen: Vec<(super::Rgb, String, bool, u128)> =
+            [(1, 0), (1, 40), (9, 50), (2, 310), (2, 330), (1, 620)]
+                .into_iter()
+                .map(|(v, ms)| (px(v), String::new(), false, ms))
+                .collect();
+        // Repeats and foreign captures are not changes.
+        assert_eq!(super::changes(&seen, &frames), vec![(0, 0), (1, 310), (0, 620)]);
+    }
 
     #[test]
     fn a_resize_may_show_the_old_picture_or_the_margin_colour_and_nothing_else() {

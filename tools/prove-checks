@@ -422,6 +422,13 @@ plant_passes_never_end() {
   sed -i 's/^            if self.passes != 0 \&\& self.done >= self.passes {$/            if self.passes != 0 \&\& self.done > self.passes.saturating_add(9) {/' crates/app/src/view/playback.rs
 }
 
+# M6: frames presented up to 200 ms before their deadline (the loop wakes early and does not
+# wait out the rest): only the flicker gate's timing check can see it.
+plant_frames_early() {
+  sed -i 's/^            let frame_wait = due.map(|d| d.saturating_duration_since(now));$/            let frame_wait = due.map(|d| d.saturating_duration_since(now) \/ 4);/' crates/app/src/view.rs
+  sed -i 's/^                if due.is_some_and(|d| now >= d) {$/                if due.is_some_and(|d| now + std::time::Duration::from_millis(200) >= d) {/' crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -596,6 +603,7 @@ plants=(
   "deadline_without_delay|tests|deadlines_are_absolute_and_a_stall_resyncs"
   "pause_ignored|tests|pause_steps_and_the_title"
   "passes_never_end|tests|the_last_pass_ends_on_its_last_frame"
+  "frames_early|display (Xvfb flicker gate)|VIOLATION: frame [0-9]+ was replaced after [0-9]+ ms, before its delay"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

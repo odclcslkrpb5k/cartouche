@@ -987,8 +987,13 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   be one of its frames, whole, and three must show. **Not yet:** stepping back replays from
   frame 0 (no checkpoints); frames are composed and drawn again on every pass (no frame cache
   within the budget); presents are `CopyArea` at the deadline, not `PresentPixmap` with a target
-  MSC; and the gate checks that frames are whole, not their timing (the scheduler's arithmetic
-  is unit-tested).
+  MSC.
+  **Timing in the gate (2026-12-14), one-sided.** xtest plays four solid frames of 300 ms; the
+  probe (`--timing`) requires that no frame is replaced sooner than its delay less 100 ms (the
+  capture lag) and that six changes show within the 8 s watch. Load only makes frames later,
+  so a busy host cannot fail it; it catches racing, ignored or shortened delays and a stalled
+  animation. Precise timing (on time to a few ms, jitter) needs the idle desktop and many runs:
+  a measurement, not a gate step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager

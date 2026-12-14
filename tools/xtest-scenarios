@@ -158,6 +158,27 @@ for path in "--compositor" ""; do
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
+# Animation timing (M6): four solid frames of 300 ms, looping. Never early: no frame may be
+# replaced sooner than 300 ms less 100 (the probe's capture lag), and six changes must show in
+# the watch. One-sided, so a loaded host cannot fail it; precise timing is a desktop measurement.
+python3 -I -c "
+import sys; from PIL import Image
+colours = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+frames = [Image.new(\"RGB\", (64, 48), c) for c in colours]
+frames[0].save(sys.argv[1], save_all=True, append_images=frames[1:], duration=300, loop=0)
+for i, c in enumerate(colours):
+  out = Image.new(\"RGB\", (128, 128)); out.paste(Image.new(\"RGB\", (64, 48), c), (32, 40))
+  out.save(f\"{sys.argv[2]}-{i}.ppm\")
+" "$out/timing.gif" "$out/timing"
+timed="$out/timing-0.ppm,$out/timing-1.ppm,$out/timing-2.ppm,$out/timing-3.ppm"
+for path in "--compositor" ""; do
+  label=animation-timing${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/timing-0.ppm" --frames "$timed" \
+      --timing 300,300,300,300 --runs "$runs" -- "$app" "$out/timing.gif"; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
 # Tiling (M4e): t on the same fixture doubles the 128x128 window to 256x256, filled with the
 # 64x48 image at 1:1 from the top-left corner. Pre-staged, so the resize paints the tiles.
 python3 -I -c "

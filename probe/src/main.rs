@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,...] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,... [--timing MS,MS,...]] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -63,6 +63,7 @@ struct Args {
     then: Option<String>,
     between: Option<String>,
     frames: Option<String>,
+    timing: Vec<u32>,
     margin: [u8; 3],
     runs: u32,
     app: Vec<String>,
@@ -81,6 +82,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
         then: None,
         between: None,
         frames: None,
+        timing: Vec::new(),
         margin: [0, 0, 0],
         runs: 1,
         app: Vec::new(),
@@ -97,6 +99,10 @@ fn parse(args: Vec<String>) -> Option<Args> {
             "--then" => a.then = Some(it.next()?),
             "--between" => a.between = Some(it.next()?),
             "--frames" => a.frames = Some(it.next()?),
+            "--timing" => {
+                let list = it.next()?;
+                a.timing = list.split(',').map(|d| d.parse().ok()).collect::<Option<Vec<u32>>>()?;
+            }
             "--margin" => {
                 let hex = u32::from_str_radix(it.next()?.trim_start_matches('#'), 16).ok()?;
                 let [_, r, g, b] = hex.to_be_bytes();
@@ -170,6 +176,23 @@ fn screen_mode(args: &[String]) -> ExitCode {
             report(&format!("screen: error: {e}"));
             ExitCode::from(2)
         }
+    }
+}
+
+/// What every capture is held to: an animation's frames, a decoded image's close reference, or
+/// an exact one.
+fn expectation<'a>(
+    args: &'a Args,
+    frames: &'a [pixel::Rgb],
+    reference: &'a pixel::Rgb,
+) -> pixel::Expect<'a> {
+    match args.close {
+        _ if !frames.is_empty() => pixel::Expect::OneOf {
+            frames,
+            timing: (!args.timing.is_empty()).then_some(args.timing.as_slice()),
+        },
+        Some(max_mean_milli) => pixel::Expect::Close { reference, max_mean_milli },
+        None => pixel::Expect::Exact(reference),
     }
 }
 
@@ -256,13 +279,7 @@ fn main() -> ExitCode {
             };
             let mut failed = false;
             for i in 0..args.runs {
-                let expect = match args.close {
-                    _ if !frames.is_empty() => pixel::Expect::OneOf(&frames),
-                    Some(max_mean_milli) => {
-                        pixel::Expect::Close { reference: &reference, max_mean_milli }
-                    }
-                    None => pixel::Expect::Exact(&reference),
-                };
+                let expect = expectation(&args, &frames, &reference);
                 match pixel::watch(spawn, args.compositor, expect, then, Duration::from_millis(300))
                 {
                     Ok(run) => {
