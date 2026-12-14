@@ -347,6 +347,21 @@ plant_stale_plant() {
   sed -i 's|fx <= 1.0 / 3.0)|fx <= (1.0 / 3.0))|' crates/pipeline/src/render.rs
 }
 
+# M5d: the frame drawn ahead is never used: every next image is decoded afresh.
+plant_prefetch_never_used() {
+  sed -i 's/^        if !self.tiled$/        if self.tiled/' crates/app/src/view.rs
+}
+
+# M5d: a neighbour drawn for another window height is shown.
+plant_prefetch_ignores_height() {
+  sed -i 's/^        let i = self.slots.iter().position(|s| s.path == path \&\& s.window == window)?;$/        let i =\n            self.slots.iter().position(|s| s.path == path \&\& s.window.width() == window.width())?;/' crates/app/src/view/prefetch.rs
+}
+
+# M5d: the budget four times what it says.
+plant_prefetch_over_budget() {
+  sed -i 's/^            if self.slots.len().saturating_add(1).saturating_mul(each) > BUDGET {$/            if self.slots.len().saturating_add(1).saturating_mul(each) > BUDGET.saturating_mul(4) {/' crates/app/src/view/prefetch.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -506,6 +521,9 @@ plants=(
   "position_never_shown|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again"
   "no_relist_on_wrap|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again"
   "stale_plant|plants still apply|zoom_never_nearest +the plant changed nothing"
+  "prefetch_never_used|display (Xvfb flicker gate)|the next image was not drawn ahead"
+  "prefetch_ignores_height|tests|a_neighbour_is_taken_only_for_its_path_and_window"
+  "prefetch_over_budget|tests|neighbours_past_the_budget_are_not_drawn"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
@@ -596,6 +614,7 @@ for entry in "${plants[@]}"; do
   want=${rest%%|*}
   reason=${rest#*|}
   if ! is_selected "$name" || ! in_shard "$index"; then continue; fi
+  if ((applies_only)) && [[ "$name" == "${CARTOUCHE_PLANTED:-}" ]]; then continue; fi
   ran=$((ran + 1))
   log="$work/$name.log"
   sync_copy
@@ -611,7 +630,9 @@ for entry in "${plants[@]}"; do
   fi
   ((applies_only)) && continue
   set +e
-  (cd "$copy" && ./check) >"$log" 2>&1
+  # The gate's own "plants still apply" step skips the plant already in place (it cannot apply
+  # twice).
+  (cd "$copy" && CARTOUCHE_PLANTED="$name" ./check) >"$log" 2>&1
   status=$?
   set -e
   got=$(grep '^== ' "$log" | tail -1 | sed 's/^== //' || true)

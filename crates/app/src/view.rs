@@ -15,7 +15,7 @@ use crate::title;
 use crate::zoom::{self, Zoom};
 use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
 use cartouche_format::{Orientation, Size};
-use cartouche_pipeline::{Plan, plan};
+use cartouche_pipeline::{Plan, fit, plan};
 use std::fmt;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -46,6 +46,8 @@ impl From<DisplayError> for ViewError {
         Self::Display(e)
     }
 }
+
+mod prefetch;
 
 /// Where decoding happens: the helper process (docs/plan.md §7), or a worker thread when the
 /// helper cannot be started.
@@ -153,6 +155,15 @@ impl Decoder {
             crate::logo::render(layout, margin, window, frame.bytes_mut());
         }
         Ok((frame, outcome))
+    }
+}
+
+/// With `CARTOUCHE_TIMELINE_T0` set (measurement and the flicker gate), says whether the image
+/// just opened was drawn ahead: xtest requires it, so a prefetch that is never used fails.
+fn report_navigation(prefetched: bool) {
+    if std::env::var_os("CARTOUCHE_TIMELINE_T0").is_some() {
+        // Measurement output; nothing to do if stdout is gone.
+        if crate::output::out(&format!("navigated prefetched={prefetched}")).is_err() {}
     }
 }
 
@@ -332,6 +343,7 @@ pub(crate) fn show(
         last_wheel: None,
         sniffing: None,
         skipped: Skipped::default(),
+        prefetch: prefetch::Prefetch::new(prefetch::render_ahead),
     };
     session.run(&mut display, &mut shown, &mut decoder)
 }
@@ -370,6 +382,8 @@ struct Session {
     /// A file passed by because it was deleted since the folder was listed: said once, in the
     /// next title.
     skipped: Skipped,
+    /// The neighbours drawn ahead.
+    prefetch: prefetch::Prefetch,
 }
 
 /// A one-time note for the title.
@@ -408,6 +422,7 @@ impl Session {
         // when the window is quiet (and at every event).
         const SNIFF_POLL: std::time::Duration = std::time::Duration::from_millis(100);
         self.start_sniff();
+        self.prefetch_neighbours(display, shown);
         let mut soft = false;
         loop {
             self.poll_sniff(display, shown)?;
@@ -655,12 +670,33 @@ impl Session {
         decoder: &mut Decoder,
         path: &std::path::Path,
     ) -> Result<Step, ViewError> {
-        let mut next = Decoder::spawn(Source::File(path.to_path_buf()));
-        let probed = next.probed();
         self.name = title::display_name(path.file_name().unwrap_or(path.as_os_str()));
         self.view = Orientation::Identity;
         self.zoom = None;
         self.drag = None;
+        // Drawn ahead for this window (and not tiled, which the neighbours never are): shown
+        // at once; the image then gets its own decoder for zoom, resize and the like.
+        let window = shown.size();
+        if !self.tiled
+            && let Some(ready) = self.prefetch.take(path, window)
+        {
+            self.image = Some(ready.image);
+            self.note = ready.note;
+            display.stage_ready(shown, window, ready.server_fd)?;
+            let drawn = fit(ready.image, window);
+            display.retitle(shown, &self.caption(ready.image, drawn))?;
+            display.present(shown, ready.frame)?;
+            *decoder = Decoder::spawn(Source::File(path.to_path_buf()));
+            if matches!(decoder.probed(), Probed::Failed(_)) {
+                self.image = None;
+            }
+            self.prefetch_neighbours(display, shown);
+            report_navigation(true);
+            return Ok(Step::Nothing);
+        }
+        report_navigation(false);
+        let mut next = Decoder::spawn(Source::File(path.to_path_buf()));
+        let probed = next.probed();
         let mut failure = match probed {
             Probed::Image { shown: size } => {
                 self.image = Some(size);
@@ -692,7 +728,32 @@ impl Session {
         display.retitle(shown, &caption)?;
         display.present(shown, frame)?;
         *decoder = next;
+        self.prefetch_neighbours(display, shown);
         Ok(Step::Nothing)
+    }
+
+    /// Starts drawing the next and previous images ahead, fitted to the window as it is.
+    fn prefetch_neighbours(&mut self, display: &Display, shown: &cartouche_display::Shown) {
+        if self.files.is_empty() {
+            return;
+        }
+        let files = &self.files;
+        let nav = self.nav.get_or_insert_with(|| Navigation::new(files));
+        let mut paths: Vec<std::path::PathBuf> = Vec::new();
+        for way in [folder::Step::Next, folder::Step::Previous] {
+            if let Some(p) = nav.peek(way)
+                && !paths.contains(&p)
+            {
+                paths.push(p);
+            }
+        }
+        let look = prefetch::Look {
+            window: shown.size(),
+            layout: display.layout(),
+            margin: self.config.background,
+            transparency: self.config.transparency.clone(),
+        };
+        self.prefetch.start(&paths, &look);
     }
 
     /// Enters fullscreen, or leaves it for the size the window had: the frame for the new size is

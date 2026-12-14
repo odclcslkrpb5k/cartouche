@@ -805,6 +805,34 @@ impl Display {
         Ok(memory)
     }
 
+    /// Stages a frame rendered elsewhere (a prefetch, docs/plan.md §4.5): `server_fd` is the
+    /// memfd [`FrameMemory::new`] gave with it, now shared with the server, for the next
+    /// [`Display::present`] at `size`. A frame staged earlier and never presented is released.
+    ///
+    /// # Errors
+    /// The connection fails, or `size` does not fit the protocol.
+    pub fn stage_ready(
+        &mut self,
+        shown: &mut Shown,
+        size: Size,
+        server_fd: rustix::fd::OwnedFd,
+    ) -> Result<(), DisplayError> {
+        if let Some((pixmap, segment, _)) = shown.staged.take() {
+            self.conn.free_pixmap(pixmap)?;
+            self.conn.shm_detach(segment)?;
+        }
+        let segment = self.conn.generate_id()?;
+        self.conn.shm_attach_fd(segment, server_fd, false)?;
+        let pixmap = self.conn.generate_id()?;
+        let (w16, h16) = (
+            u16::try_from(size.width()).map_err(|_e| DisplayError::BadSetup)?,
+            u16::try_from(size.height()).map_err(|_e| DisplayError::BadSetup)?,
+        );
+        self.conn.shm_create_pixmap(pixmap, shown.window, w16, h16, self.depth, segment, 0)?;
+        shown.staged = Some((pixmap, segment, size));
+        Ok(())
+    }
+
     /// Shows a frame made by [`Display::stage`], whole, in one `CopyArea`, then releases the
     /// frame it replaces and answers a pending sync request (the frame for that resize is now
     /// drawn). The caller sets any new title first, so a picture never shows under a title

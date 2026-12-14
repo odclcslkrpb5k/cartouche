@@ -229,6 +229,15 @@ impl Navigation {
         self.entries.get(found).cloned()
     }
 
+    /// Where [`Navigation::step`] would go, without moving or listing again (for prefetch);
+    /// candidates are sniffed on demand as a step would.
+    pub(crate) fn peek(&mut self, step: Step) -> Option<PathBuf> {
+        let current = self.current;
+        let found = self.step_within(step);
+        self.current = current;
+        found
+    }
+
     /// As [`Navigation::step`], without listing again.
     fn step_within(&mut self, step: Step) -> Option<PathBuf> {
         let given = std::mem::take(&mut self.given);
@@ -341,6 +350,8 @@ mod tests {
         nav.adopt(Navigation::new(&[dir.join("d.qoi")]));
         assert_eq!(nav.step(Step::Next), Some(dir.join("c.qoi")), "a is gone: wraps past it to c");
         nav.forget_current();
+        assert_eq!(nav.peek(Step::Next), Some(dir.join("d.qoi")), "a peek");
+        assert_eq!(nav.peek(Step::Previous), Some(dir.join("d.qoi")), "a peek does not move");
         assert_eq!(nav.step(Step::Next), Some(dir.join("d.qoi")));
         std::fs::remove_dir_all(&dir).unwrap();
     }

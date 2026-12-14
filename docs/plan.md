@@ -940,6 +940,17 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   after the first frame" now allows exactly one change: a ` — n/N` segment joining it (each
   title property compared with its own earlier value, by a fingerprint that ignores that
   segment; WM_NAME writes the dash as `?`).
+  **M5d (2026-12-14): neighbours drawn ahead.** After an image is shown, the next and previous
+  images are decoded and drawn, fitted to the window as it is, each on a worker thread through
+  its own decoder, which is dropped when the frame is drawn (neighbours held at display size
+  only). Right/Left take a matching frame (same file, same window size, not tiled) and present
+  it at once through `Display::stage_ready` (a frame rendered off the main thread, its memfd
+  shared with the server); one still being drawn is waited for. The shown image then gets its
+  own decoder for zoom and resize. Budget: neighbours' frames, drawn or being drawn, stay under
+  64 MiB (two 4K frames), or are not started. xtest requires the next image to have been drawn
+  ahead (the viewer reports each navigation on its timeline output). **Not yet:** a miss still
+  decodes on the main thread (an asynchronous miss needs the event loop to wait on workers as
+  well as X); the budget counts the viewer's frames, not the helpers' memory.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
