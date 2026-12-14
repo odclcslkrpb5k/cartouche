@@ -47,9 +47,10 @@ fn coordinate(value: f64) -> i64 {
     i64::from(value.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32)
 }
 
-/// A window coordinate as a float: exact, as `coordinate` keeps them in the i32 range.
+/// A window coordinate as a float: exact, as `coordinate` keeps them in the i32 range (so the
+/// fallback is never taken).
 fn real(value: i64) -> f64 {
-    f64::from(i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX }))
+    f64::from(i32::try_from(value).unwrap_or(0))
 }
 
 impl Zoom {
@@ -189,6 +190,62 @@ mod tests {
         );
         let max = Zoom::about(None, 1000.0, (200.0, 150.0), displayed, window).unwrap();
         assert_eq!(max.scale, 32.0);
+    }
+
+    #[test]
+    fn fit_is_bound_by_whichever_axis_is_tighter() {
+        assert_eq!(fit_scale(s(400, 800), s(400, 400)), 0.5, "height-bound");
+        assert_eq!(fit_scale(s(800, 200), s(400, 400)), 0.5, "width-bound");
+        let f = Zoom::fitted(s(800, 600), s(400, 400));
+        assert_eq!((f.scale, f.centre), (0.5, (400.0, 300.0)));
+    }
+
+    #[test]
+    fn a_viewport_scales_both_axes() {
+        let v = Zoom { scale: 2.5, centre: (40.0, 30.0) }.viewport(s(80, 60), s(100, 50));
+        assert_eq!(v.image, s(200, 150));
+        // The centre (40, 30) is image pixel (100, 75) at 250%: mid-window is (50, 25).
+        assert_eq!(v.origin, (50 - 100, 25 - 75));
+    }
+
+    /// Where image point `p` (full-resolution displayed coordinates) is in the window.
+    fn on_screen(z: Zoom, p: (f64, f64), displayed: Size, window: Size) -> (f64, f64) {
+        let v = z.viewport(displayed, window);
+        (super::real(v.origin.0) + p.0 * z.scale, super::real(v.origin.1) + p.1 * z.scale)
+    }
+
+    #[test]
+    fn every_zoom_keeps_the_point_under_the_pointer_on_both_axes() {
+        let (displayed, window) = (s(3000, 2000), s(600, 400));
+        let mut zoom = None;
+        // In from fit, further in, then out: the pointer off-centre on both axes each time.
+        for (scale, at) in [(0.5, (150.0, 120.0)), (1.5, (420.0, 90.0)), (0.8, (300.0, 330.0))] {
+            let before = zoom.unwrap_or_else(|| Zoom::fitted(displayed, window));
+            let v = before.viewport(displayed, window);
+            let point = (
+                (at.0 - super::real(v.origin.0)) / before.scale,
+                (at.1 - super::real(v.origin.1)) / before.scale,
+            );
+            let after = Zoom::about(zoom, scale, at, displayed, window).unwrap();
+            assert_eq!(after.scale, scale);
+            let (x, y) = on_screen(after, point, displayed, window);
+            assert!(
+                (x - at.0).abs() <= 1.0 && (y - at.1).abs() <= 1.0,
+                "{scale}: ({x}, {y}) not {at:?}"
+            );
+            zoom = Some(after);
+        }
+    }
+
+    #[test]
+    fn a_clamped_pan_settles_so_panning_back_moves_at_once() {
+        let (displayed, window) = (s(800, 600), s(400, 300));
+        let z = Zoom { scale: 2.0, centre: (400.0, 300.0) };
+        // Far past the top-left corner, then back by 30 and 20 screen pixels.
+        let stuck = z.panned(5000.0, 5000.0, displayed, window);
+        assert_eq!(stuck.viewport(displayed, window).origin, (0, 0));
+        let back = stuck.panned(-30.0, -20.0, displayed, window);
+        assert_eq!(back.viewport(displayed, window).origin, (-30, -20));
     }
 
     #[test]

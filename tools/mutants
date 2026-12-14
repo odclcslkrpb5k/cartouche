@@ -15,8 +15,10 @@ IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
 # Scratch copies (a full build each, three at a time) go in the container's own filesystem,
-# outside the source tree: inside it (.cache/mutants-tmp, M3) each copy took in the copies
-# before it until the disk filled (M4, "No space left on device", nothing tested).
+# outside the source tree, and leave out what .gitignore lists (--gitignore true below: this
+# cargo-mutants does not by default). Each copy took in .cache, its build outputs and plant
+# copies (about 16 GB, then the earlier scratch copies too) until the disk filled (M3, and M4
+# twice, "No space left on device").
 export TMPDIR=/var/tmp/cartouche-mutants
 case "$(realpath -m "$TMPDIR")/" in
   "$PWD"/*) printf "mutants: scratch directory %s is inside the tree\n" "$TMPDIR" >&2; exit 2 ;;
@@ -44,4 +46,6 @@ packages=(cartouche-formats cartouche-format cartouche-format-jpeg cartouche-for
 for p in "${packages[@]}"; do args+=(--test-package "$p"); done
 
 rm -rf .cache/mutants
-cargo mutants --test-tool nextest -j 3 -o .cache/mutants "${args[@]}"
+# Tests get two minutes at least: the auto-set 20 s was shorter than the suite takes beside two
+# other builds, and turned 45 of 154 mutants into timeouts that proved nothing (M4).
+cargo mutants --gitignore true --minimum-test-timeout 120 --test-tool nextest -j 3 -o .cache/mutants "${args[@]}"

@@ -623,6 +623,61 @@ mod tests {
     }
 
     #[test]
+    fn two_hundred_percent_is_filtered_not_blocks() {
+        use super::{Viewport, render_view};
+        // Below 300% pixels are smoothed: on scrambled pixels, the two halves of a would-be
+        // 2x2 block differ somewhere.
+        let px: Vec<u8> = (0..10u32)
+            .flat_map(|y| {
+                (0..10u32).flat_map(move |x| [(x * 97 + y * 31) as u8, (y * 181) as u8, 7])
+            })
+            .collect();
+        let raster = Raster::new(Size::new(10, 10).unwrap(), Channels::Rgb, px).unwrap();
+        let window = Size::new(16, 16).unwrap();
+        let view = Viewport { image: Size::new(20, 20).unwrap(), origin: (0, 0) };
+        let mut frame = vec![0u8; 16 * 16 * 4];
+        render_view(
+            &raster,
+            None,
+            Orientation::Identity,
+            window,
+            view,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            &mut frame,
+        )
+        .unwrap();
+        let split = (0..8u32)
+            .flat_map(|j| (0..8u32).map(move |i| (2 * i, 2 * j)))
+            .any(|(x, y)| rgb_at(&frame, 16, x, y) != rgb_at(&frame, 16, x + 1, y));
+        assert!(split, "every 2x2 block is one colour: nearest neighbour below 300%");
+    }
+
+    #[test]
+    fn a_raster_of_the_window_size_still_shows_only_the_part_in_view() {
+        use super::{Viewport, render_view};
+        // The raster is 8x8 and so is the window, but the view is 200%: the window shows the
+        // top-left quarter, enlarged, not the whole raster.
+        let raster = coords(8, 8);
+        let window = Size::new(8, 8).unwrap();
+        let view = Viewport { image: Size::new(16, 16).unwrap(), origin: (0, 0) };
+        let mut frame = vec![0u8; 8 * 8 * 4];
+        render_view(
+            &raster,
+            None,
+            Orientation::Identity,
+            window,
+            view,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            &mut frame,
+        )
+        .unwrap();
+        let [r, g, _] = rgb_at(&frame, 8, 7, 7);
+        assert!(r <= 4 && g <= 4, "({r}, {g}): the corner shows source (3, 3), not (7, 7)");
+    }
+
+    #[test]
     fn a_view_off_the_window_is_the_margin_colour() {
         use super::{Viewport, render_view};
         let raster = coords(10, 10);
