@@ -837,8 +837,13 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   renderers (most decode exactly; lossy WebP matches libwebp bit for bit; SVG against librsvg
   within measured anti-aliasing tolerances), fuzz seeds and fuzzing (a real JPEG bug found and
   fixed), a peak-memory ceiling, and plants. SVG text is drawn (owner, 2026-12-13). Open:
-  palette TIFF, which tiff 0.11 refuses; and a desktop measurement of opening an SVG with text
-  (the font scan's share once it overlaps the map).
+  palette TIFF, which tiff 0.11 refuses.
+  **SVG text on the desktop (2026-12-13, idle, n=15 interleaved with a text-free SVG and the
+  floor):** text costs about 25 ms of render in the helper (median 64 against 39 ms, slow clock
+  mode, 14 and 12 runs), all of it hidden behind the window manager's map: exec to the correct
+  image on screen was 140.9 ms with text, 140.3 without, 147.2 for the floor. The first open
+  after the font files left the page cache took 310 ms (render 270 ms): the cold scan, once.
+  No flicker in any run.
 - **M4: window behaviour.** Tiling with `t` (§4.5). Resize per the owner's decision, pre-staged fullscreen, zoom and pan
   with the pyramid, title state, keyboard.
   **M4a (2026-12-13): the view keys.** The decode helper stays alive after the first frame as

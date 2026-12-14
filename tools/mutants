@@ -14,10 +14,16 @@ set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
-# Scratch copies (a full build each, three at a time) go on the project's disk: in the
-# container's own temporary space they filled it (M3, "No space left on device").
-export TMPDIR="$PWD/.cache/mutants-tmp"
+# Scratch copies (a full build each, three at a time) go in the container's own filesystem,
+# outside the source tree: inside it (.cache/mutants-tmp, M3) each copy took in the copies
+# before it until the disk filled (M4, "No space left on device", nothing tested).
+export TMPDIR=/var/tmp/cartouche-mutants
+case "$(realpath -m "$TMPDIR")/" in
+  "$PWD"/*) printf "mutants: scratch directory %s is inside the tree\n" "$TMPDIR" >&2; exit 2 ;;
+esac
+rm -rf "$TMPDIR"
 mkdir -p "$TMPDIR"
+df -h "$TMPDIR" | tail -1
 
 files=("$@")
 if [[ ${#files[@]} -eq 0 ]]; then
