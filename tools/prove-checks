@@ -302,6 +302,21 @@ plant_tile_max_inclusive() {
   sed -i 's/^        image.width() < self.width \&\& image.height() < self.height$/        image.width() <= self.width \&\& image.height() <= self.height/' crates/app/src/config.rs
 }
 
+# M5a: later renders never use the pyramid: every reduction starts from the full raster.
+plant_pyramid_never_used() {
+  sed -i 's/^            let raster = if fresh { pyramid.base() } else { pyramid.level_for(hint) };$/            let raster = if fresh { pyramid.base() } else { pyramid.level_for(full) };/' crates/app/src/decode.rs
+}
+
+# M5a: the first frame halves before drawing (goal 1: it pays for levels it does not need).
+plant_pyramid_on_first_frame() {
+  sed -i 's/^                    fresh = true;$/                    fresh = info.stored.width() == 0;/' crates/app/src/decode.rs
+}
+
+# M5a: halving averages a transparent pixel's colour in.
+plant_halving_ignores_alpha() {
+  sed -i 's/^                byte(div(weighted(0), alpha)),$/                byte(div(sum(0), 4)),/' crates/pipeline/src/pyramid.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -452,6 +467,9 @@ plants=(
   "actual_size_key_missing|tests|keys::tests"
   "tile_window_not_doubled|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
   "tile_max_inclusive|tests|tile_max_is_two_sides_and_admits_only_smaller_images"
+  "pyramid_never_used|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level"
+  "pyramid_on_first_frame|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level"
+  "halving_ignores_alpha|tests|a_transparent_pixels_colour_never_bleeds"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

@@ -885,7 +885,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   too small for it is upscaled softly and sharpened after 200 ms of quiet). Whether that holds
   a frame per refresh at intermediate zooms of large images is measured on the desktop, with
   M5's memory budget, before the pyramid is built.
-  **Measured (2026-12-13, idle, `crates/pipeline/tests/pan_step.rs`):** one step's render, a
+  **Measured (2026-12-13, idle, the ignored test `pan_step` in `crates/pipeline/src/pyramid.rs`):** one step's render, a
   1920×1080 viewport of a 24 MP RGB raster, median of 15 in ms: 35% 34.0, 50% 19.6, 75% 15.0,
   100% 4.4, 150% 11.3, 250% 10.2, 400% 4.5. From 75% up it holds 60 Hz; below, the Lanczos
   reduction of a large area does not (about 30 Hz at 35%). Decision: the pyramid first (M5), so
@@ -904,6 +904,19 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   64×48 fixture in the 128 floor: 256×256 of tiles, exactly as Pillow pastes them.
   **M4 is done** with this, apart from the desktop measurement of pan steps (M4d).
 - **M5: folder navigation** with prefetch and the memory budget.
+  **M5a (2026-12-13): the pyramid.** `pipeline::Pyramid` keeps the decoded raster and halvings
+  of it (a 2×2 box filter, colours weighted by alpha so a transparent pixel's colour never
+  bleeds; odd edges rounded up so a level covers what the base does), built when first needed.
+  A render reduces from the smallest level at or above its target. The first frame is drawn
+  from the fresh decode and never halves (goal 1); later renders (zoom, pan, resize) use the
+  levels. A level-drawn frame is within 1.5/255 mean of the base-drawn one (test). Measured
+  with the harness, base against level interleaved on a busy host (load 3.5 to 6.6): 20% 83.8
+  against 17.5 ms, 35% 83.0 against 41.7, 50% 49.8 against 7.9; 75% and up unchanged (no level
+  below the target). **Still open:** between levels (35%, 75%) a step is a Lanczos reduction of
+  up to twice the window's pixels, about a refresh on an idle host. If the desktop shows that
+  as jank, drag steps (`fast`) can use a cheaper filter and the 200 ms sharpening redo the
+  Lanczos one; the pan pixmap is the larger alternative. The memory budget counts the levels
+  (`Pyramid::bytes`), with M5's budget.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.

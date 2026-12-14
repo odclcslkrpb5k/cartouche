@@ -8,7 +8,7 @@ use cartouche_format::{
     Channels, Format, ImageInfo, Limits, Orientation, PixelLayout, Raster, Size,
 };
 use cartouche_pipeline::{
-    Backdrop, Plan, RenderError, Rendered, Underlay, Viewport, contain, render_image,
+    Backdrop, Plan, Pyramid, RenderError, Rendered, Underlay, Viewport, contain, render_image,
     render_pattern, render_tiled, render_view, stored_target,
 };
 use std::path::PathBuf;
@@ -71,7 +71,8 @@ pub(crate) enum Loaded {
         info: ImageInfo,
         /// The last decoded raster (stored axes): a later render reuses it when it covers the new
         /// target, so a flip or rotation re-renders without decoding again (docs/plan.md §4.5).
-        cache: Option<Raster>,
+        /// The decoded raster with its halvings, kept for the renders after the first.
+        cache: Option<Box<Pyramid>>,
         /// The transparency underlay, once resolved, and why it fell back if it did.
         under: Option<(Underlay, Option<String>)>,
     },
@@ -240,11 +241,12 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let covers = |r: &Raster| {
                 r.size.width() >= hint.width().min(sw) && r.size.height() >= hint.height().min(sh)
             };
-            let raster = match cache.take() {
-                Some(r) if covers(&r) => r,
-                Some(r) if params.fast => {
+            let mut fresh = false;
+            let mut pyramid = match cache.take() {
+                Some(p) if covers(p.base()) => p,
+                Some(p) if params.fast => {
                     soft = true;
-                    r
+                    p
                 }
                 _ => {
                     let start = std::time::Instant::now();
@@ -252,9 +254,14 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
                         .decode(data, info, hint, Limits::default())
                         .map_err(|e| e.to_string())?;
                     micros[0] = u32::try_from(start.elapsed().as_micros()).unwrap_or(u32::MAX);
-                    r
+                    // Just decoded: drawn from as it is. Halving it first would add to the
+                    // first frame's time (goal 1); later renders reduce from the levels.
+                    fresh = true;
+                    Box::new(Pyramid::new(r))
                 }
             };
+            // A reduction starts from the smallest level that covers the target (plan §4.5).
+            let raster = if fresh { pyramid.base() } else { pyramid.level_for(hint) };
             // The underlay is only resolved (an image only read) when something shows through.
             let underlay_now = if raster.channels == Channels::Rgba {
                 let (u, why) = under.get_or_insert_with(|| underlay(&params.transparency));
@@ -266,13 +273,13 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let backdrop = Backdrop { margin: params.margin, underlay: underlay_now };
             let frame = slot.frame().ok_or(NO_FRAME)?;
             let icc = info.icc.as_deref();
-            let drawn = draw(&raster, icc, orientation, params, &backdrop, frame.bytes_mut())
+            let drawn = draw(raster, icc, orientation, params, &backdrop, frame.bytes_mut())
                 .map(|rendered| {
                     let [resample, colour, write] = rendered.micros;
                     micros[1..].copy_from_slice(&[resample, colour, write]);
                 })
                 .map_err(|e| e.to_string());
-            *cache = Some(raster);
+            *cache = Some(pyramid);
             drawn
         }
         Loaded::Failed => Ok(()),
@@ -324,6 +331,52 @@ mod tests {
         // White ground, black text: some pixels are dark.
         let dark = frame.bytes_mut().as_chunks::<4>().0.iter().filter(|p| p[1] < 64).count();
         assert!(dark > 20, "only {dark} dark pixels: was the text drawn?");
+    }
+
+    #[test]
+    fn the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level() {
+        use super::{JobParams, Loaded, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::{PixelLayout, Size};
+        use cartouche_pipeline::{Plan, Viewport};
+        let png =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/large/large.png");
+        let (mut loaded, _probed) = load(&Source::File(png));
+        let window = Size::new(400, 300).unwrap();
+        let params = |viewport: Option<Viewport>| JobParams {
+            plan: Plan { window, image: window },
+            layout: PixelLayout::Bgrx,
+            margin: [0, 0, 0],
+            transparency: Transparency::Checker,
+            view: Orientation::Identity,
+            fast: false,
+            viewport,
+            tiled: false,
+        };
+        let halvings = |l: &Loaded| {
+            let Loaded::Image { cache: Some(p), .. } = l else {
+                panic!("an image, with its pyramid")
+            };
+            p.bytes() - p.base().pixels.len()
+        };
+        let (mut frame, _fd) = FrameMemory::new(400 * 300 * 4).unwrap();
+        // The first frame: 4000x3000 fitted to 400x300, drawn from the fresh decode alone.
+        assert_eq!(render(&mut loaded, &params(None), &mut frame).failed, None);
+        assert_eq!(halvings(&loaded), 0, "the first frame paid for halving");
+        let first = frame.bytes_mut().to_vec();
+        // The same view again, now a later render: drawn from a level (2000x1500 down to 500x375),
+        // and close to the first frame (a box-filtered start, then Lanczos).
+        let view = Viewport { image: window, origin: (0, 0) };
+        assert_eq!(render(&mut loaded, &params(Some(view)), &mut frame).failed, None);
+        assert!(halvings(&loaded) > 0, "a 10% view drew from the full raster");
+        let diff: u64 = first
+            .iter()
+            .zip(frame.bytes_mut().iter())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        let mean_milli = diff * 1000 / u64::try_from(first.len()).unwrap();
+        assert!(mean_milli <= 1500, "level and base frames differ by {mean_milli}/1000 a channel");
     }
 
     #[test]
