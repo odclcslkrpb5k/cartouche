@@ -199,12 +199,9 @@ pub fn render_view(
     // ...and in the source raster, which may be smaller or larger than the zoomed size.
     let fx = f64::from(raster.size.width()) / f64::from(target.width());
     let fy = f64::from(raster.size.height()) / f64::from(target.height());
-    let crop = (
-        f64::from(sx) * fx,
-        f64::from(sy) * fy,
-        f64::from(piece.width()) * fx,
-        f64::from(piece.height()) * fy,
-    );
+    let (left, width) = crop_span(raster.size.width(), fx, sx, piece.width());
+    let (top, height) = crop_span(raster.size.height(), fy, sy, piece.height());
+    let crop = (left, top, width, height);
     let start = std::time::Instant::now();
     let resampled_pixels = resample_crop(raster, piece, crop, fx <= 1.0 / 3.0)?;
     let resampled = micros_since(start);
@@ -280,6 +277,18 @@ impl Underlay {
 pub struct Backdrop {
     pub margin: [u8; 3],
     pub underlay: Underlay,
+}
+
+/// One axis of a crop in source pixels: `count` target pixels from `start`, at `scale` source
+/// pixels a target pixel, kept inside the `source` pixels there are. Unclamped, `scale × target`
+/// can come out a hair over the source (1133 / 987 × 987 > 1133 in floating point, about one
+/// size pair in 25), and the resampler refuses a crop past the image (owner's test, M7: a
+/// 507×595 image failed in some windows and not others).
+fn crop_span(source: u32, scale: f64, start: u32, count: u32) -> (f64, f64) {
+    let source = f64::from(source);
+    let from = (f64::from(start) * scale).clamp(0.0, source);
+    let len = (f64::from(count) * scale).min(source - from);
+    (from, len)
 }
 
 /// The `crop` (left, top, width, height in source pixels, fractional) of `raster` resampled to
@@ -675,6 +684,45 @@ mod tests {
         .unwrap();
         let [r, g, _] = rgb_at(&frame, 8, 7, 7);
         assert!(r <= 4 && g <= 4, "({r}, {g}): the corner shows source (3, 3), not (7, 7)");
+    }
+
+    #[test]
+    fn a_crop_never_reaches_past_its_source_whatever_the_sizes() {
+        // Every pair of source and target sizes up to 600, the whole axis from 0, and a
+        // window's worth from the middle: the crop stays inside the source (about one pair in
+        // 25 overshot by a hair before the clamp).
+        for source in 1..=600u32 {
+            for target in 1..=600u32 {
+                let scale = f64::from(source) / f64::from(target);
+                let (from, len) = super::crop_span(source, scale, 0, target);
+                assert!(from >= 0.0 && from + len <= f64::from(source), "{source} at {target}");
+                let start = target / 3;
+                let (from, len) = super::crop_span(source, scale, start, target - start);
+                assert!(
+                    from >= 0.0 && from + len <= f64::from(source),
+                    "{source} at {target}, from {start}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_smallest_overshooting_size_pair_renders() {
+        // 21 pixels shown at 19: 21 / 19 × 19 > 21 in floating point.
+        let raster = coords(21, 21);
+        let plan =
+            crate::Plan { window: Size::new(19, 19).unwrap(), image: Size::new(19, 19).unwrap() };
+        let mut frame = vec![0u8; 19 * 19 * 4];
+        render_image(
+            &raster,
+            None,
+            Orientation::Identity,
+            plan,
+            PixelLayout::Bgrx,
+            &Backdrop::default(),
+            &mut frame,
+        )
+        .expect("rendered");
     }
 
     #[test]

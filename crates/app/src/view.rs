@@ -1062,10 +1062,14 @@ impl Session {
         let Some(displayed) = self.image.map(|i| self.view.display_size(i)) else {
             return Ok(Step::Nothing);
         };
+        // Maximized or fullscreen, the window manager owns the size and refuses another (owner's
+        // test, M7: tiling a maximized window asked to shrink it, was refused, and showed
+        // nothing): tiling then changes only what is drawn.
+        let managed = self.restore.is_some() || display.size_is_managed(shown)?;
         if self.tiled {
             self.tiled = false;
             return Ok(match self.untiled.take().filter(|s| *s != window) {
-                Some(size) if self.restore.is_none() => {
+                Some(size) if !managed => {
                     if !self.restage(display, shown, decoder, size, None)? {
                         self.tiled = true;
                     }
@@ -1083,12 +1087,14 @@ impl Session {
         }
         self.zoom = None;
         self.tiled = true;
+        // Doubled within the client area, and never smaller than the window is now.
+        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);
         let doubled = Size::new(
-            window.width().saturating_mul(2).min(self.area.width()),
-            window.height().saturating_mul(2).min(self.area.height()),
+            grow(window.width(), self.area.width()),
+            grow(window.height(), self.area.height()),
         )
         .unwrap_or(window);
-        if self.restore.is_some() || doubled == window {
+        if managed || doubled == window {
             self.untiled = None;
             return Ok(Step::Redraw);
         }
@@ -1115,11 +1121,13 @@ impl Session {
         let (params, drawn) = self.job(display.layout(), target, false);
         let frame = display.stage_at(shown, target)?;
         let (frame, outcome) = decoder.render(params, frame)?;
-        if outcome.failed.is_some() {
-            // Nothing changes: the window keeps its size and frame.
-            return Ok(false);
-        }
-        if let Some(image) = self.image {
+        // A failed render still changes the size: the frame is then the error frame and the title
+        // says why. (It used to change nothing, which left the window stuck in fullscreen when
+        // the render at the old size failed: owner's test, M7.)
+        if let Some(reason) = outcome.failed {
+            self.image = None;
+            display.retitle(shown, &title::for_error(&self.name, &reason))?;
+        } else if let Some(image) = self.image {
             display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
         }
         match fullscreen {

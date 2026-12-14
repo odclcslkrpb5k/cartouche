@@ -44,6 +44,8 @@ x11rb::atom_manager! {
         _NET_WM_SYNC_REQUEST_COUNTER,
         _NET_WM_STATE,
         _NET_WM_STATE_FULLSCREEN,
+        _NET_WM_STATE_MAXIMIZED_VERT,
+        _NET_WM_STATE_MAXIMIZED_HORZ,
     }
 }
 
@@ -825,6 +827,25 @@ impl Display {
         self.conn.shm_create_pixmap(pixmap, shown.window, w16, h16, self.depth, segment, 0)?;
         shown.staged = Some((pixmap, segment, size));
         Ok(memory)
+    }
+
+    /// Whether the window manager has the window maximized on either axis or fullscreen: then
+    /// a request for another size is refused, so the caller draws in place instead.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn size_is_managed(&mut self, shown: &Shown) -> Result<bool, DisplayError> {
+        let a = self.atoms;
+        let reply = self
+            .conn
+            .get_property(false, shown.window, a._NET_WM_STATE, AtomEnum::ATOM, 0, 32)?
+            .reply()?;
+        let held = [
+            a._NET_WM_STATE_MAXIMIZED_VERT,
+            a._NET_WM_STATE_MAXIMIZED_HORZ,
+            a._NET_WM_STATE_FULLSCREEN,
+        ];
+        Ok(reply.value32().is_some_and(|mut states| states.any(|s| held.contains(&s))))
     }
 
     /// Keeps a copy of the frame showing, on the server, to show again later.

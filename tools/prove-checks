@@ -293,8 +293,7 @@ plant_actual_size_key_missing() {
 
 # M4e: the window grows by a pixel, not doubled: t shows no 2x2 grid.
 plant_tile_window_not_doubled() {
-  sed -i 's/^            window.width().saturating_mul(2).min(self.area.width()),$/            window.width().saturating_add(1).min(self.area.width()),/' crates/app/src/view.rs
-  sed -i 's/^            window.height().saturating_mul(2).min(self.area.height()),$/            window.height().saturating_add(1).min(self.area.height()),/' crates/app/src/view.rs
+  sed -i 's/^        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);$/        let grow = |now: u32, room: u32| now.saturating_add(1).min(room).max(now);/' crates/app/src/view.rs
 }
 
 # M4e: tile_max admits an image of its own size.
