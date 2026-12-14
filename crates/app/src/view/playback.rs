@@ -38,6 +38,16 @@ impl Playback {
         }
     }
 
+    /// The frame showing, as the helper described it.
+    pub(super) fn info(&self) -> FrameInfo {
+        FrameInfo {
+            index: self.frame,
+            delay_ms: u32::try_from(self.delay.as_millis()).unwrap_or(u32::MAX),
+            count: self.count,
+            passes: self.passes,
+        }
+    }
+
     /// When the next frame is due, if playing.
     pub(super) fn next_due(&self) -> Option<Instant> {
         (!self.paused && !self.stopped)

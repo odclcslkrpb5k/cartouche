@@ -429,6 +429,16 @@ plant_frames_early() {
   sed -i 's/^                if due.is_some_and(|d| now >= d) {$/                if due.is_some_and(|d| now + std::time::Duration::from_millis(200) >= d) {/' crates/app/src/view.rs
 }
 
+# M6: the frame cache is filled but never played from: every pass renders again.
+plant_kept_never_played() {
+  sed -i 's/^            \&\& self.kept.len() == usize::try_from(count).unwrap_or(usize::MAX)$/            \&\& self.kept.len() == usize::MAX/' crates/app/src/view.rs
+}
+
+# M6: the frame cache's budget doubled.
+plant_keep_budget_doubled() {
+  sed -i 's/^    frames.saturating_mul(each) <= KEEP_BUDGET$/    frames.saturating_mul(each) <= KEEP_BUDGET.saturating_mul(2)/' crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -604,6 +614,8 @@ plants=(
   "pause_ignored|tests|pause_steps_and_the_title"
   "passes_never_end|tests|the_last_pass_ends_on_its_last_frame"
   "frames_early|display (Xvfb flicker gate)|VIOLATION: frame [0-9]+ was replaced after [0-9]+ ms, before its delay"
+  "kept_never_played|display (Xvfb flicker gate)|the frames were not played from the cache"
+  "keep_budget_doubled|tests|kept_frames_stay_within_their_budget"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

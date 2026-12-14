@@ -13,7 +13,7 @@ use crate::helper::Helper;
 use crate::keys::{self, Action};
 use crate::title;
 use crate::zoom::{self, Zoom};
-use cartouche_display::{Display, DisplayError, FrameMemory, UiEvent};
+use cartouche_display::{Display, DisplayError, FrameMemory, Kept, UiEvent};
 use cartouche_format::{Orientation, Size};
 use cartouche_pipeline::{Plan, fit, plan};
 use std::fmt;
@@ -162,9 +162,15 @@ impl Decoder {
 /// With `CARTOUCHE_TIMELINE_T0` set (measurement and the flicker gate), says whether the image
 /// just opened was drawn ahead: xtest requires it, so a prefetch that is never used fails.
 fn report_navigation(prefetched: bool) {
+    report_timeline(&format!("navigated prefetched={prefetched}"));
+}
+
+/// A line of measurement output, with `CARTOUCHE_TIMELINE_T0` set: what the screen cannot show
+/// (a prefetch, the frame cache), so xtest can require it.
+fn report_timeline(line: &str) {
     if std::env::var_os("CARTOUCHE_TIMELINE_T0").is_some() {
         // Measurement output; nothing to do if stdout is gone.
-        if crate::output::out(&format!("navigated prefetched={prefetched}")).is_err() {}
+        if crate::output::out(line).is_err() {}
     }
 }
 
@@ -350,6 +356,9 @@ pub(crate) fn show(
         skipped: Skipped::default(),
         playback: first_frame.map(|f| playback::Playback::new(f, Instant::now())),
         ahead: None,
+        kept: Vec::new(),
+        keeping: true,
+        kept_said: false,
         prefetch: prefetch::Prefetch::new(prefetch::render_ahead),
     };
     session.run(&mut display, &mut shown, &mut decoder)
@@ -393,9 +402,31 @@ struct Session {
     prefetch: prefetch::Prefetch,
     /// The animation being played, if the image is one.
     playback: Option<playback::Playback>,
-    /// The animation's next frame, drawn and staged, waiting for its deadline, and the index it
-    /// was asked for. Dropped before anything else is staged.
-    ahead: Option<(FrameMemory, FrameInfo)>,
+    /// The animation's next frame, waiting for its deadline. Dropped before anything else is
+    /// staged.
+    ahead: Option<Ahead>,
+    /// The animation's frames kept on the server, in order from frame 0, with what the helper
+    /// said of each (docs/plan.md §4.5: frames cached at display size within a cap). Emptied
+    /// whenever the look changes.
+    kept: Vec<(Kept, FrameInfo)>,
+    /// Whether the frames still fit the cap (all or nothing: one too many empties the cache).
+    keeping: bool,
+    /// Whether the timeline has said the cache is in use (once a fill).
+    kept_said: bool,
+}
+
+/// The most the kept frames of an animation may hold on the server.
+const KEEP_BUDGET: usize = 96 << 20;
+
+/// Whether `frames` kept frames of `each` bytes fit [`KEEP_BUDGET`].
+fn fits_keep_budget(frames: usize, each: usize) -> bool {
+    frames.saturating_mul(each) <= KEEP_BUDGET
+}
+
+/// An animation's next frame: drawn and staged, or a kept frame (its index in `kept`).
+enum Ahead {
+    Drawn(FrameMemory, FrameInfo),
+    Kept(usize, FrameInfo),
 }
 
 /// A one-time note for the title.
@@ -538,6 +569,21 @@ impl Session {
         else {
             return Ok(());
         };
+        self.keep_showing(display, shown)?;
+        // Every frame of a pass kept: the next comes from the server, with no render.
+        if let Some(count) = self.playback.as_ref().and_then(|p| p.count)
+            && self.kept.len() == usize::try_from(count).unwrap_or(usize::MAX)
+        {
+            let index = next.checked_rem(count).unwrap_or(0);
+            let at = usize::try_from(index).unwrap_or(0);
+            if let (Some((_, info)), Some(playing)) = (self.kept.get(at), self.playback.as_mut()) {
+                let info = FrameInfo { index, count: Some(count), ..*info };
+                if !playing.ends_with(next, info) {
+                    self.ahead = Some(Ahead::Kept(at, info));
+                }
+            }
+            return Ok(());
+        }
         let (mut params, _drawn) = self.job(display.layout(), shown.size(), false);
         params.frame = Some(next);
         let frame = display.stage(shown)?;
@@ -546,12 +592,52 @@ impl Session {
         match outcome.frame {
             Some(drawn) if outcome.failed.is_none() => {
                 if !playing.ends_with(next, drawn) {
-                    self.ahead = Some((frame, drawn));
+                    self.ahead = Some(Ahead::Drawn(frame, drawn));
                 }
             }
             // A frame that cannot be drawn ends the playback on the frame showing.
             Some(_) | None => playing.stopped = true,
         }
+        Ok(())
+    }
+
+    /// Keeps the frame showing on the server, if it is the next the cache lacks (the first pass
+    /// fills it in order) and the frames still fit [`KEEP_BUDGET`]; one too many empties it.
+    fn keep_showing(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+    ) -> Result<(), ViewError> {
+        let Some(showing) = self.playback.as_ref().map(playback::Playback::info) else {
+            return Ok(());
+        };
+        if !self.keeping || usize::try_from(showing.index).ok() != Some(self.kept.len()) {
+            return Ok(());
+        }
+        let each = usize::try_from(shown.size().pixels()).unwrap_or(usize::MAX).saturating_mul(4);
+        if !fits_keep_budget(self.kept.len().saturating_add(1), each) {
+            self.forget_frames(display, shown)?;
+            self.keeping = false;
+            return Ok(());
+        }
+        let kept = display.keep(shown)?;
+        self.kept.push((kept, showing));
+        Ok(())
+    }
+
+    /// Empties the frame cache (the look changed, or another image is shown): every kept frame
+    /// goes back to the server, and the next pass fills it again.
+    fn forget_frames(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+    ) -> Result<(), ViewError> {
+        self.ahead = None;
+        for (kept, _) in self.kept.drain(..) {
+            display.release(shown, kept)?;
+        }
+        self.keeping = true;
+        self.kept_said = false;
         Ok(())
     }
 
@@ -562,8 +648,23 @@ impl Session {
         shown: &mut cartouche_display::Shown,
         now: Instant,
     ) -> Result<(), ViewError> {
-        let Some((frame, drawn)) = self.ahead.take() else { return Ok(()) };
-        display.present(shown, frame)?;
+        let drawn = match self.ahead.take() {
+            Some(Ahead::Drawn(frame, drawn)) => {
+                display.present(shown, frame)?;
+                drawn
+            }
+            Some(Ahead::Kept(at, drawn)) => {
+                if let Some((kept, _)) = self.kept.get(at) {
+                    display.present_kept(shown, kept)?;
+                }
+                if !self.kept_said {
+                    self.kept_said = true;
+                    report_timeline(&format!("animation from kept frames={}", self.kept.len()));
+                }
+                drawn
+            }
+            None => return Ok(()),
+        };
         if let Some(playing) = self.playback.as_mut() {
             playing.shown(drawn, now);
         }
@@ -822,9 +923,9 @@ impl Session {
         self.view = Orientation::Identity;
         self.zoom = None;
         self.drag = None;
-        // A new image: any animation before it stops, and its frame ahead is dropped.
+        // A new image: any animation before it stops, its frames kept and ahead dropped.
         self.playback = None;
-        self.ahead = None;
+        self.forget_frames(display, shown)?;
         // Drawn ahead for this window (and not tiled, which the neighbours never are): shown
         // at once; the image then gets its own decoder for zoom, resize and the like.
         let window = shown.size();
@@ -994,7 +1095,7 @@ impl Session {
         target: Size,
         fullscreen: Option<bool>,
     ) -> Result<bool, ViewError> {
-        self.ahead = None;
+        self.forget_frames(display, shown)?;
         let (params, drawn) = self.job(display.layout(), target, false);
         let frame = display.stage_at(shown, target)?;
         let (frame, outcome) = decoder.render(params, frame)?;
@@ -1058,7 +1159,7 @@ impl Session {
         decoder: &mut Decoder,
         fast: bool,
     ) -> Result<bool, ViewError> {
-        self.ahead = None;
+        self.forget_frames(display, shown)?;
         let (params, drawn) = self.job(display.layout(), shown.size(), fast);
         let frame = display.stage(shown)?;
         let (frame, outcome) = decoder.render(params, frame)?;
@@ -1150,6 +1251,17 @@ mod tests {
 
     fn is_background(frame: &mut FrameMemory) -> bool {
         frame.bytes_mut().as_chunks::<4>().0.iter().all(|px| *px == [3, 2, 1, 0xff])
+    }
+
+    #[test]
+    fn kept_frames_stay_within_their_budget() {
+        // 96 MiB: 48 frames of 1024x512, not 49; a 4K window's frames, 3 but not 4.
+        let each = 1024 * 512 * 4;
+        assert!(super::fits_keep_budget(48, each));
+        assert!(!super::fits_keep_budget(49, each));
+        let four_k = 3840 * 2160 * 4;
+        assert!(super::fits_keep_budget(3, four_k));
+        assert!(!super::fits_keep_budget(4, four_k));
     }
 
     #[test]

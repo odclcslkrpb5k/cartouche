@@ -985,9 +985,16 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   3/17` (or `paused 3` before the count is known) and is never updated per frame. Prefetched
   neighbours start on frame 0. xtest plays the four-frame GIF in the floor: every capture must
   be one of its frames, whole, and three must show. **Not yet:** stepping back replays from
-  frame 0 (no checkpoints); frames are composed and drawn again on every pass (no frame cache
-  within the budget); presents are `CopyArea` at the deadline, not `PresentPixmap` with a target
-  MSC.
+  frame 0 (no checkpoints); presents are `CopyArea` at the deadline, not `PresentPixmap`
+  with a target MSC.
+  **Frame cache (2026-12-14).** During the first pass each frame shown is kept on the server
+  (`Display::keep`: a pixmap copied from the presented one); once the pass is counted and every
+  frame is held, the animation plays from them (`present_kept`, one `CopyArea`) and the helper
+  draws nothing. All or nothing within 96 MiB (48 frames of 1024×512; three 4K frames): one too
+  many empties the cache and playback stays on rendering. Any change of look (resize, zoom,
+  view, tiling, fullscreen, another image) empties it; Expose repaints from the frame showing,
+  and a kept frame released while showing is first copied into the window's own pixmap. xtest
+  requires the looping animation to play from the cache (the viewer says so on its timeline).
   **Timing in the gate (2026-12-14), one-sided.** xtest plays four solid frames of 300 ms; the
   probe (`--timing`) requires that no frame is replaced sooner than its delay less 100 ms (the
   capture lag) and that six changes show within the 8 s watch. Load only makes frames later,

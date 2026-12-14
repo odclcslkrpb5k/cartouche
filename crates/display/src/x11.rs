@@ -244,6 +244,25 @@ pub struct Shown {
     drawn: Size,
     /// The size a pre-staged fullscreen change will bring: its frame is already the background.
     awaiting: Option<Size>,
+    /// A kept frame showing in place of `pixmap` (an animation played from the cache):
+    /// Expose repaints from it.
+    showing: Option<u32>,
+}
+
+/// A presented frame kept on the server (an animation's frame cache, docs/plan.md §4.5): shown
+/// again with one `CopyArea`. Give it back with [`Display::release`].
+#[derive(Debug)]
+pub struct Kept {
+    pixmap: u32,
+    size: Size,
+}
+
+impl Kept {
+    /// The bytes it holds on the server (32 bits a pixel).
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        usize::try_from(self.size.pixels()).unwrap_or(usize::MAX).saturating_mul(4)
+    }
 }
 
 impl Shown {
@@ -593,6 +612,7 @@ impl Display {
                 staged: None,
                 drawn: size,
                 awaiting: None,
+                showing: None,
             },
             memory,
         ))
@@ -636,6 +656,7 @@ impl Display {
         self.gc = Some(gc);
         self.conn.flush()?;
         shown.presented = Some(frame);
+        shown.showing = None;
         Ok(())
     }
 
@@ -762,6 +783,7 @@ impl Display {
         shown.segment = segment;
         shown.drawn = size;
         shown.presented = Some(frame);
+        shown.showing = None;
         shown.awaiting = Some(size);
         Ok(())
     }
@@ -803,6 +825,63 @@ impl Display {
         self.conn.shm_create_pixmap(pixmap, shown.window, w16, h16, self.depth, segment, 0)?;
         shown.staged = Some((pixmap, segment, size));
         Ok(memory)
+    }
+
+    /// Keeps a copy of the frame showing, on the server, to show again later.
+    ///
+    /// # Errors
+    /// The connection fails, or nothing has been presented yet.
+    pub fn keep(&mut self, shown: &Shown) -> Result<Kept, DisplayError> {
+        let gc = self.gc.ok_or(DisplayError::BadSetup)?;
+        let size = shown.drawn;
+        let w = u16::try_from(size.width()).map_err(|_e| DisplayError::BadSetup)?;
+        let h = u16::try_from(size.height()).map_err(|_e| DisplayError::BadSetup)?;
+        let pixmap = self.conn.generate_id()?;
+        self.conn.create_pixmap(self.depth, pixmap, shown.window, w, h)?;
+        let from = shown.showing.unwrap_or(shown.pixmap);
+        self.conn.copy_area(from, pixmap, gc, 0, 0, 0, 0, w, h)?;
+        Ok(Kept { pixmap, size })
+    }
+
+    /// Shows a kept frame, whole, in one `CopyArea` (and answers a pending sync request).
+    ///
+    /// # Errors
+    /// [`DisplayError::FrameSize`] if it was kept at another window size; or the connection
+    /// fails.
+    pub fn present_kept(&mut self, shown: &mut Shown, kept: &Kept) -> Result<(), DisplayError> {
+        if kept.size != shown.size {
+            return Err(DisplayError::FrameSize { expected: 0, actual: kept.bytes() });
+        }
+        let gc = self.gc.ok_or(DisplayError::BadSetup)?;
+        let w = u16::try_from(kept.size.width()).unwrap_or(u16::MAX);
+        let h = u16::try_from(kept.size.height()).unwrap_or(u16::MAX);
+        self.conn.copy_area(kept.pixmap, shown.window, gc, 0, 0, 0, 0, w, h)?;
+        self.answer_sync()?;
+        self.conn.flush()?;
+        shown.showing = Some(kept.pixmap);
+        shown.drawn = kept.size;
+        Ok(())
+    }
+
+    /// Gives a kept frame back. If it is showing, it is first copied into the window's own
+    /// pixmap, so a repaint never shows a frame it has left.
+    ///
+    /// # Errors
+    /// The connection fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "typestate: taking the kept frame by value means it is released once"
+    )]
+    pub fn release(&mut self, shown: &mut Shown, kept: Kept) -> Result<(), DisplayError> {
+        if shown.showing == Some(kept.pixmap) {
+            let gc = self.gc.ok_or(DisplayError::BadSetup)?;
+            let w = u16::try_from(kept.size.width()).unwrap_or(u16::MAX);
+            let h = u16::try_from(kept.size.height()).unwrap_or(u16::MAX);
+            self.conn.copy_area(kept.pixmap, shown.pixmap, gc, 0, 0, 0, 0, w, h)?;
+            shown.showing = None;
+        }
+        self.conn.free_pixmap(kept.pixmap)?;
+        Ok(())
     }
 
     /// Stages a frame rendered elsewhere (a prefetch, docs/plan.md §4.5): `server_fd` is the
@@ -859,6 +938,7 @@ impl Display {
         shown.segment = segment;
         shown.drawn = size;
         shown.presented = Some(frame);
+        shown.showing = None;
         Ok(())
     }
 
@@ -1089,7 +1169,8 @@ impl Display {
         let src = |at: u16, off: i32| i16::try_from(i32::from(at).saturating_sub(off)).unwrap_or(0);
         let dst = |at: u16| i16::try_from(at).unwrap_or(i16::MAX);
         let (sx, sy, dx, dy) = (src(e.x, ox), src(e.y, oy), dst(e.x), dst(e.y));
-        self.conn.copy_area(shown.pixmap, shown.window, gc, sx, sy, dx, dy, e.width, e.height)?;
+        let from = shown.showing.unwrap_or(shown.pixmap);
+        self.conn.copy_area(from, shown.window, gc, sx, sy, dx, dy, e.width, e.height)?;
         self.conn.flush()?;
         Ok(())
     }
