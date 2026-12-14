@@ -546,6 +546,21 @@ plants=(
   "probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED"
 )
 
+# Plants that rewrite what another plant matches: with the first in place, the gate's "plants
+# still apply" step skips the second (it would be stranded by the plant, not by a code change).
+# One way only: stale_plant must still strand zoom_never_nearest. A missing entry shows as a
+# FAIL at "plants still apply" in the full run.
+strands=(
+  "misspelled_lint:lint_without_canary"
+  "zoom_never_nearest:stale_plant"
+)
+is_stranded() {
+  local pair
+  for pair in "${strands[@]}"; do
+    [[ "$pair" == "${CARTOUCHE_PLANTED:-}:$1" ]] && return 0
+  done
+  return 1
+}
 applies_only=0
 if [[ "${1:-}" == --applies-only ]]; then
   applies_only=1
@@ -615,6 +630,7 @@ for entry in "${plants[@]}"; do
   reason=${rest#*|}
   if ! is_selected "$name" || ! in_shard "$index"; then continue; fi
   if ((applies_only)) && [[ "$name" == "${CARTOUCHE_PLANTED:-}" ]]; then continue; fi
+  if ((applies_only)) && is_stranded "$name"; then continue; fi
   ran=$((ran + 1))
   log="$work/$name.log"
   sync_copy
