@@ -923,9 +923,9 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   hidden ones only when the file given is hidden), in natural, case-folded order over the raw
   name bytes, ties to the bytes. The folder is listed at the first key that needs it, after the
   first frame; each candidate is sniffed on demand by content (4 KiB, the registry; TGA also by
-  extension). Next and Previous wrap. **Proposed until the owner says otherwise:** the window
-  keeps its size and the next image is fitted in it (no resize per image, goal 2); view and zoom
-  start afresh; tiling stays on if the next image admits it. A file that fails shows the error
+  extension). Next and Previous wrap. **The window keeps its size** (owner, 2026-12-14) and the
+  next image is fitted in it (no resize per image, goal 2). Proposed until the owner says
+  otherwise: view and zoom start afresh; tiling stays on if the next image admits it. A file that fails shows the error
   frame and its reason, and the keys go on past it. Each image gets a new decode helper, and the
   old frame stays until the new one is whole. xtest: Right from the 64×48 fixture skips a text
   file named `.png` and shows the EXIF-6 fixture, turned. Still to come in M5: the background
@@ -997,6 +997,8 @@ Added 2026-12-12 (requirements for later milestones):
 - **Background:** black by default, configurable (§4.9).
 - **Errors:** the logo on the background colour, the message in the title (§4.6).
 - **Animation:** keys only, no on-screen controls.
+- **Moving between images (2026-12-14):** the window keeps its size; the next image is fitted in
+  it (M5b).
 - **Our own JPEG entropy decoder:** not in the MVP. A stretch goal after v1, shipped as a separate
   crate in its own repository, since a fast pure-Rust JPEG decoder is useful beyond Cartouche.
 
