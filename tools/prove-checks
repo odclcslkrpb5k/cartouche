@@ -535,6 +535,20 @@ plant_palette_low_byte() {
   sed -i 's/^    let eight_bit = map.iter().all(|&v| v < 256);$/    let eight_bit = map.iter().all(|\&v| v < 65535);/' crates/format-tiff/src/lib.rs
 }
 
+# Opening off the main thread: the worker starts the image's helper itself, which the kernel
+# kills when the worker ends (its parent-death signal follows the thread): the next redraw fails.
+plant_opening_helper_on_worker() {
+  # shellcheck disable=SC1003 # each trailing backslash continues sed's appended text
+  sed -i -e '/^pub(super) fn open(request: Request, mut decoder: Decoder) -> Option<Opened> {$/a\    if !matches!(decoder, Decoder::Failed) {\' \
+    -e '        decoder = Decoder::spawn(crate::decode::Source::File(request.path.clone()));\' \
+    -e '    }' crates/app/src/view/opening.rs
+}
+
+# A paste leaves tiling on (owner, 2026-12-16: it must take the window out of it).
+plant_paste_keeps_tiling() {
+  sed -i '/^        \/\/ A paste takes the window out of tiling, at its size (owner, 2026-12-16).$/{n;d}' crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -730,6 +744,8 @@ plants=(
   "copy_first_frame_only|tests|a_copy_of_an_animation_is_the_frame_showing"
   "palette_low_bits_first|tests|palette(4|1)-be.tif: "
   "palette_low_byte|tests|palette8(-lzw)?.tif: "
+  "opening_helper_on_worker|display (Xvfb flicker gate)|xtest: FAILED: t after (a paste|Home): title .*can't open: the decoder crashed"
+  "paste_keeps_tiling|display (Xvfb flicker gate)|xtest: FAILED: a paste while tiled: title .*tiled"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

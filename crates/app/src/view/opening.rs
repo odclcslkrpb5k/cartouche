@@ -5,7 +5,7 @@
 
 use super::Decoder;
 use crate::config::{TileMax, Transparency};
-use crate::decode::{FrameInfo, JobParams, Probed, Source};
+use crate::decode::{FrameInfo, JobParams, Probed};
 use cartouche_display::FrameMemory;
 use cartouche_format::{Orientation, PixelLayout, Size};
 use cartouche_pipeline::{Plan, fit};
@@ -44,8 +44,12 @@ pub(super) struct Opened {
 }
 
 /// Opens `request` (on a worker): `None` only if no frame memory could be made.
-pub(super) fn open(request: Request) -> Option<Opened> {
-    let mut decoder = Decoder::spawn(Source::File(request.path.clone()));
+///
+/// `decoder` is started by the caller, on the main thread: the helper dies with the *thread*
+/// that started it (its parent-death signal, `PR_SET_PDEATHSIG`, follows the thread), so one
+/// started here would be killed when this worker ends, and the image could not be drawn again
+/// (owner's test, 2026-12-16: paste, then `t`, said "the decoder crashed").
+pub(super) fn open(request: Request, mut decoder: Decoder) -> Option<Opened> {
     let (image, animated, mut failed) = match decoder.probed() {
         Probed::Image { shown, animated } => (Some(shown), animated, None),
         Probed::Failed(reason) => (None, false, Some(reason)),

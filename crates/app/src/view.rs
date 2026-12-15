@@ -881,6 +881,9 @@ impl Session {
         };
         let path = held.path();
         self.pasted = Some(held);
+        // A paste takes the window out of tiling, at its size (owner, 2026-12-16).
+        self.tiled = false;
+        self.untiled = None;
         // No folder for a pasted image.
         self.files.clear();
         self.nav = None;
@@ -1267,9 +1270,12 @@ impl Session {
         };
         let (tx, rx) = mpsc::channel();
         let job = request.clone();
+        // Started here, on the main thread, and only probed and drawn on the worker: a helper
+        // dies with the thread that started it (opening::open).
+        let decoder = Decoder::spawn(Source::File(request.path.clone()));
         std::thread::spawn(move || {
             // The viewer may have moved on: nothing to tell.
-            if tx.send(opening::open(job)).is_err() {}
+            if tx.send(opening::open(job, decoder)).is_err() {}
         });
         self.opening = Some(Opening { request, since: Instant::now(), said: false, rx });
     }

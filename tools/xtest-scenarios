@@ -560,6 +560,38 @@ else
 fi
 kill "$viewer" 2>/dev/null || true
 wait "$viewer" 2>/dev/null || true
+# Drawn again after opening off the main thread (owner's test, 2026-12-16): an image opened
+# on a worker came with a helper the kernel had killed (it dies with the thread that started
+# it), so the first redraw, here `t`, said "the decoder crashed". Paste into the logo window,
+# then `t` must tile; a second paste must leave tiling (owner). Home past the neighbours drawn
+# ahead, then `t`, likewise. Judged by the title, which says every one.
+# The title as text (xprop escapes anything past ASCII, as the × of a size).
+title_of() { xdotool getwindowname "$1"; }
+expect_title() { # WINDOW WANT(regex) LABEL: within 5 s, the title matches WANT and not "can't"
+  if ! tools/wait-for 5 bash -c "t=\$(xdotool getwindowname $1); [[ \$t =~ $2 && \$t != *\"can't\"* ]]"; then
+    printf "xtest: FAILED: %s: title %s\n" "$3" "$(title_of "$1")"; fail=1
+  fi
+}
+own_clipboard crates/formats/tests/fixtures/png/rgb8.png
+"$app" &
+viewer=$!
+win=$(window_of Cartouche "$viewer")
+xdotool key --window "$win" ctrl+v
+expect_title "$win" "64.+48" "paste"
+xdotool key --window "$win" t
+expect_title "$win" "tiled" "t after a paste"
+xdotool key --window "$win" ctrl+v
+expect_title "$win" "100%\$" "a paste while tiled"
+kill "$viewer" 2>/dev/null || true
+let_go
+"$app" "$out/five/c.png" &
+viewer=$!
+win=$(window_of c.png "$viewer")
+xdotool key --window "$win" Home
+expect_title "$win" "^a\.png" "Home past the neighbours"
+xdotool key --window "$win" t
+expect_title "$win" "tiled" "t after Home"
+kill "$viewer" 2>/dev/null || true
 # Drag and drop (M8c): the probe's fake XDND source drops the PNG fixture's file:// URI on the
 # logo window; it shows whole in the unchanged window, as a paste does.
 for path in "--compositor" ""; do
