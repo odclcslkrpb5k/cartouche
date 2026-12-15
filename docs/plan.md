@@ -1024,6 +1024,10 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   validates the desktop file (desktop-file-utils, now in the image), checks the paths, the
   icon, the binary, that no default changed, and that uninstall removes all three files. The
   README is now the user's: install, keys, configuration, building.
+  **First release (2026-12-14): `7c2be61ad081`**, published by `tools/publish` after the owner
+  tested the local build (fixes from that testing: crops past the image, tiling while
+  maximized, the wheel zooms, no file opens the logo window, the window's icon). Installed
+  from GitHub with `curl | bash` into a throwaway prefix: checksums verified, three files.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager
