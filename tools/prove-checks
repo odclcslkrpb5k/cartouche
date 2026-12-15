@@ -263,7 +263,11 @@ plant_resize_exposes_wrong_colour() {
 
 # M4b: a resize is ignored; the old frame stays at the old size.
 plant_resize_ignored() {
-  sed -i 's/^            UiEvent::Resized(_) => return Ok(Step::Redraw),$/            UiEvent::Resized(_) => return Ok(Step::Nothing),/' crates/app/src/view.rs
+  # Joined to the arm that ignores events: an arm of its own would match that one's body,
+  # which clippy refuses before the flicker gate runs.
+  sed -i -e '/^            UiEvent::Resized(_) => return Ok(Step::Redraw),$/d' \
+    -e 's/^            UiEvent::Press { .. } | UiEvent::Release { .. } => None,$/            UiEvent::Press { .. } | UiEvent::Release { .. } | UiEvent::Resized(_) => None,/' \
+    crates/app/src/view.rs
 }
 
 # M4c: fullscreen asked for without pre-staging its frame: the resize shows the old picture.

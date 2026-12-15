@@ -22,7 +22,10 @@ proptest! {
             // The other is the exact scaled length rounded to the nearest pixel (or 1).
             let (gw, gh) = (u128::from(got.width()), u128::from(got.height()));
             let (w, h) = (u128::from(w), u128::from(h));
-            if got.width() == bw {
+            // The side the image is scaled to is the binding one, w/bw against h/bh: not
+            // whichever touches, since both can (16662x51520 in 2037x6297 has the height bind
+            // and its width round to exactly 2037).
+            if w * u128::from(bh) >= h * u128::from(bw) {
                 let exact2 = 2 * h * gw; // twice the exact height, times w
                 let err = (2 * gh * w).abs_diff(exact2);
                 prop_assert!(gh == 1 || err <= w, "height {gh} for {w}x{h} at width {gw}");
