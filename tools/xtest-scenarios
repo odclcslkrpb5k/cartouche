@@ -493,4 +493,14 @@ for path in "--compositor" ""; do
   fi
 done
 let_go
+# Drag and drop (M8c): the probe's fake XDND source drops the PNG fixture's file:// URI on the
+# logo window; it shows whole in the unchanged window, as a paste does.
+for path in "--compositor" ""; do
+  label=drop${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/error-ref.ppm" --drop "file://$PWD/crates/formats/tests/fixtures/png/rgb8.png" \
+      --then "$out/pasted-ref.ppm" --runs "$runs" -- "$app"; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
 exit "$fail"

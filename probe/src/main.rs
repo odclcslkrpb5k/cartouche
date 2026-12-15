@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM [--ctrl] | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,... [--timing MS,MS,...]] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM [--ctrl] | --resize WxH | --drop URI] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,... [--timing MS,MS,...]] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -13,6 +13,7 @@ mod oracle;
 mod pixel;
 mod requests;
 mod screen;
+mod xdnd;
 
 use std::process::{Command, ExitCode};
 use std::time::Duration;
@@ -66,6 +67,7 @@ struct Args {
     frames: Option<String>,
     timing: Vec<u32>,
     ctrl: bool,
+    drop: Option<String>,
     margin: [u8; 3],
     runs: u32,
     app: Vec<String>,
@@ -86,6 +88,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
         frames: None,
         timing: Vec::new(),
         ctrl: false,
+        drop: None,
         margin: [0, 0, 0],
         runs: 1,
         app: Vec::new(),
@@ -103,6 +106,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
             "--between" => a.between = Some(it.next()?),
             "--frames" => a.frames = Some(it.next()?),
             "--ctrl" => a.ctrl = true,
+            "--drop" => a.drop = Some(it.next()?),
             "--timing" => {
                 let list = it.next()?;
                 a.timing = list.split(',').map(|d| d.parse().ok()).collect::<Option<Vec<u32>>>()?;
@@ -289,6 +293,7 @@ fn main() -> ExitCode {
                 reference,
                 between: between.as_ref(),
                 margin: args.margin,
+                drop: args.drop.as_deref(),
             });
             // An animation's frames (--frames A.ppm,B.ppm,...): each capture must be one of them.
             let frames = match read_frames(args.frames.as_deref().unwrap_or_default()) {
@@ -337,11 +342,12 @@ fn then_step(
             .map_err(|e| format!("cannot read the {what} reference: {e}"))
     };
     let (after, between) = (read(&args.then, "--then")?, read(&args.between, "--between")?);
-    let action = match (args.key, args.resize) {
-        (Some(k), None) => Some(pixel::Action::Key(k, args.ctrl)),
-        (None, Some((w, h))) => Some(pixel::Action::Resize(w, h)),
-        (None, None) => None,
-        (Some(_), Some(_)) => return Err("--key or --resize, not both".into()),
+    let action = match (args.key, args.resize, &args.drop) {
+        (Some(k), None, None) => Some(pixel::Action::Key(k, args.ctrl)),
+        (None, Some((w, h)), None) => Some(pixel::Action::Resize(w, h)),
+        (None, None, Some(_)) => Some(pixel::Action::Drop),
+        (None, None, None) => None,
+        _ => return Err("one of --key, --resize and --drop".into()),
     };
     match (action, after) {
         (Some(action), Some(reference)) => Ok(Some((action, reference, between))),

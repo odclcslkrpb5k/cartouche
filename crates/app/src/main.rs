@@ -3,6 +3,7 @@
 mod args;
 mod config;
 mod decode;
+mod drop;
 mod folder;
 mod helper;
 mod keys;

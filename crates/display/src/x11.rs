@@ -55,6 +55,17 @@ x11rb::atom_manager! {
         CARTOUCHE_SAVE,
         IMAGE_PNG: b"image/png",
         CARTOUCHE_PASTE,
+        XdndAware,
+        XdndEnter,
+        XdndPosition,
+        XdndStatus,
+        XdndLeave,
+        XdndDrop,
+        XdndFinished,
+        XdndSelection,
+        XdndTypeList,
+        XdndActionCopy,
+        TEXT_URI_LIST: b"text/uri-list",
     }
 }
 
@@ -207,7 +218,7 @@ pub struct Extents {
 }
 
 /// What the user asked for through the window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiEvent {
     /// The window manager's close (`WM_DELETE_WINDOW`).
     Close,
@@ -231,6 +242,8 @@ pub enum UiEvent {
     ClipboardLost,
     /// The clipboard manager has taken a copy (after [`Display::hand_over_clipboard`]).
     ClipboardSaved,
+    /// Files dropped on the window (XDND, docs/plan.md §4.8): the source's `text/uri-list`.
+    Dropped(Vec<u8>),
 }
 
 /// A connection, with what the startup batch learnt about the screen.
@@ -265,6 +278,8 @@ pub struct Display {
     last_time: u32,
     /// PNGs being sent by INCR.
     transfers: Vec<Incr>,
+    /// A drag over the window: its source, and whether it offers a URI list (which is taken).
+    drag: Option<(u32, bool)>,
     /// The margin colour as a pixel: the window's background after the first frame.
     margin_pixel: u32,
 }
@@ -427,6 +442,7 @@ impl Display {
             margin_pixel: 0,
             last_time: x11rb::CURRENT_TIME,
             transfers: Vec::new(),
+            drag: None,
         })
     }
 
@@ -516,6 +532,14 @@ impl Display {
             a._NET_WM_PID,
             AtomEnum::CARDINAL,
             &[std::process::id()],
+        )?;
+        // A drop target, XDND version 5 (docs/plan.md §4.8).
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            a.XdndAware,
+            AtomEnum::ATOM,
+            &[5],
         )?;
         // The icon, in the same batch: no round trip on the way to the first frame.
         if !icon.is_empty() {
@@ -1037,8 +1061,72 @@ impl Display {
                 self.next_piece(p.window, p.atom)?;
                 None
             }
+            Event::ClientMessage(c) if c.window == shown.window && c.format == 32 => {
+                self.xdnd(shown, c.type_, c.data.as_data32())?
+            }
             _ => None,
         })
+    }
+
+    /// One XDND message from a drag source (protocol version 5): Enter notes the source and
+    /// whether it offers `text/uri-list`; Position is answered with a status that accepts a copy
+    /// of a URI list; Drop fetches the list and says it is finished. Anything else is not ours.
+    fn xdnd(
+        &mut self,
+        shown: &Shown,
+        kind: u32,
+        data: [u32; 5],
+    ) -> Result<Option<UiEvent>, DisplayError> {
+        let a = self.atoms;
+        let [source, flags, third, fourth, fifth] = data;
+        let tell =
+            |display: &mut Self, to: u32, kind: u32, body: [u32; 5]| -> Result<(), DisplayError> {
+                let message = ClientMessageEvent::new(32, to, kind, body);
+                display.conn.send_event(false, to, EventMask::NO_EVENT, message)?;
+                display.conn.flush()?;
+                Ok(())
+            };
+        if kind == a.XdndEnter {
+            // More than three types: the full list is the source's XdndTypeList.
+            let types: Vec<u32> = if flags & 1 == 1 {
+                let reply = self
+                    .conn
+                    .get_property(false, source, a.XdndTypeList, AtomEnum::ATOM, 0, 256)?
+                    .reply()?;
+                reply.value32().into_iter().flatten().collect()
+            } else {
+                vec![third, fourth, fifth]
+            };
+            self.drag = Some((source, types.contains(&a.TEXT_URI_LIST)));
+        } else if kind == a.XdndPosition {
+            let accept = self.drag.is_some_and(|(s, ok)| s == source && ok);
+            let action = if accept { a.XdndActionCopy } else { x11rb::NONE };
+            tell(self, source, a.XdndStatus, [shown.window, u32::from(accept), 0, 0, action])?;
+        } else if kind == a.XdndLeave {
+            self.drag = None;
+        } else if kind == a.XdndDrop {
+            let accept = self.drag.take().is_some_and(|(s, ok)| s == source && ok);
+            // A drop's time is its third word; the list is small, but data from outside all
+            // the same (1 MiB, 5 s).
+            let list = if accept {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                self.fetch_selection(
+                    shown.window,
+                    a.XdndSelection,
+                    third,
+                    "text/uri-list",
+                    deadline,
+                    1 << 20,
+                )?
+            } else {
+                None
+            };
+            let done = list.is_some();
+            let action = if done { a.XdndActionCopy } else { x11rb::NONE };
+            tell(self, source, a.XdndFinished, [shown.window, u32::from(done), action, 0, 0])?;
+            return Ok(list.map(UiEvent::Dropped));
+        }
+        Ok(None)
     }
 
     /// The next INCR piece, if `window`'s `property` is a transfer the requestor has just taken
@@ -1157,7 +1245,7 @@ impl Display {
 
     fn targets_for(&mut self, window: u32, deadline: Instant) -> Result<Vec<String>, DisplayError> {
         let a = self.atoms;
-        if !self.convert(window, a.TARGETS, deadline)? {
+        if !self.convert(window, a.CLIPBOARD, self.last_time, a.TARGETS, deadline)? {
             return Ok(Vec::new());
         }
         let reply = self
@@ -1179,9 +1267,24 @@ impl Display {
         deadline: Instant,
         max: usize,
     ) -> Result<Option<Vec<u8>>, DisplayError> {
+        let (clipboard, time) = (self.atoms.CLIPBOARD, self.last_time);
+        self.fetch_selection(window, clipboard, time, target, deadline, max)
+    }
+
+    /// `selection`'s contents as `target`, into `window`, whole or by INCR, at most `max` bytes,
+    /// by `deadline` (the clipboard's paste, and a drop's `XdndSelection`).
+    fn fetch_selection(
+        &mut self,
+        window: u32,
+        selection: u32,
+        time: u32,
+        target: &str,
+        deadline: Instant,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, DisplayError> {
         let a = self.atoms;
         let wanted = self.conn.intern_atom(false, target.as_bytes())?.reply()?.atom;
-        if !self.convert(window, wanted, deadline)? {
+        if !self.convert(window, selection, time, wanted, deadline)? {
             return Ok(None);
         }
         // In 32-bit units: one more than `max` allows, so an over-long answer shows.
@@ -1219,24 +1322,20 @@ impl Display {
         }
     }
 
-    /// Asks the clipboard's owner for `target` into `window`'s paste property; whether it was
+    /// Asks `selection`'s owner for `target` into `window`'s paste property; whether it was
     /// given by `deadline`.
     fn convert(
         &mut self,
         window: u32,
+        selection: u32,
+        time: u32,
         target: u32,
         deadline: Instant,
     ) -> Result<bool, DisplayError> {
         let a = self.atoms;
-        self.conn.convert_selection(
-            window,
-            a.CLIPBOARD,
-            target,
-            a.CARTOUCHE_PASTE,
-            self.last_time,
-        )?;
+        self.conn.convert_selection(window, selection, target, a.CARTOUCHE_PASTE, time)?;
         self.conn.flush()?;
-        let answer = |e: &Event| matches!(e, Event::SelectionNotify(n) if n.requestor == window && n.selection == a.CLIPBOARD);
+        let answer = |e: &Event| matches!(e, Event::SelectionNotify(n) if n.requestor == window && n.selection == selection);
         Ok(match self.await_event(deadline, answer)? {
             Some(Event::SelectionNotify(n)) => n.property != x11rb::NONE,
             _ => false,

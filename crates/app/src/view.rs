@@ -720,9 +720,9 @@ impl Session {
     }
 
     /// Button 1 down, dragged, up: panning a zoomed image.
-    fn drag_event(&mut self, event: UiEvent, window: Size) -> Step {
+    fn drag_event(&mut self, event: &UiEvent, window: Size) -> Step {
         let displayed = self.image.map(|i| self.view.display_size(i));
-        match event {
+        match *event {
             UiEvent::Press { x, y, .. } => {
                 self.drag = self.zoom.map(|z| ((x, y), z));
                 Step::Nothing
@@ -744,7 +744,8 @@ impl Session {
             | UiEvent::Resized(_)
             | UiEvent::ClipboardRequest(_)
             | UiEvent::ClipboardLost
-            | UiEvent::ClipboardSaved => Step::Nothing,
+            | UiEvent::ClipboardSaved
+            | UiEvent::Dropped(_) => Step::Nothing,
         }
     }
 
@@ -826,6 +827,40 @@ impl Session {
         self.sniffing = None;
         self.title_name = Some("<clipboard>".to_owned());
         self.open(display, shown, decoder, &path)
+    }
+
+    /// Files dropped on the window (docs/plan.md §4.8): the first local one opens, through the
+    /// usual path (the old image stays until the new one is whole), and Left/Right go through
+    /// its folder, or through the files dropped if several. A drop of nothing local leaves the
+    /// image, and the title says why.
+    fn dropped(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+        list: &[u8],
+    ) -> Result<Step, ViewError> {
+        let (paths, refused) = crate::drop::local_paths(list);
+        let Some(first) = paths.first().cloned() else {
+            let why =
+                if refused { "only local files can be opened" } else { "nothing was dropped" };
+            self.skipped.set(why.to_owned());
+            let caption = match self.image {
+                Some(image) => {
+                    let drawn = self.job(display.layout(), shown.size(), false).1;
+                    self.caption(self.view.display_size(image), drawn)
+                }
+                None => title::for_error(&self.name, why),
+            };
+            display.retitle(shown, &caption)?;
+            return Ok(Step::Nothing);
+        };
+        self.files = paths;
+        self.nav = None;
+        self.pasted = None;
+        self.title_name = None;
+        self.start_sniff();
+        self.open(display, shown, decoder, &first)
     }
 
     /// Answers a request for the clipboard: the formats offered, or the PNG (waiting for the
@@ -981,6 +1016,7 @@ impl Session {
                 return Ok(Step::Nothing);
             }
             UiEvent::ClipboardSaved => return Ok(Step::Nothing),
+            UiEvent::Dropped(list) => return self.dropped(display, shown, decoder, &list),
             UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
             UiEvent::DoubleClick => Some(Action::ToggleFullscreen),
             UiEvent::Resized(_) => return Ok(Step::Redraw),
@@ -993,7 +1029,7 @@ impl Session {
             UiEvent::Press { button: 1, .. }
             | UiEvent::Drag { .. }
             | UiEvent::Release { button: 1 } => {
-                return Ok(self.drag_event(event, window));
+                return Ok(self.drag_event(&event, window));
             }
             UiEvent::Press { .. } | UiEvent::Release { .. } => None,
         };

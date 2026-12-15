@@ -62,7 +62,8 @@ cartouche --from-clipboard     # the image on the clipboard
 | `.`, `,` | step an animation forwards or backwards |
 | `q`, `w`, Ctrl+Q, Ctrl+W | close |
 
-The title shows the name, the size, the zoom, `3/12` within the folder, and `paused 3/17` for a
+Drop a file on the window to open it (Left and Right then step through its folder). The title
+shows the name, the size, the zoom, `3/12` within the folder, and `paused 3/17` for a
 paused animation. Nothing is ever drawn over the image.
 
 Formats: JPEG, PNG and APNG, GIF, WebP (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI,

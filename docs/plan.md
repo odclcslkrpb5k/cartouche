@@ -1061,6 +1061,16 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   shows the PNG fixture whole in the unchanged window; `--from-clipboard` opens on it and, with
   the clipboard empty, on the logo; the copy test's 6.8 MB PNG pastes by INCR. The probe's
   `--ctrl` holds Ctrl for a key.
+  **M8c (2026-12-15): drag and drop in.** The window is `XdndAware` (version 5). Enter notes
+  the source and whether it offers `text/uri-list` (its `XdndTypeList` when it offers more than
+  three types); Position is answered with a Status accepting a copy of a URI list; Drop fetches
+  the list from `XdndSelection` (whole or by INCR, within 5 s and 1 MiB) and answers Finished.
+  The URIs are percent-decoded to bytes (never assumed UTF-8); `file:///` and
+  `file://localhost/` are taken, anything else refused in the title. The first local file opens
+  through the usual path, Left/Right then going through its folder, or through the files
+  dropped if several. xtest: the probe's fake XDND source (`--drop URI`, on a connection and
+  thread of its own while the watch captures) drops the PNG fixture on the logo window, which
+  shows it whole. `UiEvent` is no longer `Copy` (a drop carries its list).
 - **Stretch, after v1:** our own pure-Rust JPEG entropy decoder in its own repository (§11).
 
 ## 11. Decisions from the owner

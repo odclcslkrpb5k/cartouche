@@ -489,6 +489,16 @@ plant_incr_paste_drops() {
   sed -i 's/^            data.extend_from_slice(\&part.value);$/            data.extend_from_slice(part.value.get(1..).unwrap_or_default());/' crates/display/src/x11.rs
 }
 
+# M8c: the window never accepts a drop.
+plant_drop_never_accepted() {
+  sed -i 's/^            let accept = self.drag.is_some_and(|(s, ok)| s == source \&\& ok);$/            let accept = self.drag.is_some_and(|(s, ok)| s == source \&\& !ok);/' crates/display/src/x11.rs
+}
+
+# M8c: a dropped URI's %XX escapes are kept as they are.
+plant_drop_not_decoded() {
+  sed -i "s/^        if b == b'%' {\$/        if b == b'%' \&\& out.len() > usize::MAX - 1 {/" crates/app/src/drop.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -676,6 +686,8 @@ plants=(
   "paste_finds_nothing|display (Xvfb flicker gate)|xtest: FAILED pixel: paste"
   "from_clipboard_refuses|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): from-clipboard"
   "incr_paste_drops|display (Xvfb flicker gate)|xtest: FAILED pixel: from-clipboard-incr"
+  "drop_never_accepted|display (Xvfb flicker gate)|xtest: FAILED pixel: drop"
+  "drop_not_decoded|tests|local_files_are_decoded_to_bytes_and_the_rest_refused"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

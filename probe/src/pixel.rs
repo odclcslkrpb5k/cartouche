@@ -153,6 +153,8 @@ pub struct Then<'a> {
     pub between: Option<&'a Rgb>,
     /// The window's background colour, which exposed areas show during a resize.
     pub margin: [u8; 3],
+    /// The URI [`Action::Drop`] drops.
+    pub drop: Option<&'a str>,
 }
 
 /// Whether `img` is `picture` with some pixels replaced by `margin` (and nothing else).
@@ -167,6 +169,8 @@ pub enum Action {
     /// Presses the key with this keysym.
     /// With Ctrl held, if the second is true.
     Key(u32, bool),
+    /// Drops [`Then::drop`]'s URI on the window (XDND, from a thread of its own).
+    Drop,
     /// Asks for this client size (through the window manager, as a user's resize would).
     Resize(u16, u16),
 }
@@ -335,6 +339,14 @@ pub fn watch(
                 Some(t) if !pressed && reached_at.is_some() => {
                     match t.action {
                         Action::Key(keysym, ctrl) => press(&conn, root, client, keysym, ctrl)?,
+                        Action::Drop => {
+                            let uri = t.drop.unwrap_or_default().to_owned();
+                            // Its own connection and thread: the watch goes on capturing. A drop
+                            // that fails shows as the new image never shown.
+                            std::thread::spawn(move || {
+                                crate::xdnd::drop(client, &uri, Duration::from_secs(10))
+                            });
+                        }
                         Action::Resize(w, h) => {
                             let size =
                                 ConfigureWindowAux::new().width(u32::from(w)).height(u32::from(h));
