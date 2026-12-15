@@ -1000,10 +1000,21 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   flicker gate steps it (2026-12-15): the four-colour animation plays until its frames come
   from the cache, then Space, `.` and `,`; each step must show the frame the viewer names, and
   the title `paused n/4`, and `,` must land on the frame before.
-  **Tiling while maximized, gated (2026-12-15):** maximized by the window manager (the probe's
-  `maximize`, as the maximize button asks), `t` must tile in place: the image repeated from
-  the corner, the window still maximized and its size untouched (Xvfb's xfwm4 honours the
-  request to shrink that the owner's refused, so the size, not the tiles, shows the bug).
+  **Tiling while maximized, tested (2026-12-15):** the size tiling asks for is a pure
+  function (`tiled_size`: doubled within the client area, never smaller, none when the window
+  manager owns the size), unit-tested for a maximized window, one maximized on one axis that
+  could still grow, and the rest. A flicker-gate scenario that maximized the window through
+  xfwm4 was dropped: under Xvfb xfwm4 ignored the request in about one run in three (window
+  managed, focused, its active window stale), and a check that fails one run in three is worse
+  than none.
+  **Opening off the main thread (2026-12-15).** An image not drawn ahead (a jump past the
+  neighbours, a drop, a paste) is opened on a worker through its own decode helper, which
+  draws its first frame at the window's size and is kept for zoom and resize; the old frame
+  stays and the window keeps answering meanwhile. The main loop looks for it at each event and
+  every 10 ms while it is under way, and presents it whole (`stage_ready`). A newer navigation
+  replaces it; one drawn for another window size is opened again at this one; after 200 ms the
+  title says what is opening. xtest: Home from the middle of five files shows the first, whole,
+  and the viewer says it was not prefetched.
   **The gate under load (2026-12-15).** The clipboard scenarios failed now and then while other
   sessions loaded the host. Reproduced with busy loops in the container, and explained by the
   probe naming the viewer's exit status and the viewer saying on its timeline what closed it: a

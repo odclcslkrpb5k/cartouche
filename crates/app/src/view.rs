@@ -49,6 +49,7 @@ impl From<DisplayError> for ViewError {
     }
 }
 
+mod opening;
 mod playback;
 mod prefetch;
 
@@ -165,6 +166,20 @@ impl Decoder {
 /// just opened was drawn ahead: xtest requires it, so a prefetch that is never used fails.
 fn report_navigation(prefetched: bool) {
     report_timeline(&format!("navigated prefetched={prefetched}"));
+}
+
+/// The window size turning tiling on asks for (docs/plan.md §4.5): the window doubled within
+/// the client area `area`, never smaller than it is; `None` to tile in place, when the window
+/// manager owns the size (`managed`: maximized or fullscreen, where it refuses another; owner's
+/// test, M7) or doubling gives nothing.
+fn tiled_size(window: Size, area: Size, managed: bool) -> Option<Size> {
+    if managed {
+        return None;
+    }
+    let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);
+    let doubled =
+        Size::new(grow(window.width(), area.width()), grow(window.height(), area.height()))?;
+    (doubled != window).then_some(doubled)
 }
 
 /// The window manager's close, said on the timeline (what closed a window, when the flicker gate
@@ -393,6 +408,7 @@ pub(crate) fn show(
         keeping: true,
         kept_said: false,
         prefetch: prefetch::Prefetch::new(prefetch::render_ahead),
+        opening: None,
     };
     session.run(&mut display, &mut shown, &mut decoder)
 }
@@ -439,6 +455,8 @@ struct Session {
     skipped: Skipped,
     /// The neighbours drawn ahead.
     prefetch: prefetch::Prefetch,
+    /// An image being opened on a worker (not drawn ahead), until it comes.
+    opening: Option<Opening>,
     /// The animation being played, if the image is one.
     playback: Option<playback::Playback>,
     /// The animation's next frame, waiting for its deadline. Dropped before anything else is
@@ -489,6 +507,15 @@ fn encode_copy(path: std::path::PathBuf, view: Orientation) -> Result<Vec<u8>, S
     crate::decode::encode_png(&mut loaded, view)
 }
 
+/// An image being opened on a worker: what was asked, since when, whether the title has said
+/// so, and the answer to come.
+struct Opening {
+    request: opening::Request,
+    since: Instant,
+    said: bool,
+    rx: mpsc::Receiver<Option<opening::Opened>>,
+}
+
 /// A one-time note for the title.
 #[derive(Default)]
 struct Skipped(std::cell::Cell<Option<String>>);
@@ -530,6 +557,7 @@ impl Session {
         let mut last_event = Instant::now();
         loop {
             self.poll_sniff(display, shown)?;
+            self.poll_opening(display, shown, decoder)?;
             // An animation's next frame is drawn as soon as the last is shown, and presented at
             // its deadline: every frame whole, on time (docs/plan.md §5).
             if self.ahead.is_none() {
@@ -542,7 +570,12 @@ impl Session {
                 .and(self.playback.as_ref())
                 .and_then(playback::Playback::next_due);
             let sharpen = soft.then(|| (last_event + SHARPEN_AFTER).saturating_duration_since(now));
-            let poll = self.sniffing.is_some().then_some(SNIFF_POLL);
+            // An image being opened is looked for every 10 ms (its worker cannot wake the loop).
+            let poll = match (&self.opening, &self.sniffing) {
+                (Some(_), _) => Some(std::time::Duration::from_millis(10)),
+                (None, Some(_)) => Some(SNIFF_POLL),
+                (None, None) => None,
+            };
             let frame_wait = due.map(|d| d.saturating_duration_since(now));
             let wait = [sharpen, poll, frame_wait].into_iter().flatten().min();
             let event = match wait {
@@ -1151,23 +1184,18 @@ impl Session {
         decoder: &mut Decoder,
         path: &std::path::Path,
     ) -> Result<Step, ViewError> {
-        self.name = self
+        let name = self
             .title_name
             .take()
             .unwrap_or_else(|| title::display_name(path.file_name().unwrap_or(path.as_os_str())));
-        self.path = Some(path.to_path_buf());
-        self.view = Orientation::Identity;
-        self.zoom = None;
-        self.drag = None;
-        // A new image: any animation before it stops, its frames kept and ahead dropped.
-        self.playback = None;
-        self.forget_frames(display, shown)?;
         // Drawn ahead for this window (and not tiled, which the neighbours never are): shown
         // at once; the image then gets its own decoder for zoom, resize and the like.
         let window = shown.size();
         if !self.tiled
             && let Some(ready) = self.prefetch.take(path, window)
         {
+            self.opening = None;
+            self.become_image(display, shown, path, name)?;
             self.image = Some(ready.image);
             self.playback = ready.first.map(|f| playback::Playback::new(f, Instant::now()));
             self.note = ready.note;
@@ -1183,45 +1211,120 @@ impl Session {
             report_navigation(true);
             return Ok(Step::Nothing);
         }
-        report_navigation(false);
-        let mut next = Decoder::spawn(Source::File(path.to_path_buf()));
-        let probed = next.probed();
-        let animated = matches!(probed, Probed::Image { animated: true, .. });
-        let mut failure = match probed {
-            Probed::Image { shown: size, .. } => {
-                self.image = Some(size);
-                None
+        // Not drawn ahead: opened on a worker, the old frame staying meanwhile (plan §4.7).
+        self.start_opening(display, path.to_path_buf(), name, window);
+        Ok(Step::Nothing)
+    }
+
+    /// The session takes `path` as the image shown, named `name`: view, zoom and any animation
+    /// start afresh, and the old image's kept frames go.
+    fn become_image(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        path: &std::path::Path,
+        name: String,
+    ) -> Result<(), ViewError> {
+        self.name = name;
+        self.path = Some(path.to_path_buf());
+        self.view = Orientation::Identity;
+        self.zoom = None;
+        self.drag = None;
+        self.playback = None;
+        self.forget_frames(display, shown)
+    }
+
+    /// Opens `path` on a worker at `window` (replacing any opening still under way, whose worker
+    /// finishes and is discarded).
+    fn start_opening(
+        &mut self,
+        display: &Display,
+        path: std::path::PathBuf,
+        name: String,
+        window: Size,
+    ) {
+        let request = opening::Request {
+            path,
+            name,
+            window,
+            layout: display.layout(),
+            margin: self.config.background,
+            transparency: self.config.transparency.clone(),
+            tiled: self.tiled,
+            tile_max: self.config.tile_max,
+        };
+        let (tx, rx) = mpsc::channel();
+        let job = request.clone();
+        std::thread::spawn(move || {
+            // The viewer may have moved on: nothing to tell.
+            if tx.send(opening::open(job)).is_err() {}
+        });
+        self.opening = Some(Opening { request, since: Instant::now(), said: false, rx });
+    }
+
+    /// Takes an opened image if it has come: shown whole, at once, with its decoder kept. One
+    /// opened for another window size is opened again at this one. A slow opening is said in
+    /// the title after `SAY_OPENING`.
+    fn poll_opening(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+    ) -> Result<(), ViewError> {
+        const SAY_OPENING: std::time::Duration = std::time::Duration::from_millis(200);
+        let Some(pending) = &mut self.opening else { return Ok(()) };
+        let opened = match pending.rx.try_recv() {
+            Ok(Some(opened)) => opened,
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                self.opening = None;
+                return Ok(());
             }
-            Probed::Failed(reason) => {
-                self.image = None;
-                Some(reason)
+            Err(mpsc::TryRecvError::Empty) => {
+                if !pending.said && pending.since.elapsed() >= SAY_OPENING {
+                    pending.said = true;
+                    let what = format!("opening {}", pending.request.name);
+                    let caption = match self.image {
+                        Some(image) => {
+                            let drawn = self.job(display.layout(), shown.size(), false).1;
+                            format!(
+                                "{} — {what}",
+                                self.caption(self.view.display_size(image), drawn)
+                            )
+                        }
+                        None => title::for_error(&self.name, &what),
+                    };
+                    display.retitle(shown, &caption)?;
+                }
+                return Ok(());
             }
         };
-        if self.image.is_some_and(|i| !self.config.tile_max.admits(i)) {
-            self.tiled = false;
+        self.opening = None;
+        let window = shown.size();
+        let request = opened.request.clone();
+        if request.window != window {
+            self.start_opening(display, request.path, request.name, window);
+            return Ok(());
         }
-        let (mut params, drawn) = self.job(display.layout(), shown.size(), false);
-        params.frame = animated.then_some(0);
-        let frame = display.stage(shown)?;
-        let (frame, outcome) = next.render(params, frame)?;
-        self.note = outcome.note;
-        self.playback = outcome.frame.map(|f| playback::Playback::new(f, Instant::now()));
-        if failure.is_none() {
-            failure = outcome.failed;
-        }
-        let caption = match (failure, self.image) {
-            (None, Some(image)) => self.caption(self.view.display_size(image), drawn),
-            (Some(reason), _) => {
-                self.image = None;
-                title::for_error(&self.name, &reason)
+        report_navigation(false);
+        self.become_image(display, shown, &request.path, request.name.clone())?;
+        self.image = opened.image;
+        self.tiled = opened.tiled;
+        self.note = opened.note;
+        self.playback = opened.first.map(|f| playback::Playback::new(f, Instant::now()));
+        let caption = match (&opened.failed, self.image) {
+            (None, Some(image)) => {
+                let drawn = self.job(display.layout(), window, false).1;
+                self.caption(self.view.display_size(image), drawn)
             }
+            (Some(reason), _) => title::for_error(&self.name, reason),
             (None, None) => title::for_error(&self.name, "nothing to show"),
         };
+        display.stage_ready(shown, window, opened.server_fd)?;
         display.retitle(shown, &caption)?;
-        display.present(shown, frame)?;
-        *decoder = next;
+        display.present(shown, opened.frame)?;
+        *decoder = opened.decoder;
         self.prefetch_neighbours(display, shown);
-        Ok(Step::Nothing)
+        Ok(())
     }
 
     /// Starts drawing the next and previous images ahead, fitted to the window as it is.
@@ -1307,17 +1410,10 @@ impl Session {
         }
         self.zoom = None;
         self.tiled = true;
-        // Doubled within the client area, and never smaller than the window is now.
-        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);
-        let doubled = Size::new(
-            grow(window.width(), self.area.width()),
-            grow(window.height(), self.area.height()),
-        )
-        .unwrap_or(window);
-        if managed || doubled == window {
+        let Some(doubled) = tiled_size(window, self.area, managed) else {
             self.untiled = None;
             return Ok(Step::Redraw);
-        }
+        };
         if self.restage(display, shown, decoder, doubled, None)? {
             self.untiled = Some(window);
         } else {
@@ -1495,6 +1591,33 @@ mod tests {
 
     fn is_background(frame: &mut FrameMemory) -> bool {
         frame.bytes_mut().as_chunks::<4>().0.iter().all(|px| *px == [3, 2, 1, 0xff])
+    }
+
+    #[test]
+    fn tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone() {
+        let s = |w, h| Size::new(w, h).unwrap();
+        let area = s(1910, 1046);
+        assert_eq!(super::tiled_size(s(128, 128), area, false), Some(s(256, 256)));
+        assert_eq!(
+            super::tiled_size(s(1200, 300), area, false),
+            Some(s(1910, 600)),
+            "within the area"
+        );
+        // Maximized: wider than the client area (no side borders), and the window manager's.
+        assert_eq!(super::tiled_size(s(1920, 1050), area, true), None, "managed: in place");
+        // Maximized on one axis only: doubling could grow it, and still the size is the window
+        // manager's.
+        assert_eq!(
+            super::tiled_size(s(1200, 300), area, true),
+            None,
+            "managed though it could grow"
+        );
+        assert_eq!(super::tiled_size(s(1920, 1050), area, false), None, "never smaller");
+        assert_eq!(
+            super::tiled_size(s(1920, 500), area, false),
+            Some(s(1920, 1000)),
+            "one axis grows"
+        );
     }
 
     #[test]

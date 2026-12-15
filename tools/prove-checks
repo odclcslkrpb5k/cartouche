@@ -293,7 +293,7 @@ plant_actual_size_key_missing() {
 
 # M4e: the window grows by a pixel, not doubled: t shows no 2x2 grid.
 plant_tile_window_not_doubled() {
-  sed -i 's/^        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);$/        let grow = |now: u32, room: u32| now.saturating_add(1).min(room).max(now);/' crates/app/src/view.rs
+  sed -i 's/^    let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);$/    let grow = |now: u32, room: u32| now.saturating_add(1).min(room).max(now);/' crates/app/src/view.rs
 }
 
 # M4e: tile_max admits an image of its own size.
@@ -504,11 +504,15 @@ plant_step_shows_next_kept() {
   sed -i 's/^        let index = count.map_or(n, |c| n.checked_rem(c).unwrap_or(0));$/        let index = count.map_or(n, |c| n.saturating_add(1).checked_rem(c).unwrap_or(0));/' crates/app/src/view.rs
 }
 
-# M7: both guards of tiling a maximized window gone (the maximized state ignored, and the
-# window allowed to shrink): the request the window manager refuses, as before the fix.
+# M7: tiling ignores a size the window manager owns (maximized): it asks for one it refuses.
 plant_tile_ignores_maximized() {
-  sed -i 's/^        let managed = self.restore.is_some() || display.size_is_managed(shown)?;$/        let managed = self.restore.is_some() || (display.size_is_managed(shown)? \&\& self.tiled);/' crates/app/src/view.rs
-  sed -i 's/^        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);$/        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room);/' crates/app/src/view.rs
+  sed -i 's/^    if managed {$/    if managed \&\& window.width() == 0 {/' crates/app/src/view.rs
+}
+
+# Opening off the main thread: a result for this window size taken as stale, so it is opened
+# again forever and never shown.
+plant_opening_never_shown() {
+  sed -i 's/^        if request.window != window {$/        if request.window == window {/' crates/app/src/view.rs
 }
 
 # --- fuzzing ------------------------------------------------------------------------------
@@ -659,7 +663,7 @@ plants=(
   "zoom_decodes_window_size|tests|a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution"
   "zoom_never_nearest|tests|four_hundred_percent_is_blocks_of_one_source_pixel_each"
   "actual_size_key_missing|tests|keys::tests"
-  "tile_window_not_doubled|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
+  "tile_window_not_doubled|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone"
   "tile_max_inclusive|tests|tile_max_is_two_sides_and_admits_only_smaller_images"
   "pyramid_never_used|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level"
   "pyramid_on_first_frame|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level"
@@ -701,7 +705,8 @@ plants=(
   "drop_never_accepted|display (Xvfb flicker gate)|xtest: FAILED pixel: drop"
   "drop_not_decoded|tests|local_files_are_decoded_to_bytes_and_the_rest_refused"
   "step_shows_next_kept|display (Xvfb flicker gate)|xtest: FAILED: animation step"
-  "tile_ignores_maximized|display (Xvfb flicker gate)|xtest: FAILED: t on a maximized window (changed its size|did not tile it)"
+  "tile_ignores_maximized|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone"
+  "opening_never_shown|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
@@ -731,7 +736,6 @@ plants=(
 strands=(
   "misspelled_lint:lint_without_canary"
   "zoom_never_nearest:stale_plant"
-  "tile_ignores_maximized:tile_window_not_doubled"
 )
 is_stranded() {
   local pair

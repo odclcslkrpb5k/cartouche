@@ -191,13 +191,6 @@ fn screen_mode(args: &[String]) -> ExitCode {
 fn other_mode(raw: &[String]) -> Option<ExitCode> {
     match raw.split_first().map(|(m, r)| (m.as_str(), r)) {
         Some(("screen", rest)) => Some(screen_mode(rest)),
-        Some(("maximize", [window])) => Some(match maximize(window) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                report(&format!("maximize: {e}"));
-                ExitCode::from(1)
-            }
-        }),
         Some(("manager", [out])) => {
             Some(match manager::run(std::path::Path::new(out), Duration::from_secs(20)) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -209,37 +202,6 @@ fn other_mode(raw: &[String]) -> Option<ExitCode> {
         }
         _ => None,
     }
-}
-
-/// Asks the window manager to maximize `window` (a decimal or 0x id), as its maximize button
-/// does: `_NET_WM_STATE` add, both axes (EWMH; this xdotool predates `windowstate`).
-fn maximize(window: &str) -> Result<(), String> {
-    use x11rb::protocol::xproto::{ClientMessageEvent, EventMask};
-    let id = match window.strip_prefix("0x") {
-        Some(hex) => u32::from_str_radix(hex, 16),
-        None => window.parse(),
-    }
-    .map_err(|e| e.to_string())?;
-    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
-    let root = conn.setup().roots.get(screen).ok_or("no screen")?.root;
-    let atom = |name: &str| -> Result<u32, String> {
-        Ok(conn
-            .intern_atom(false, name.as_bytes())
-            .map_err(|e| e.to_string())?
-            .reply()
-            .map_err(|e| e.to_string())?
-            .atom)
-    };
-    let (state, vert, horz) = (
-        atom("_NET_WM_STATE")?,
-        atom("_NET_WM_STATE_MAXIMIZED_VERT")?,
-        atom("_NET_WM_STATE_MAXIMIZED_HORZ")?,
-    );
-    // 1: add; source 1: a normal application.
-    let message = ClientMessageEvent::new(32, id, state, [1, vert, horz, 1, 0]);
-    let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
-    conn.send_event(false, root, mask, message).map_err(|e| e.to_string())?;
-    conn.flush().map_err(|e| e.to_string())
 }
 
 /// What every capture is held to: an animation's frames, a decoded image's close reference, or
