@@ -276,7 +276,7 @@ pub(crate) fn show(
     let mut display = Display::connect()?;
     timeline.mark("conn");
     // The window is prepared while the helper probes: neither needs the other (M2 review).
-    let pending = display.prepare(&name)?;
+    let pending = display.prepare(&name, &crate::logo::window_icon())?;
     timeline.extents = pending.extents_source().as_str();
     let probed = decoder.probed();
     timeline.mark("probed");

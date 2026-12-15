@@ -454,6 +454,11 @@ plant_nothing_exits() {
   sed -i 's/^        Ok(args::Command::Nothing) => run(decode::Source::Nothing, Vec::new()),$/        Ok(args::Command::Nothing) => output::err("nothing to show").map(|()| ExitCode::from(2)),/' crates/app/src/main.rs
 }
 
+# M7: the window is created without its icon.
+plant_window_icon_missing() {
+  sed -i 's/^        if !icon.is_empty() {$/        if icon.is_empty() {/' crates/display/src/x11.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -634,6 +639,7 @@ plants=(
   "desktop_mime_missing|tests|the_desktop_file_lists_exactly_the_registered_mime_types"
   "install_exec_bare|install (into a throwaway prefix, and out)|does not name the installed binary by its full path"
   "nothing_exits|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): nothing"
+  "window_icon_missing|display (Xvfb flicker gate)|xtest: FAILED: the window has no icon"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

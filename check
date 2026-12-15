@@ -33,7 +33,7 @@ step() {
 text_files() {
   local info path
   while IFS=$'\t' read -r -d '' info path; do
-    if [[ "$info" == "i/-text"* && "$path" =~ \.(png|apng|jpe?g|pam|pnm|ppm|pgm|pbm|gif|webp|tiff?|bmp|ico|cur|tga|qoi|svgz|rgba)$ ]]; then
+    if [[ "$info" == "i/-text"* && "$path" =~ \.(png|apng|jpe?g|pam|pnm|ppm|pgm|pbm|gif|webp|tiff?|bmp|ico|cur|tga|qoi|svgz|rgba|argb)$ ]]; then
       continue
     fi
     printf '%s\0' "$path"

@@ -5,6 +5,9 @@
 #   crates/app/assets/logo-N.rgba                 the error-state image, compiled in: raw RGBA,
 #                                                 straight alpha, N x N (plan §4.6: no SVG
 #                                                 renderer and no font on the error path)
+#   crates/app/assets/window-icon.argb             the window's _NET_WM_ICON, compiled in: for
+#                                                 16, 32, 48 and 64 pixels, width, height, then
+#                                                 ARGB pixels, each a little-endian u32
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -25,4 +28,15 @@ from PIL import Image
 sys.stdout.buffer.write(Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGBA").tobytes())
 ' >"crates/app/assets/logo-$n.rgba"
 done
-printf 'gen-logo: icons under assets/icons, error-state rasters under crates/app/assets\n'
+for n in 16 32 48 64; do
+  rsvg-convert -w "$n" -h "$n" "$svg" |
+    python3 -I -c '
+import sys, io, struct
+from PIL import Image
+img = Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGBA")
+px = img.tobytes()
+out = [img.width, img.height] + [px[i + 3] << 24 | px[i] << 16 | px[i + 1] << 8 | px[i + 2] for i in range(0, len(px), 4)]
+sys.stdout.buffer.write(struct.pack(f"<{len(out)}I", *out))
+'
+done >crates/app/assets/window-icon.argb
+printf 'gen-logo: icons under assets/icons, error-state rasters and the window icon under crates/app/assets\n'

@@ -5,6 +5,8 @@
 #   tools/xtest-scenarios OUT RUNS APP PROBE
 set -euo pipefail
 out=$1 runs=$2 app=$3 probe=$4
+# Set before any check: one placed above a later `fail=0` was silently forgotten (M7).
+fail=0
 xfwm4 --compositor=off >"$out/xfwm4.log" 2>&1 &
 tools/wait-for 10 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window" ||
   { printf "xtest: xfwm4 did not start\n"; exit 1; }
@@ -18,9 +20,14 @@ warm_id=$(xprop -root _NET_CLIENT_LIST | grep -o "0x[0-9a-f]*" | tail -1)
 tools/wait-for 10 bash -c "xprop -id $warm_id _NET_FRAME_EXTENTS | grep -q =" || true
 extents=$(xprop -id "$warm_id" _NET_FRAME_EXTENTS | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*")
 area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | head -1)
+# The window carries its icon (M7: the title bar and Alt-Tab show _NET_WM_ICON, not the desktop
+# file's): 16x16 comes first, which xprop draws as a picture under "Icon (16 x 16):".
+icon=$(xprop -id "$warm_id" _NET_WM_ICON | head -1)
+if ! grep -q "Icon (16 x 16):" <<<"$icon"; then
+  printf "xtest: FAILED: the window has no icon (xprop: %s)\n" "$icon"; fail=1
+fi
 kill "$warm" 2>/dev/null || true
 wait "$warm" 2>/dev/null || true
-fail=0
 # name | pattern size | window size the planner must choose (the 128 floor for the small one)
 for scenario in "fills|640x400|640x400" "floor|50x30|128x128"; do
   IFS="|" read -r name image window <<<"$scenario"

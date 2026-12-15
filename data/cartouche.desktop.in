@@ -6,6 +6,7 @@ Comment=View images, fast and without flicker
 Exec=@BIN@ %F
 TryExec=@BIN@
 Icon=cartouche
+StartupWMClass=Cartouche
 Terminal=false
 Categories=Graphics;Viewer;RasterGraphics;2DGraphics;
 Keywords=image;picture;photo;viewer;

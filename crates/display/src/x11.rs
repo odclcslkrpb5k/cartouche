@@ -36,6 +36,7 @@ x11rb::atom_manager! {
         _NET_WORKAREA,
         _NET_WM_NAME,
         _NET_WM_PID,
+        _NET_WM_ICON,
         _NET_WM_WINDOW_OPACITY,
         _NET_WM_BYPASS_COMPOSITOR,
         _NET_FRAME_EXTENTS,
@@ -384,7 +385,7 @@ impl Display {
     ///
     /// # Errors
     /// The connection fails.
-    pub fn prepare(&mut self, title: &str) -> Result<Pending, DisplayError> {
+    pub fn prepare(&mut self, title: &str, icon: &[u32]) -> Result<Pending, DisplayError> {
         let window = self.conn.generate_id()?;
         let aux = CreateWindowAux::new()
             .background_pixmap(x11rb::NONE)
@@ -451,6 +452,16 @@ impl Display {
             AtomEnum::CARDINAL,
             &[std::process::id()],
         )?;
+        // The icon, in the same batch: no round trip on the way to the first frame.
+        if !icon.is_empty() {
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                window,
+                a._NET_WM_ICON,
+                AtomEnum::CARDINAL,
+                icon,
+            )?;
+        }
         // 2: keep compositing even in fullscreen (docs/plan.md §4.2; xfwm4 unredirects otherwise).
         self.conn.change_property32(
             PropMode::REPLACE,
