@@ -1015,6 +1015,16 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   replaces it; one drawn for another window size is opened again at this one; after 200 ms the
   title says what is opening. xtest: Home from the middle of five files shows the first, whole,
   and the viewer says it was not prefetched.
+  **Desktop measurements (2026-12-16, idle).** Pan steps with the pyramid, a 1920×1080
+  viewport of a 24 MP raster, median of 15 (base, then level): 20% 30.5 → 7.8 ms, 35% 33.4 →
+  17.1, 50% 19.6 → 5.0, 75% 15.0 (no level), 100% 5.4, 150% 11.9, 250% 11.2, 400% 5.5. Every
+  zoom pans within a 60 Hz refresh but 35%, a hair over (its level is 3000 wide for a 2100-wide
+  target); the cheaper filter for drag steps (M5a) remains the option if it shows. Animation
+  timing on the desktop, each present against its deadline (the viewer's timeline, played from
+  the frame cache): 300 ms frames, 33 frames, late by median 0.85 ms, max 1.88 ms; 20 ms frames
+  (50 fps), 498 frames, median 0.28 ms, p99 0.48 ms, max 0.50 ms. Presents land well within a
+  millisecond or two of their deadlines; what the compositor adds to photon is not measured
+  (xfwm4 gives no frame-timing feedback, §6).
   **The gate under load (2026-12-15).** The clipboard scenarios failed now and then while other
   sessions loaded the host. Reproduced with busy loops in the container, and explained by the
   probe naming the viewer's exit status and the viewer saying on its timeline what closed it: a

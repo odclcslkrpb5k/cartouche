@@ -744,6 +744,8 @@ impl Session {
         shown: &mut cartouche_display::Shown,
         now: Instant,
     ) -> Result<(), ViewError> {
+        // How late this present is against its deadline (measurement output only).
+        let due = self.playback.as_ref().and_then(playback::Playback::next_due);
         let drawn = match self.ahead.take() {
             Some(Ahead::Drawn(frame, drawn)) => {
                 display.present(shown, frame)?;
@@ -763,6 +765,10 @@ impl Session {
         };
         if let Some(playing) = self.playback.as_mut() {
             playing.shown(drawn, now);
+            if let Some(due) = due {
+                let late = Instant::now().saturating_duration_since(due).as_micros();
+                report_timeline(&format!("animation frame {} late_us={late}", drawn.index));
+            }
         }
         Ok(())
     }
