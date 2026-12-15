@@ -165,7 +165,8 @@ fn picture_or_margin(img: &Rgb, picture: &Rgb, margin: [u8; 3]) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
     /// Presses the key with this keysym.
-    Key(u32),
+    /// With Ctrl held, if the second is true.
+    Key(u32, bool),
     /// Asks for this client size (through the window manager, as a user's resize would).
     Resize(u16, u16),
 }
@@ -188,8 +189,16 @@ fn keycode_for(conn: &RustConnection, keysym: u32) -> Result<Option<(u8, u16)>, 
 }
 
 /// Sends a key press and release to `window`, as a synthetic event.
-fn press(conn: &RustConnection, root: u32, window: u32, keysym: u32) -> Result<(), String> {
-    let (code, state) = keycode_for(conn, keysym)?.ok_or("no key types that keysym")?;
+fn press(
+    conn: &RustConnection,
+    root: u32,
+    window: u32,
+    keysym: u32,
+    ctrl: bool,
+) -> Result<(), String> {
+    let (code, shift) = keycode_for(conn, keysym)?.ok_or("no key types that keysym")?;
+    // ControlMask is bit 2 of the state.
+    let state = if ctrl { shift | 4 } else { shift };
     // The pointer to (w/4, h/3) in the window first, so a key that zooms about the pointer
     // (`1`, `+`) has a known point, and one that is not the centre (zoom's fallback when the
     // pointer is outside). No other key reads it.
@@ -325,7 +334,7 @@ pub fn watch(
             match then {
                 Some(t) if !pressed && reached_at.is_some() => {
                     match t.action {
-                        Action::Key(keysym) => press(&conn, root, client, keysym)?,
+                        Action::Key(keysym, ctrl) => press(&conn, root, client, keysym, ctrl)?,
                         Action::Resize(w, h) => {
                             let size =
                                 ConfigureWindowAux::new().width(u32::from(w)).height(u32::from(h));

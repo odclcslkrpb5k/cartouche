@@ -1048,6 +1048,19 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   takes `CLIPBOARD_MANAGER`, answers the viewer's `SAVE_TARGETS` by fetching `image/png`,
   confirms, writes the PNG): Ctrl+C then `q`, and the manager must hold the file's pixels. The
   owner confirmed the handoff to Jackstay. **Not yet:** an animation copies its still image.
+  **M8b (2026-12-15): Ctrl+V and `--from-clipboard`.** The window asks the clipboard's owner
+  for `TARGETS`, then the first it offers of `image/png` and every other type the registry
+  decodes; the answer is received whole or by INCR, within 5 s and the 512 MiB file limit (data
+  from outside), with other events set aside meanwhile. The bytes are held in a sealed memfd
+  that the decode helper opens by its `/proc` path (no temporary file), shown as `<clipboard>`;
+  Left/Right then do nothing. With no image on the clipboard the image stays and the title
+  says so. Pasting while holding the clipboard ourselves uses our own copy (asking the server
+  would ask ourselves). `--from-clipboard` pastes before the window shows, through a connection
+  and hidden window of its own; with nothing to paste the window shows the logo and why, and the
+  exit status is 1 once closed. xtest (xclip owning the clipboard): Ctrl+V in the logo window
+  shows the PNG fixture whole in the unchanged window; `--from-clipboard` opens on it and, with
+  the clipboard empty, on the logo; the copy test's 6.8 MB PNG pastes by INCR. The probe's
+  `--ctrl` holds Ctrl for a key.
 - **Stretch, after v1:** our own pure-Rust JPEG entropy decoder in its own repository (§11).
 
 ## 11. Decisions from the owner

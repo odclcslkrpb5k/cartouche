@@ -1,7 +1,7 @@
 //! The flicker gate's probe (docs/plan.md §6).
 //!
 //!     cartouche-probe oracle [--compositor] -- APP ARGS...
-//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,... [--timing MS,MS,...]] [--runs N] -- APP ARGS...
+//!     cartouche-probe pixel  [--compositor] --expect REF.ppm [--close MEAN_MILLI] [--key KEYSYM [--ctrl] | --resize WxH] [--then REF2.ppm [--between REF.ppm] [--margin RRGGBB]] [--frames A.ppm,B.ppm,... [--timing MS,MS,...]] [--runs N] -- APP ARGS...
 //!
 //! `--close` judges a decoded image: every visible capture equal to the final one, and the final
 //! one within that mean difference (thousandths per channel) of the reference.
@@ -65,6 +65,7 @@ struct Args {
     between: Option<String>,
     frames: Option<String>,
     timing: Vec<u32>,
+    ctrl: bool,
     margin: [u8; 3],
     runs: u32,
     app: Vec<String>,
@@ -84,6 +85,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
         between: None,
         frames: None,
         timing: Vec::new(),
+        ctrl: false,
         margin: [0, 0, 0],
         runs: 1,
         app: Vec::new(),
@@ -100,6 +102,7 @@ fn parse(args: Vec<String>) -> Option<Args> {
             "--then" => a.then = Some(it.next()?),
             "--between" => a.between = Some(it.next()?),
             "--frames" => a.frames = Some(it.next()?),
+            "--ctrl" => a.ctrl = true,
             "--timing" => {
                 let list = it.next()?;
                 a.timing = list.split(',').map(|d| d.parse().ok()).collect::<Option<Vec<u32>>>()?;
@@ -335,7 +338,7 @@ fn then_step(
     };
     let (after, between) = (read(&args.then, "--then")?, read(&args.between, "--between")?);
     let action = match (args.key, args.resize) {
-        (Some(k), None) => Some(pixel::Action::Key(k)),
+        (Some(k), None) => Some(pixel::Action::Key(k, args.ctrl)),
         (None, Some((w, h))) => Some(pixel::Action::Resize(w, h)),
         (None, None) => None,
         (Some(_), Some(_)) => return Err("--key or --resize, not both".into()),

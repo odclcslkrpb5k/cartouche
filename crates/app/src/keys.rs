@@ -29,6 +29,8 @@ pub(crate) enum Action {
     ToggleTile,
     /// Ctrl+C: copy the image, as shown, at full resolution (docs/plan.md §4.8).
     Copy,
+    /// Ctrl+V: show the clipboard's image (docs/plan.md §4.8).
+    Paste,
     /// Space: pause or play an animation (docs/plan.md §4.5).
     TogglePause,
     /// `.` and `,` by keysym: one frame forwards or backwards, pausing.
@@ -73,6 +75,7 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0x74, false) => Some(Action::ToggleTile),
         (0x20, false) => Some(Action::TogglePause),
         (0x63, true) => Some(Action::Copy),
+        (0x76, true) => Some(Action::Paste),
         (0x2e, false) => Some(Action::StepFrame { forward: true }),
         (0x2c, false) => Some(Action::StepFrame { forward: false }),
         (0xff56, false) => Some(Action::Navigate(Step::Next)),
@@ -118,7 +121,7 @@ mod tests {
         assert_eq!(view(0x76), Some(Orientation::FlipVertical), "v");
         assert_eq!(view(0x72), Some(Orientation::Rotate90), "r");
         assert_eq!(view(0x52), Some(Orientation::Rotate270), "R");
-        assert_eq!(action(0x76, true), None, "Ctrl+V is paste, not a flip");
+        assert_eq!(action(0x76, true), Some(Action::Paste), "Ctrl+V is paste, not a flip");
         assert_eq!(action(0x61, false), None);
         assert_eq!(action(0xffc8, false), Some(Action::ToggleFullscreen), "F11");
         assert_eq!(action(0xff1b, false), Some(Action::LeaveFullscreen), "Escape never closes");
@@ -128,6 +131,7 @@ mod tests {
         assert_eq!(action(0x20, false), Some(Action::TogglePause), "Space");
         assert_eq!(action(0x63, true), Some(Action::Copy), "Ctrl+C");
         assert_eq!(action(0x63, false), None, "c alone is nothing");
+        assert_eq!(action(0x76, true), Some(Action::Paste), "Ctrl+V");
         assert_eq!(action(0x2e, false), Some(Action::StepFrame { forward: true }), "period");
         assert_eq!(action(0x2c, false), Some(Action::StepFrame { forward: false }), "comma");
         assert_eq!(action(0xff56, false), Some(Action::Navigate(Step::Next)), "Page Down");

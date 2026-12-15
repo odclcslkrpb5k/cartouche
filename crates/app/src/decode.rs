@@ -23,6 +23,8 @@ pub(crate) enum Source {
     Pattern(Size),
     /// No file given: the window opens on the logo, and the title says so (owner, M7).
     Nothing,
+    /// Nothing to show, and why (`--from-clipboard` with no image on the clipboard).
+    Refused(String),
 }
 
 /// The first answer: what the window must hold.
@@ -200,6 +202,7 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
     match source {
         Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size, animated: false }),
         Source::Nothing => (Loaded::Failed, Probed::Failed("nothing to show".into())),
+        Source::Refused(why) => (Loaded::Failed, Probed::Failed(why.clone())),
         Source::File(path) => {
             let data = match read_limited(path, Limits::default().max_bytes) {
                 Ok(d) => d,

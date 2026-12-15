@@ -474,6 +474,21 @@ plant_handoff_skipped() {
   sed -i 's/^        if self.clip.is_none() || !display.hand_over_clipboard(shown)? {$/        if self.clip.is_some() || !display.hand_over_clipboard(shown)? {/' crates/app/src/view.rs
 }
 
+# M8b: Ctrl+V never finds a format it takes among those offered.
+plant_paste_finds_nothing() {
+  sed -i 's/match crate::paste::formats().into_iter().find(|f| offered.iter().any(|o| o == f)) {/match crate::paste::formats().into_iter().find(|f| offered.iter().all(|o| o == f)) {/' crates/app/src/view.rs
+}
+
+# M8b: --from-clipboard always says there is no image.
+plant_from_clipboard_refuses() {
+  sed -i 's/^        Some(h) => (decode::Source::File(h.path()), false),$/        Some(h) => (decode::Source::Refused(h.path().display().to_string()), true),/' crates/app/src/main.rs
+}
+
+# M8b: an INCR paste drops each piece's first byte.
+plant_incr_paste_drops() {
+  sed -i 's/^            data.extend_from_slice(\&part.value);$/            data.extend_from_slice(part.value.get(1..).unwrap_or_default());/' crates/display/src/x11.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -658,6 +673,9 @@ plants=(
   "copy_ignores_view|tests|a_copy_is_the_full_image_as_shown_encoded_as_png"
   "incr_skips_a_byte|display (Xvfb flicker gate)|xtest: FAILED: copy: photo.jpg: the pasted PNG is not the image as shown"
   "handoff_skipped|display (Xvfb flicker gate)|xtest: FAILED: the clipboard manager did not get the copy"
+  "paste_finds_nothing|display (Xvfb flicker gate)|xtest: FAILED pixel: paste"
+  "from_clipboard_refuses|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): from-clipboard"
+  "incr_paste_drops|display (Xvfb flicker gate)|xtest: FAILED pixel: from-clipboard-incr"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

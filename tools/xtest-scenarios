@@ -454,4 +454,43 @@ assert got.size == want.size and got.tobytes() == want.tobytes()
 fi
 kill "$viewer" 2>/dev/null || true
 wait "$viewer" 2>/dev/null || true
+# Paste (M8b), with xclip owning the clipboard. Ctrl+V in the logo window (no file): the PNG
+# fixture shows, fitted in the unchanged window, whole. --from-clipboard opens on it (the 128
+# floor, as from the file), and on nothing the logo window. The photo's 6.8 MB PNG (from the copy
+# test) comes by INCR and shows close to libjpeg-turbo's decode.
+own_clipboard() { # FILE: xclip serves it as image/png (a server it forks) until let_go
+  xclip -selection clipboard -t image/png -i "$1"
+  tools/wait-for 10 bash -c "xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png" || true
+}
+let_go() { # stops xclip's server (every xclip in this container is the scenarios' own)
+  pkill -x xclip 2>/dev/null || true
+  tools/wait-for 5 bash -c "! xclip -selection clipboard -t TARGETS -o >/dev/null 2>&1" || true
+}
+python3 -I -c "
+import sys; from PIL import Image
+ref = Image.open(sys.argv[1]); img = Image.open(sys.argv[2]).convert(\"RGB\")
+out = Image.new(\"RGB\", ref.size); out.paste(img, ((ref.width - img.width) // 2, (ref.height - img.height) // 2))
+out.save(sys.argv[3])
+" "$out/error-ref.ppm" crates/formats/tests/fixtures/png/rgb8.png "$out/pasted-ref.ppm"
+own_clipboard crates/formats/tests/fixtures/png/rgb8.png
+for path in "--compositor" ""; do
+  label=paste${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/error-ref.ppm" --key 0x76 --ctrl --then "$out/pasted-ref.ppm" \
+      --runs "$runs" -- "$app"; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
+both from-clipboard "$out/upright-ref.ppm" "$app" --from-clipboard
+let_go
+both from-empty-clipboard "$out/error-ref.ppm" "$app" --from-clipboard
+own_clipboard "$out/copy-photo.jpg.png"
+for path in "--compositor" ""; do
+  label=from-clipboard-incr${path:+ (compositor)}
+  # shellcheck disable=SC2086 # $path is empty or one flag
+  if ! "$probe" pixel $path --expect "$out/photo-ref.ppm" --close 400 --runs "$runs" -- "$app" --from-clipboard; then
+    printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+  fi
+done
+let_go
 exit "$fail"

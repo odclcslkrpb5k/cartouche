@@ -254,21 +254,31 @@ impl Timeline {
     }
 }
 
-/// Shows `source` until the user closes the window.
-pub(crate) fn show(
-    source: Source,
-    files: Vec<std::path::PathBuf>,
-    config: Config,
-    config_error: Option<ConfigError>,
-) -> Result<(), ViewError> {
-    let mut timeline = Timeline::new();
-    let (name, path) = match &source {
+/// The title's name for `source` (or `title_name`, given), and its file if it has one.
+fn name_and_path(
+    source: &Source,
+    title_name: Option<String>,
+) -> (String, Option<std::path::PathBuf>) {
+    let (name, path) = match source {
         Source::File(p) => {
             (title::display_name(p.file_name().unwrap_or(p.as_os_str())), Some(p.clone()))
         }
         Source::Pattern(s) => (format!("pattern {}×{}", s.width(), s.height()), None),
-        Source::Nothing => ("Cartouche".to_owned(), None),
+        Source::Nothing | Source::Refused(_) => ("Cartouche".to_owned(), None),
     };
+    (title_name.unwrap_or(name), path)
+}
+
+/// Shows `source` until the user closes the window.
+pub(crate) fn show(
+    source: Source,
+    files: Vec<std::path::PathBuf>,
+    title_name: Option<String>,
+    config: Config,
+    config_error: Option<ConfigError>,
+) -> Result<(), ViewError> {
+    let mut timeline = Timeline::new();
+    let (name, path) = name_and_path(&source, title_name);
     let mut decoder = Decoder::spawn(source);
     timeline.mark("spawned");
     timeline.decoder = match decoder {
@@ -345,6 +355,8 @@ pub(crate) fn show(
         name,
         path,
         clip: None,
+        pasted: None,
+        title_name: None,
         image,
         view: Orientation::Identity,
         config,
@@ -377,6 +389,10 @@ struct Session {
     path: Option<std::path::PathBuf>,
     /// What this window has put on the clipboard (docs/plan.md §4.8), while it holds it.
     clip: Option<Clip>,
+    /// A pasted image's bytes, held while it shows.
+    pasted: Option<crate::paste::Held>,
+    /// The name the next opened image takes in the title instead of its file's (`<clipboard>`).
+    title_name: Option<String>,
     /// The image's size as the file shows it (EXIF applied); `None` for an error window.
     image: Option<Size>,
     /// The view transform from `m`, `v`, `r` and `R`.
@@ -761,6 +777,57 @@ impl Session {
         Ok(Step::Nothing)
     }
 
+    /// Ctrl+V: the clipboard's image, shown as `<clipboard>` (docs/plan.md §4.8): `image/png`
+    /// first, else any type the registry decodes, within a deadline and the file size limit.
+    /// Left and Right then do nothing (there is no folder). With no image on the clipboard the
+    /// image stays, and the title says so.
+    fn paste(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+        decoder: &mut Decoder,
+    ) -> Result<Step, ViewError> {
+        const PASTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+        let data = if let Some(clip) = self.clip.as_mut() {
+            // Our own copy: asking the server would ask ourselves, who are waiting.
+            if let Some(rx) = clip.coming.take() {
+                clip.png =
+                    rx.recv_timeout(PASTE_DEADLINE).ok().and_then(Result::ok).map(Into::into);
+            }
+            clip.png.as_deref().map(<[u8]>::to_vec)
+        } else {
+            let until = Instant::now() + PASTE_DEADLINE;
+            let offered = display.clipboard_targets(shown, until)?;
+            match crate::paste::formats().into_iter().find(|f| offered.iter().any(|o| o == f)) {
+                Some(format) => {
+                    display.clipboard_fetch(shown, format, until, crate::paste::max_bytes())?
+                }
+                None => None,
+            }
+        };
+        let held = data.filter(|d| !d.is_empty()).and_then(|d| crate::paste::Held::new(&d).ok());
+        let Some(held) = held else {
+            self.skipped.set("no image on the clipboard".to_owned());
+            let caption = match self.image {
+                Some(image) => {
+                    let drawn = self.job(display.layout(), shown.size(), false).1;
+                    self.caption(self.view.display_size(image), drawn)
+                }
+                None => title::for_error(&self.name, "no image on the clipboard"),
+            };
+            display.retitle(shown, &caption)?;
+            return Ok(Step::Nothing);
+        };
+        let path = held.path();
+        self.pasted = Some(held);
+        // No folder for a pasted image.
+        self.files.clear();
+        self.nav = None;
+        self.sniffing = None;
+        self.title_name = Some("<clipboard>".to_owned());
+        self.open(display, shown, decoder, &path)
+    }
+
     /// Answers a request for the clipboard: the formats offered, or the PNG (waiting for the
     /// encoder if it has not finished, up to `COPY_DEADLINE`), or a refusal.
     fn answer_clipboard(
@@ -940,6 +1007,7 @@ impl Session {
             Some(Action::LeaveFullscreen) if self.restore.is_none() => Step::Nothing,
             Some(Action::Close) => Step::Close,
             Some(Action::Copy) => self.copy(display, shown)?,
+            Some(Action::Paste) => self.paste(display, shown, decoder)?,
             Some(Action::View(key)) => {
                 // A flip or a turn fits the image again inside the unchanged window (§4.5).
                 self.zoom = None;
@@ -1032,7 +1100,10 @@ impl Session {
         decoder: &mut Decoder,
         path: &std::path::Path,
     ) -> Result<Step, ViewError> {
-        self.name = title::display_name(path.file_name().unwrap_or(path.as_os_str()));
+        self.name = self
+            .title_name
+            .take()
+            .unwrap_or_else(|| title::display_name(path.file_name().unwrap_or(path.as_os_str())));
         self.path = Some(path.to_path_buf());
         self.view = Orientation::Identity;
         self.zoom = None;

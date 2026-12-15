@@ -8,6 +8,7 @@ mod helper;
 mod keys;
 mod logo;
 mod output;
+mod paste;
 mod title;
 mod view;
 mod zoom;
@@ -37,8 +38,30 @@ Configuration, all optional: ~/.config/cartouche/config
 
 fn run(source: decode::Source, files: Vec<std::path::PathBuf>) -> std::io::Result<ExitCode> {
     let (config, config_error) = config::load();
-    match view::show(source, files, config, config_error) {
+    match view::show(source, files, None, config, config_error) {
         Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(e) => output::err(&e.to_string()).map(|()| ExitCode::FAILURE),
+    }
+}
+
+/// `--from-clipboard`: the clipboard's image, pasted before the window shows (docs/plan.md
+/// §4.8). With none, the window shows the logo and why, and the exit status is 1 once closed.
+fn from_clipboard() -> std::io::Result<ExitCode> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let formats = paste::formats();
+    let pasted =
+        cartouche_display::Display::paste_before_showing(&formats, deadline, paste::max_bytes());
+    let held = match pasted {
+        Ok(Some((_, data))) if !data.is_empty() => paste::Held::new(&data).ok(),
+        Ok(_) | Err(_) => None,
+    };
+    let (config, config_error) = config::load();
+    let (source, failed) = match &held {
+        Some(h) => (decode::Source::File(h.path()), false),
+        None => (decode::Source::Refused("no image on the clipboard".into()), true),
+    };
+    match view::show(source, Vec::new(), Some("<clipboard>".into()), config, config_error) {
+        Ok(()) => Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }),
         Err(e) => output::err(&e.to_string()).map(|()| ExitCode::FAILURE),
     }
 }
@@ -76,9 +99,7 @@ fn main() -> ExitCode {
             ),
             None => output::err("nothing to show; see --help").map(|()| ExitCode::from(2)),
         },
-        Ok(args::Command::FromClipboard) => {
-            output::err("--from-clipboard arrives in milestone M8").map(|()| ExitCode::from(2))
-        }
+        Ok(args::Command::FromClipboard) => from_clipboard(),
         Err(e) => output::err(&match e {
             args::ArgError::UnknownOption(o) => format!("unknown option {o}; see --help"),
             args::ArgError::ClipboardAndFiles => {

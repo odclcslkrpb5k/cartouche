@@ -54,6 +54,7 @@ x11rb::atom_manager! {
         SAVE_TARGETS,
         CARTOUCHE_SAVE,
         IMAGE_PNG: b"image/png",
+        CARTOUCHE_PASTE,
     }
 }
 
@@ -1088,6 +1089,184 @@ impl Display {
         )?;
         self.conn.flush()?;
         Ok(true)
+    }
+
+    /// The formats the clipboard's owner offers (its `TARGETS`, as names), asked by `shown`'s
+    /// window; none if there is no owner, it refuses, or it does not answer by `deadline`.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn clipboard_targets(
+        &mut self,
+        shown: &Shown,
+        deadline: Instant,
+    ) -> Result<Vec<String>, DisplayError> {
+        self.targets_for(shown.window, deadline)
+    }
+
+    /// The clipboard's contents as `target` (a MIME type), asked by `shown`'s window: whole, by
+    /// INCR if the owner sends it so, at most `max` bytes (more is refused, as data from outside,
+    /// docs/plan.md §4.8), by `deadline`; `None` if refused, too large or too slow.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn clipboard_fetch(
+        &mut self,
+        shown: &Shown,
+        target: &str,
+        deadline: Instant,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, DisplayError> {
+        self.fetch_for(shown.window, target, deadline, max)
+    }
+
+    /// The first of `accept` (MIME types, in order of preference) that the clipboard offers, and
+    /// its contents, through a connection and hidden window of their own (`--from-clipboard`,
+    /// before any window is shown). `None` if no owner offers any of them.
+    ///
+    /// # Errors
+    /// No server, or the connection fails.
+    pub fn paste_before_showing(
+        accept: &[&str],
+        deadline: Instant,
+        max: usize,
+    ) -> Result<Option<(String, Vec<u8>)>, DisplayError> {
+        let mut display = Self::connect()?;
+        let window = display.conn.generate_id()?;
+        display.conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            display.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            x11rb::COPY_FROM_PARENT,
+            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )?;
+        let offered = display.targets_for(window, deadline)?;
+        let Some(target) = accept.iter().find(|a| offered.iter().any(|o| o == *a)) else {
+            return Ok(None);
+        };
+        Ok(display
+            .fetch_for(window, target, deadline, max)?
+            .map(|data| ((*target).to_owned(), data)))
+    }
+
+    fn targets_for(&mut self, window: u32, deadline: Instant) -> Result<Vec<String>, DisplayError> {
+        let a = self.atoms;
+        if !self.convert(window, a.TARGETS, deadline)? {
+            return Ok(Vec::new());
+        }
+        let reply = self
+            .conn
+            .get_property(true, window, a.CARTOUCHE_PASTE, AtomEnum::ATOM, 0, 1024)?
+            .reply()?;
+        let mut names = Vec::new();
+        for atom in reply.value32().into_iter().flatten() {
+            let name = self.conn.get_atom_name(atom)?.reply()?.name;
+            names.push(String::from_utf8_lossy(&name).into_owned());
+        }
+        Ok(names)
+    }
+
+    fn fetch_for(
+        &mut self,
+        window: u32,
+        target: &str,
+        deadline: Instant,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, DisplayError> {
+        let a = self.atoms;
+        let wanted = self.conn.intern_atom(false, target.as_bytes())?.reply()?.atom;
+        if !self.convert(window, wanted, deadline)? {
+            return Ok(None);
+        }
+        // In 32-bit units: one more than `max` allows, so an over-long answer shows.
+        let units = u32::try_from(max / 4 + 1).unwrap_or(u32::MAX);
+        let first = self
+            .conn
+            .get_property(true, window, a.CARTOUCHE_PASTE, AtomEnum::ANY, 0, units)?
+            .reply()?;
+        if first.type_ != a.INCR {
+            let whole = first.bytes_after == 0 && first.value.len() <= max;
+            return Ok(whole.then_some(first.value));
+        }
+        // INCR (ICCCM §2.7.2): each piece arrives as a new value, taken by deleting it; the
+        // empty piece ends it.
+        let mut data = Vec::new();
+        loop {
+            let piece = |e: &Event| {
+                matches!(e, Event::PropertyNotify(p)
+                    if p.window == window && p.atom == a.CARTOUCHE_PASTE && p.state == Property::NEW_VALUE)
+            };
+            if self.await_event(deadline, piece)?.is_none() {
+                return Ok(None);
+            }
+            let part = self
+                .conn
+                .get_property(true, window, a.CARTOUCHE_PASTE, AtomEnum::ANY, 0, units)?
+                .reply()?;
+            if part.value.is_empty() {
+                return Ok(Some(data));
+            }
+            data.extend_from_slice(&part.value);
+            if data.len() > max {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Asks the clipboard's owner for `target` into `window`'s paste property; whether it was
+    /// given by `deadline`.
+    fn convert(
+        &mut self,
+        window: u32,
+        target: u32,
+        deadline: Instant,
+    ) -> Result<bool, DisplayError> {
+        let a = self.atoms;
+        self.conn.convert_selection(
+            window,
+            a.CLIPBOARD,
+            target,
+            a.CARTOUCHE_PASTE,
+            self.last_time,
+        )?;
+        self.conn.flush()?;
+        let answer = |e: &Event| matches!(e, Event::SelectionNotify(n) if n.requestor == window && n.selection == a.CLIPBOARD);
+        Ok(match self.await_event(deadline, answer)? {
+            Some(Event::SelectionNotify(n)) => n.property != x11rb::NONE,
+            _ => false,
+        })
+    }
+
+    /// The first event `want` accepts, by `deadline`; every other event that arrives meanwhile is
+    /// set aside, in order, for the event loop.
+    fn await_event(
+        &mut self,
+        deadline: Instant,
+        want: impl Fn(&Event) -> bool,
+    ) -> Result<Option<Event>, DisplayError> {
+        let mut aside = Vec::new();
+        let found = loop {
+            if let Some(event) = self.conn.poll_for_event()? {
+                if want(&event) {
+                    break Some(event);
+                }
+                aside.push(event);
+                continue;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break None;
+            }
+            wait_readable(&self.conn, deadline - now)?;
+        };
+        self.queued.extend(aside);
+        Ok(found)
     }
 
     /// Keeps a copy of the frame showing, on the server, to show again later.

@@ -41,6 +41,7 @@ It never changes your default applications. To make Cartouche the default image 
 cartouche photo.jpg            # Left and Right then step through its folder
 cartouche a.png b.png c.gif    # or through the files given
 cartouche                      # the window opens on the logo: nothing to show
+cartouche --from-clipboard     # the image on the clipboard
 ```
 
 | Keys and mouse | Action |
@@ -56,6 +57,7 @@ cartouche                      # the window opens on the logo: nothing to show
 | `r`, `R` | rotate clockwise, counter-clockwise |
 | `t` | tile a small image (textures, patterns) |
 | Ctrl+C | copy the image as shown, at full size, to the clipboard |
+| Ctrl+V | show the image on the clipboard |
 | Space | pause or play an animation |
 | `.`, `,` | step an animation forwards or backwards |
 | `q`, `w`, Ctrl+Q, Ctrl+W | close |

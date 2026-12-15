@@ -472,6 +472,7 @@ impl Helper {
                 cmd.arg("pattern").arg(format!("{}x{}", size.width(), size.height()))
             }
             Source::Nothing => cmd.arg("nothing"),
+            Source::Refused(why) => cmd.arg("refused").arg(why),
         };
         cmd.env("GLIBC_TUNABLES", tunables(std::env::var_os("GLIBC_TUNABLES")));
         Self::start(cmd)
@@ -581,6 +582,9 @@ impl Drop for Helper {
 fn parse_source(args: &[OsString]) -> Option<Source> {
     match args {
         [kind] if kind == "nothing" => Some(Source::Nothing),
+        [kind, why] if kind == "refused" => {
+            Some(Source::Refused(why.to_string_lossy().into_owned()))
+        }
         [kind, path] if kind == "file" => Some(Source::File(PathBuf::from(path))),
         [kind, size] if kind == "pattern" => {
             let (w, h) = size.to_str()?.split_once('x')?;
