@@ -1004,6 +1004,16 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   `maximize`, as the maximize button asks), `t` must tile in place: the image repeated from
   the corner, the window still maximized and its size untouched (Xvfb's xfwm4 honours the
   request to shrink that the owner's refused, so the size, not the tiles, shows the bug).
+  **The gate under load (2026-12-15).** The clipboard scenarios failed now and then while other
+  sessions loaded the host. Reproduced with busy loops in the container, and explained by the
+  probe naming the viewer's exit status and the viewer saying on its timeline what closed it: a
+  stuck `q`. xdotool types to the focused window through XTEST; the handoff viewer closes on the
+  press, xdotool then failed on the vanished window before the release, and autorepeat sent `q`
+  to every later window. xtest now turns autorepeat off and sends the release again. Also found
+  under load: a large paste's 5 s covered the whole INCR transfer (now each answer has 5 s);
+  the maximize request is sent until it takes; and the INCR paste test uses a 1.5 MB
+  uncompressed PNG shown at 1:1. Every scenario then passed with eight busy loops on eight
+  cores.
   **M6's checks (2026-12-14):** 103 of 103 plants caught; mutation testing of everything M6
   changed (`tools/mutants --since`, 175 mutants) left only equivalents: restarting earlier or
   later when stepping back gives the same frame (only the cost differs), an APNG's first frame
