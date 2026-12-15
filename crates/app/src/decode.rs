@@ -21,6 +21,8 @@ pub(crate) enum Source {
     File(PathBuf),
     /// A generated test image (the gate's display tests, docs/plan.md §6).
     Pattern(Size),
+    /// No file given: the window opens on the logo, and the title says so (owner, M7).
+    Nothing,
 }
 
 /// The first answer: what the window must hold.
@@ -197,6 +199,7 @@ pub(crate) fn read_limited(path: &std::path::Path, max_bytes: u64) -> Result<Vec
 pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
     match source {
         Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size, animated: false }),
+        Source::Nothing => (Loaded::Failed, Probed::Failed("nothing to show".into())),
         Source::File(path) => {
             let data = match read_limited(path, Limits::default().max_bytes) {
                 Ok(d) => d,

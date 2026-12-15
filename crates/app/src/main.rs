@@ -67,6 +67,7 @@ fn main() -> ExitCode {
             output::out(&format!("cartouche {VERSION}")).map(|()| ExitCode::SUCCESS)
         }
         Ok(args::Command::Pattern(size)) => run(decode::Source::Pattern(size), Vec::new()),
+        Ok(args::Command::Nothing) => run(decode::Source::Nothing, Vec::new()),
         // The first file is opened; Left/Right visit the others given, or its folder (§4.5).
         Ok(args::Command::Open(files)) => match files.first() {
             Some(first) => run(
@@ -80,7 +81,6 @@ fn main() -> ExitCode {
         }
         Err(e) => output::err(&match e {
             args::ArgError::UnknownOption(o) => format!("unknown option {o}; see --help"),
-            args::ArgError::NothingToShow => "nothing to show; see --help".to_owned(),
             args::ArgError::ClipboardAndFiles => {
                 "--from-clipboard takes no files; see --help".to_owned()
             }

@@ -449,6 +449,7 @@ impl Helper {
             Source::Pattern(size) => {
                 cmd.arg("pattern").arg(format!("{}x{}", size.width(), size.height()))
             }
+            Source::Nothing => cmd.arg("nothing"),
         };
         cmd.env("GLIBC_TUNABLES", tunables(std::env::var_os("GLIBC_TUNABLES")));
         Self::start(cmd)
@@ -527,9 +528,10 @@ impl Drop for Helper {
 
 // --- the helper's side -------------------------------------------------------------------------
 
-/// `cartouche --decode-helper file PATH | pattern WxH`.
+/// `cartouche --decode-helper file PATH | pattern WxH | nothing`.
 fn parse_source(args: &[OsString]) -> Option<Source> {
     match args {
+        [kind] if kind == "nothing" => Some(Source::Nothing),
         [kind, path] if kind == "file" => Some(Source::File(PathBuf::from(path))),
         [kind, size] if kind == "pattern" => {
             let (w, h) = size.to_str()?.split_once('x')?;

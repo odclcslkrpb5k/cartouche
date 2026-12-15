@@ -324,6 +324,8 @@ buf = io.BytesIO(); img.save(buf, \"PNG\"); data = buf.getvalue()
 open(sys.argv[3], \"wb\").write(data[: len(data) * 3 // 5])
 " "$out/error-ref.ppm" "$out/truncated-ref.ppm" "$out/truncated.png" crates/app/assets/logo-256.rgba
 both not-an-image "$out/error-ref.ppm" "$app" "$out/not-an-image.jpg"
+# No file at all (owner, M7): the same logo window, "nothing to show" in the title.
+both nothing "$out/error-ref.ppm" "$app"
 both decode-fails "$out/truncated-ref.ppm" "$app" "$out/truncated.png"
 # A transparency image that cannot be loaded: the checker instead, and a note in the title.
 mkdir -p "$out/config/cartouche"

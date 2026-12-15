@@ -263,6 +263,7 @@ pub(crate) fn show(
     let name = match &source {
         Source::File(p) => title::display_name(p.file_name().unwrap_or(p.as_os_str())),
         Source::Pattern(s) => format!("pattern {}×{}", s.width(), s.height()),
+        Source::Nothing => "Cartouche".to_owned(),
     };
     let mut decoder = Decoder::spawn(source);
     timeline.mark("spawned");
@@ -351,7 +352,6 @@ pub(crate) fn show(
         drag: None,
         files,
         nav: None,
-        last_wheel: None,
         sniffing: None,
         skipped: Skipped::default(),
         playback: first_frame.map(|f| playback::Playback::new(f, Instant::now())),
@@ -391,8 +391,6 @@ struct Session {
     files: Vec<std::path::PathBuf>,
     /// Where Left/Right go: listed at the first key that needs it, after the first frame.
     nav: Option<Navigation>,
-    /// When the wheel last moved to another image (wheel steps are debounced).
-    last_wheel: Option<Instant>,
     /// The background pass over the navigation set, until its result is taken.
     sniffing: Option<mpsc::Receiver<Navigation>>,
     /// A file passed by because it was deleted since the folder was listed: said once, in the
@@ -797,16 +795,11 @@ impl Session {
             UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
             UiEvent::DoubleClick => Some(Action::ToggleFullscreen),
             UiEvent::Resized(_) => return Ok(Step::Redraw),
-            UiEvent::Press { button: 4 | 5, x, y, ctrl: true } => {
-                let factor = if matches!(event, UiEvent::Press { button: 4, .. }) {
-                    zoom::STEP
-                } else {
-                    1.0 / zoom::STEP
-                };
+            // The wheel zooms about the pointer, with or without Ctrl: "zoom in right here"
+            // (owner, M7; it used to step through the folder).
+            UiEvent::Press { button: b @ (4 | 5), x, y, .. } => {
+                let factor = if b == 4 { zoom::STEP } else { 1.0 / zoom::STEP };
                 return Ok(zoom_to(self, factor, false, (f64::from(x), f64::from(y))));
-            }
-            UiEvent::Press { button: b @ (4 | 5), ctrl: false, .. } => {
-                return self.wheel(display, shown, decoder, b == 4);
             }
             UiEvent::Press { button: 1, .. }
             | UiEvent::Drag { .. }
@@ -870,25 +863,6 @@ impl Session {
                 _ => Step::Nothing,
             },
         })
-    }
-
-    /// A wheel notch without Ctrl: the previous image (`up`) or the next. A burst of notches
-    /// within `WHEEL_GAP` is one step (docs/plan.md §4.5: debounced).
-    fn wheel(
-        &mut self,
-        display: &mut Display,
-        shown: &mut cartouche_display::Shown,
-        decoder: &mut Decoder,
-        up: bool,
-    ) -> Result<Step, ViewError> {
-        const WHEEL_GAP: std::time::Duration = std::time::Duration::from_millis(150);
-        let now = Instant::now();
-        if self.last_wheel.is_some_and(|t| now.duration_since(t) < WHEEL_GAP) {
-            return Ok(Step::Nothing);
-        }
-        self.last_wheel = Some(now);
-        let way = if up { folder::Step::Previous } else { folder::Step::Next };
-        self.navigate(display, shown, decoder, way)
     }
 
     /// The next, previous, first or last image of the navigation set, listed now if it has not

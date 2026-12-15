@@ -13,12 +13,13 @@ pub(crate) enum Command {
     Pattern(Size),
     /// Show these files; a file name is bytes, never assumed UTF-8.
     Open(Vec<OsString>),
+    /// No file at all.
+    Nothing,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ArgError {
     UnknownOption(String),
-    NothingToShow,
     /// `--from-clipboard` together with files.
     ClipboardAndFiles,
     /// `--pattern=` without a valid `WIDTHxHEIGHT`.
@@ -59,7 +60,8 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
     match (from_clipboard, files.is_empty()) {
         (true, true) => Ok(Command::FromClipboard),
         (true, false) => Err(ArgError::ClipboardAndFiles),
-        (false, true) => Err(ArgError::NothingToShow),
+        // No file: the window opens on the logo (owner, M7), as from a launcher.
+        (false, true) => Ok(Command::Nothing),
         (false, false) => Ok(Command::Open(files)),
     }
 }
@@ -80,7 +82,7 @@ mod tests {
         assert_eq!(run(&["a.jpg", "--version"]), Ok(Command::Version));
         assert_eq!(run(&["--from-clipboard"]), Ok(Command::FromClipboard));
         assert_eq!(run(&["--from-clipboard", "a.jpg"]), Err(ArgError::ClipboardAndFiles));
-        assert_eq!(run(&[]), Err(ArgError::NothingToShow));
+        assert_eq!(run(&[]), Ok(Command::Nothing), "no file opens the window on the logo");
         assert_eq!(run(&["--frobnicate"]), Err(ArgError::UnknownOption("--frobnicate".into())));
         assert_eq!(
             run(&["a.jpg", "b.png"]),

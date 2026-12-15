@@ -40,15 +40,16 @@ It never changes your default applications. To make Cartouche the default image 
 ```sh
 cartouche photo.jpg            # Left and Right then step through its folder
 cartouche a.png b.png c.gif    # or through the files given
+cartouche                      # the window opens on the logo: nothing to show
 ```
 
 | Keys and mouse | Action |
 |---|---|
-| Right, Left, Page Down, Page Up, wheel | next or previous image (Right and Left pan when zoomed) |
+| Right, Left, Page Down, Page Up | next or previous image (Right and Left pan when zoomed) |
 | Home, End | first or last image |
 | `0`, `F` | fit the window (never enlarged) |
 | `1` | actual size, about the pointer |
-| `+`, `-`, Ctrl+wheel | zoom about the pointer |
+| wheel, `+`, `-` | zoom about the pointer |
 | drag, arrows | pan when zoomed |
 | F11, double-click | fullscreen; Escape leaves it |
 | `m`, `v` | flip horizontally, vertically |

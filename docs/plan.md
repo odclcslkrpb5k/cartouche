@@ -313,9 +313,9 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 |---|---|---|
 | Fit to window | `0`, `F`, `KP_0` | **fit never upscales** |
 | Actual size (1:1) | `1`, `KP_1` | centred on the pointer if over the image |
-| Zoom | `plus`/`KP_Add`, `minus`/`KP_Subtract`, Ctrl+wheel | about the pointer; smooth below 300%, nearest-neighbour from 300% |
+| Zoom | wheel (owner, 2026-12-14), `plus`/`KP_Add`, `minus`/`KP_Subtract` | about the pointer; smooth below 300%, nearest-neighbour from 300% |
 | Pan | drag, arrows when zoomed | copies from a pre-rendered pixmap at that zoom |
-| Next / previous | Right/Left (not zoomed), Page Down/Up, wheel (debounced) | |
+| Next / previous | Right/Left (not zoomed), Page Down/Up | the wheel zooms instead (owner, 2026-12-14) |
 | First / last | Home / End | |
 | Fullscreen | `F11`, double-click without movement | pre-staged (§4.2) |
 | Animation pause / play | Space | |
@@ -1071,6 +1071,10 @@ Added 2026-12-12 (requirements for later milestones):
 - **Animation:** keys only, no on-screen controls.
 - **Moving between images (2026-12-14):** the window keeps its size; the next image is fitted in
   it (M5b).
+- **The wheel zooms (2026-12-14):** about the pointer, with or without Ctrl ("zoom in right
+  here"); it no longer steps through the folder (§4.5's wheel navigation is withdrawn).
+- **No file (2026-12-14):** the window opens on the logo, and the title says "nothing to show"
+  (it used to print that and exit).
 - **Our own JPEG entropy decoder:** not in the MVP. A stretch goal after v1, shipped as a separate
   crate in its own repository, since a fast pure-Rust JPEG decoder is useful beyond Cartouche.
 
