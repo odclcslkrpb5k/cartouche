@@ -322,19 +322,6 @@ proptest::proptest! {
 }
 
 #[test]
-fn a_palette_tiff_is_refused_by_name() {
-    // tiff 0.11 does not decode palette images; the title must say so, not "corrupt".
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/refused/palette.tif");
-    let data = std::fs::read(path).unwrap();
-    let format = sniff(&data).expect("sniffs as TIFF");
-    let info = format.probe(&data, Limits::default()).unwrap();
-    assert_eq!(
-        format.decode(&data, &info, info.stored, Limits::default()).err(),
-        Some(FormatError::Unsupported("palette TIFF"))
-    );
-}
-
-#[test]
 fn one_pixel_thin_jpegs_decode_at_least_every_hint() {
     // jpeg-decoder takes the first DCT scale at which either axis meets its request, and a
     // one-pixel axis meets any request: the adapter must not let it (M3 fuzzing).

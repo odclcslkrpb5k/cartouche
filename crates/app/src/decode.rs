@@ -324,16 +324,24 @@ fn draw(
 
 /// The image as a PNG for the clipboard (docs/plan.md §4.8): full resolution, the file's
 /// orientation and the view's flips and turns applied, so what is pasted looks like what is
-/// shown. An animation gives its still image.
-pub(crate) fn encode_png(loaded: &mut Loaded, view: Orientation) -> Result<Vec<u8>, String> {
-    let Loaded::Image { format, data, info, cache, .. } = loaded else {
+/// shown. For an animation, `frame` is the frame showing (composed in full); without one, its
+/// still image.
+pub(crate) fn encode_png(
+    loaded: &mut Loaded,
+    view: Orientation,
+    frame: Option<u32>,
+) -> Result<Vec<u8>, String> {
+    let Loaded::Image { format, data, info, cache, animated, .. } = loaded else {
         return Err("nothing to copy".into());
     };
-    let full = match cache.as_deref().map(Pyramid::base).filter(|r| r.size == info.stored) {
-        Some(raster) => raster.clone(),
-        None => contain(|| format.decode(data, info, info.stored, Limits::default()))
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?,
+    let full = match (frame, animated.as_deref_mut()) {
+        (Some(n), Some(anim)) => anim.frame(n).map_err(|e| e.to_string())?.3.raster.clone(),
+        _ => match cache.as_deref().map(Pyramid::base).filter(|r| r.size == info.stored) {
+            Some(raster) => raster.clone(),
+            None => contain(|| format.decode(data, info, info.stored, Limits::default()))
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?,
+        },
     };
     let shown = cartouche_pipeline::orient(&full, info.orientation.then(view))
         .ok_or("the image could not be turned")?;

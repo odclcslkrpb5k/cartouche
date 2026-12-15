@@ -836,8 +836,14 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   through resvg. Every format: conformance fixtures against independent encoders and
   renderers (most decode exactly; lossy WebP matches libwebp bit for bit; SVG against librsvg
   within measured anti-aliasing tolerances), fuzz seeds and fuzzing (a real JPEG bug found and
-  fixed), a peak-memory ceiling, and plants. SVG text is drawn (owner, 2026-12-13). Open:
-  palette TIFF, which tiff 0.11 refuses.
+  fixed), a peak-memory ceiling, and plants. SVG text is drawn (owner, 2026-12-13).
+  **Palette TIFF (2026-12-16):** tiff 0.11 refuses it, so the adapter hands the crate a copy
+  whose pages say grey (the `PhotometricInterpretation` entry rewritten in place, classic and
+  BigTIFF, either byte order), reads the indices as grey samples (1, 2, 4, 8 or 16 bits) and
+  looks them up in `ColorMap` as libtiff does (the high byte, or the entry itself when every
+  entry is below 256). Fixtures: 8-bit raw and LZW from Pillow, 4- and 1-bit big-endian at an
+  odd width from ImageMagick, all exact against Pillow; seeded and fuzzed (3 minutes, clean);
+  plants for the bit order and the entry byte.
   **SVG text on the desktop (2026-12-13, idle, n=15 interleaved with a text-free SVG and the
   floor):** text costs about 25 ms of render in the helper (median 64 against 39 ms, slow clock
   mode, 14 and 12 runs), all of it hidden behind the window manager's map: exec to the correct
@@ -1025,6 +1031,9 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   (50 fps), 498 frames, median 0.28 ms, p99 0.48 ms, max 0.50 ms. Presents land well within a
   millisecond or two of their deadlines; what the compositor adds to photon is not measured
   (xfwm4 gives no frame-timing feedback, §6).
+  **Copying an animation (2026-12-16):** Ctrl+C copies the frame showing, paused or playing
+  (the helper composes that frame in full), not the still image; tested against ImageMagick's
+  composition of the disposal GIF's frame 2.
   **The gate under load (2026-12-15).** The clipboard scenarios failed now and then while other
   sessions loaded the host. Reproduced with busy loops in the container, and explained by the
   probe naming the viewer's exit status and the viewer saying on its timeline what closed it: a

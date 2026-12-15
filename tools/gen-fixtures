@@ -386,12 +386,18 @@ def tiff_fixtures():
     for name, size in [("thin-1792x1.jpg", (1792, 1)), ("tall-1x1792.jpg", (1, 1792))]:
         with open(os.path.join(edge, name), "wb") as f:
             f.write(encode(pattern(*size), "JPEG", quality=90))
-    # Palette TIFF is refused by name (tiff 0.11 does not decode it): kept apart, for that test.
-    refused = os.path.join(ROOT, "refused")
-    os.makedirs(refused, exist_ok=True)
+    # Palette (2026-12-16; tiff 0.11 refuses it, the adapter reads it as grey and looks the
+    # indices up): 8-bit from Pillow, raw and LZW; 4- and 1-bit from ImageMagick, big-endian, an
+    # odd width so rows end inside a byte. The reference is Pillow's own reading.
     pal = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=200)
-    with open(os.path.join(refused, "palette.tif"), "wb") as f:
-        f.write(encode(pal, "TIFF"))
+    w.add("palette8.tif", encode(pal, "TIFF"), pal.convert("RGB"))
+    w.add("palette8-lzw.tif", encode(pal, "TIFF", compression="tiff_lzw"), pal.convert("RGB"))
+    for bits in (4, 1):
+        data = magick(pattern(37, 11), "tiff:-", "-colors", str(1 << bits), "-type", "Palette",
+                      "-depth", str(bits), "-endian", "MSB", "-compress", "None")
+        img = Image.open(io.BytesIO(data))
+        assert data[:2] == b"MM" and img.tag_v2[262] == 3 and img.tag_v2[258] == (bits,), (bits, dict(img.tag_v2))
+        w.add(f"palette{bits}-be.tif", data, img.convert("RGB"))
     w.add("orientation6.tif", encode(rgb, "TIFF", tiffinfo={274: 6}), rgb, orientation=6)
     w.add("reduced-page-first.tif", tiff_pages([(pattern(32, 24), 1), (rgb, 0)]), rgb)
     w.add("full-page-first.tif", tiff_pages([(rgb, 0), (pattern(32, 24), 1)]), rgb)

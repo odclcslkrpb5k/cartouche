@@ -494,17 +494,21 @@ struct Clip {
 
 /// The image at `path` as a PNG with `view` applied, through a decode helper of its own (the
 /// in-process decoder only if the helper cannot start, as for showing).
-fn encode_copy(path: std::path::PathBuf, view: Orientation) -> Result<Vec<u8>, String> {
+fn encode_copy(
+    path: std::path::PathBuf,
+    view: Orientation,
+    frame: Option<u32>,
+) -> Result<Vec<u8>, String> {
     let source = Source::File(path);
     if let Ok(mut helper) = Helper::spawn(&source) {
         return match helper.probed() {
-            Ok(Probed::Image { .. }) => helper.encode_png(view),
+            Ok(Probed::Image { .. }) => helper.encode_png(view, frame),
             Ok(Probed::Failed(reason)) => Err(reason),
             Err(failure) => Err(failure.reason().to_owned()),
         };
     }
     let (mut loaded, _probed) = load(&source);
-    crate::decode::encode_png(&mut loaded, view)
+    crate::decode::encode_png(&mut loaded, view, frame)
 }
 
 /// An image being opened on a worker: what was asked, since when, whether the title has said
@@ -817,9 +821,11 @@ impl Session {
         let note = if display.own_clipboard(shown)? {
             let (tx, rx) = mpsc::channel();
             let view = self.view;
+            // An animation copies the frame showing (paused on it, or as it plays).
+            let frame = self.playback.as_ref().map(|p| p.frame);
             std::thread::spawn(move || {
                 // The viewer may have moved on: nothing to tell.
-                if tx.send(encode_copy(path, view)).is_err() {}
+                if tx.send(encode_copy(path, view, frame)).is_err() {}
             });
             self.clip = Some(Clip { png: None, coming: Some(rx) });
             "copied"

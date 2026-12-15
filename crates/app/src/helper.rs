@@ -244,13 +244,23 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
 }
 
 /// A copy request: the tag, then the view's EXIF value.
-pub(crate) fn encode_png_request(view: Orientation) -> Vec<u8> {
-    [&b"png"[..], &[u8::try_from(view.exif()).unwrap_or(1)]].concat()
+/// For an animation, the frame showing follows as four bytes (little-endian); none for a still.
+pub(crate) fn encode_png_request(view: Orientation, frame: Option<u32>) -> Vec<u8> {
+    let mut out = [&b"png"[..], &[u8::try_from(view.exif()).unwrap_or(1)]].concat();
+    if let Some(n) = frame {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+    out
 }
 
-pub(crate) fn decode_png_request(b: &[u8]) -> Option<Orientation> {
+pub(crate) fn decode_png_request(b: &[u8]) -> Option<(Orientation, Option<u32>)> {
+    let view = |v: u8| Orientation::from_exif(u16::from(v));
     match b {
-        [b'p', b'n', b'g', v] => Orientation::from_exif(u16::from(*v)),
+        [b'p', b'n', b'g', v] => Some((view(*v)?, None)),
+        [b'p', b'n', b'g', v, n @ ..] => {
+            let frame: [u8; 4] = n.try_into().ok()?;
+            Some((view(*v)?, Some(u32::from_le_bytes(frame))))
+        }
         _ => None,
     }
 }
@@ -518,10 +528,14 @@ impl Helper {
     ///
     /// # Errors
     /// The helper died, garbled its answer, or could not encode (the reason).
-    pub(crate) fn encode_png(&mut self, view: Orientation) -> Result<Vec<u8>, String> {
+    pub(crate) fn encode_png(
+        &mut self,
+        view: Orientation,
+        frame: Option<u32>,
+    ) -> Result<Vec<u8>, String> {
         /// The largest copy taken from a helper: a PNG of the largest image `Limits` allow.
         const MAX_PNG: usize = 1 << 30;
-        send(&mut self.stream, &encode_png_request(view)).map_err(|e| e.to_string())?;
+        send(&mut self.stream, &encode_png_request(view, frame)).map_err(|e| e.to_string())?;
         let deadline = Instant::now() + self.deadlines.1;
         let (bytes, fd) = recv_with_fd(&mut self.stream, Some(deadline))
             .map_err(|e| failure(&e).reason().to_owned())?;
@@ -673,10 +687,10 @@ fn serve(mut stream: UnixStream, source: &Source) -> Result<(), u8> {
         };
         // A request with no frame: the image as a PNG for the clipboard (docs/plan.md §4.8).
         let Some(fd) = fd else {
-            let view = decode_png_request(&bytes).ok_or(5u8)?;
+            let (view, frame) = decode_png_request(&bytes).ok_or(5u8)?;
             // The PNG in a sealed memfd of its own (megabytes: no socket message is that long),
             // its length in the answer.
-            let sent = match encode_png(&mut loaded, view).and_then(|png| {
+            let sent = match encode_png(&mut loaded, view, frame).and_then(|png| {
                 let (mut memory, fd) = FrameMemory::new(png.len()).map_err(|e| e.to_string())?;
                 memory.bytes_mut().copy_from_slice(&png);
                 Ok((png.len(), fd))
@@ -851,7 +865,7 @@ mod tests {
             .join("../formats/tests/fixtures/png/rgb8.png");
         let mut h = in_process(crate::decode::Source::File(path.clone()));
         assert!(matches!(h.probed(), Ok(Probed::Image { .. })));
-        let png = h.encode_png(Orientation::Rotate90).unwrap();
+        let png = h.encode_png(Orientation::Rotate90, None).unwrap();
         let read = |bytes: &[u8]| {
             let format = cartouche_formats::sniff(bytes).unwrap();
             let info = format.probe(bytes, cartouche_format::Limits::default()).unwrap();
@@ -861,10 +875,41 @@ mod tests {
         let want = cartouche_pipeline::orient(&original, Orientation::Rotate90).unwrap();
         assert_eq!(read(&png), want);
         assert_eq!(
-            super::decode_png_request(&super::encode_png_request(Orientation::Rotate270)),
-            Some(Orientation::Rotate270)
+            super::decode_png_request(&super::encode_png_request(Orientation::Rotate270, None)),
+            Some((Orientation::Rotate270, None))
+        );
+        assert_eq!(
+            super::decode_png_request(&super::encode_png_request(
+                Orientation::Identity,
+                Some(70_000)
+            )),
+            Some((Orientation::Identity, Some(70_000)))
         );
         assert_eq!(super::decode_png_request(b"png"), None);
+    }
+
+    #[test]
+    fn a_copy_of_an_animation_is_the_frame_showing() {
+        // Frame 2 of the disposal GIF, as ImageMagick composes it (the fixture's reference); a
+        // transparent pixel's colour is not compared.
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/anim");
+        let mut h = in_process(crate::decode::Source::File(dir.join("disposal.gif")));
+        assert!(matches!(h.probed(), Ok(Probed::Image { animated: true, .. })));
+        let png = h.encode_png(Orientation::Identity, Some(2)).unwrap();
+        let format = cartouche_formats::sniff(&png).unwrap();
+        let info = format.probe(&png, cartouche_format::Limits::default()).unwrap();
+        let got =
+            format.decode(&png, &info, info.stored, cartouche_format::Limits::default()).unwrap();
+        let pam = std::fs::read(dir.join("disposal.f2.pam")).unwrap();
+        let body = &pam[pam.windows(7).position(|w| w == b"ENDHDR\n").unwrap() + 7..];
+        assert_eq!(got.pixels.len(), body.len());
+        let same = got
+            .pixels
+            .chunks(4)
+            .zip(body.chunks(4))
+            .all(|(p, q)| p == q || (p[3] == 0 && q[3] == 0));
+        assert!(same, "the copy is not frame 2");
     }
 
     #[test]

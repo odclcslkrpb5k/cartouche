@@ -4,9 +4,11 @@
 //! On top of what the crate does: the full-resolution page is chosen, not a reduced-resolution
 //! one (`NewSubfileType` bit 0, plan §5 "Pages"); `WhiteIsZero` grey is inverted; associated (premultiplied) alpha is divided out; CMYK is converted
 //! naively (no profile); 16-bit samples are rounded to 8. Orientation comes from the TIFF tag
-//! itself, the ICC profile from its tag. Refused, by name: JPEG compression (it would need a
-//! second JPEG decoder, `zune-jpeg`; M3 decision), palette images (the crate refuses them),
-//! `YCbCr`, CIE Lab, floating-point samples.
+//! itself, the ICC profile from its tag. Palette images, which the crate refuses, are read
+//! through a copy whose pages say grey (`palette_as_grey`): the crate reads the colour indices
+//! as grey samples, and they are looked up in the `ColorMap` here. Refused, by name: JPEG
+//! compression (it would need a second JPEG decoder, `zune-jpeg`; M3 decision), `YCbCr`, CIE
+//! Lab, floating-point samples.
 //!
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
@@ -95,6 +97,127 @@ fn unpremultiply(c: u8, a: u8) -> u8 {
         .checked_div(u32::from(a))
         .unwrap_or(0);
     u8::try_from(v.min(255)).unwrap_or(u8::MAX)
+}
+
+/// The integer of `N` bytes at `at`, in the file's byte order.
+fn bytes_at<const N: usize>(data: &[u8], at: usize) -> Option<[u8; N]> {
+    data.get(at..at.checked_add(N)?)?.try_into().ok()
+}
+
+fn u16_at(data: &[u8], at: usize, le: bool) -> Option<u16> {
+    bytes_at(data, at).map(if le { u16::from_le_bytes } else { u16::from_be_bytes })
+}
+
+fn u32_at(data: &[u8], at: usize, le: bool) -> Option<u32> {
+    bytes_at(data, at).map(if le { u32::from_le_bytes } else { u32::from_be_bytes })
+}
+
+fn u64_at(data: &[u8], at: usize, le: bool) -> Option<u64> {
+    bytes_at(data, at).map(if le { u64::from_le_bytes } else { u64::from_be_bytes })
+}
+
+/// A copy of `data` in which every page of the main chain that says "RGB palette"
+/// (`PhotometricInterpretation` 3) says "grey, black is zero" (1) instead, so the crate reads its
+/// colour indices as grey samples. `None` when the file cannot be walked or has no such page.
+/// At most 64 pages are walked, so a chain that loops ends.
+fn palette_as_grey(data: &[u8]) -> Option<Vec<u8>> {
+    const PHOTOMETRIC: u16 = 262;
+    const SHORT: u16 = 3;
+    const PALETTE: u16 = 3;
+    let le = match data.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    // BigTIFF (43): eight-byte counts and offsets, 20-byte entries with the value at 12.
+    let big = u16_at(data, 2, le)? == 43;
+    let (count_len, entry_len, value_at) = if big { (8, 20, 12) } else { (2, 12, 8) };
+    let offset =
+        |at: usize| if big { u64_at(data, at, le) } else { u32_at(data, at, le).map(u64::from) };
+    let mut out = data.to_vec();
+    let mut changed = false;
+    let mut ifd = offset(if big { 8 } else { 4 })?;
+    for _ in 0..64 {
+        let at = usize::try_from(ifd).ok()?;
+        if at == 0 {
+            break;
+        }
+        let count = if big { u64_at(data, at, le)? } else { u64::from(u16_at(data, at, le)?) };
+        let count = usize::try_from(count).ok()?;
+        let first = at.checked_add(count_len)?;
+        for i in 0..count {
+            let entry = first.checked_add(i.checked_mul(entry_len)?)?;
+            let value = entry.checked_add(value_at)?;
+            if u16_at(data, entry, le)? == PHOTOMETRIC
+                && u16_at(data, entry.checked_add(2)?, le)? == SHORT
+                && u16_at(data, value, le)? == PALETTE
+            {
+                let grey = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
+                out.get_mut(value..value.checked_add(2)?)?.copy_from_slice(&grey);
+                changed = true;
+            }
+        }
+        ifd = offset(first.checked_add(count.checked_mul(entry_len)?)?)?;
+    }
+    changed.then_some(out)
+}
+
+/// RGB pixels for a palette page read as grey: its `bits`-bit indices (`samples`, rows packed
+/// to whole bytes below 8 bits) looked up in `map`, the `ColorMap` tag (every red, then every
+/// green, then every blue, 16 bits each). As libtiff reads it: the high byte of each entry
+/// (writers scale by 256 or by 257), or the entry itself when every entry is below 256 (old
+/// writers' 8-bit maps, libtiff's `checkcmap`).
+fn from_palette(
+    samples: &DecodingResult,
+    bits: u8,
+    width: u32,
+    map: &[u16],
+) -> Result<Vec<u8>, FormatError> {
+    let entries = 1usize.checked_shl(u32::from(bits)).unwrap_or(0);
+    if bits == 0 || bits > 16 || map.len() != entries.saturating_mul(3) {
+        return Err(FormatError::Corrupt("a TIFF palette of the wrong length"));
+    }
+    let width = usize::try_from(width).unwrap_or(usize::MAX);
+    let indices: Vec<usize> = match (samples, bits) {
+        (DecodingResult::U8(v), 8) => v.iter().map(|&i| usize::from(i)).collect(),
+        (DecodingResult::U16(v), 16) => v.iter().map(|&i| usize::from(i)).collect(),
+        (DecodingResult::U8(v), 1 | 2 | 4) => {
+            // Each row starts on a byte; the first pixel in the high bits (FillOrder 1).
+            let (shifts, mask): (&[u32], u8) = match bits {
+                1 => (&[7, 6, 5, 4, 3, 2, 1, 0], 1),
+                2 => (&[6, 4, 2, 0], 3),
+                _ => (&[4, 0], 15),
+            };
+            let row = width.div_ceil(shifts.len());
+            v.chunks(row.max(1))
+                .flat_map(|r| {
+                    r.iter()
+                        .flat_map(|&byte| {
+                            shifts
+                                .iter()
+                                .map(move |&s| usize::from(byte.checked_shr(s).unwrap_or(0) & mask))
+                        })
+                        .take(width)
+                })
+                .collect()
+        }
+        _ => return Err(FormatError::Unsupported("a palette TIFF of this depth")),
+    };
+    let eight_bit = map.iter().all(|&v| v < 256);
+    let to8 = |v: u16| {
+        let [high, low] = v.to_be_bytes();
+        if eight_bit { low } else { high }
+    };
+    let (red, rest) = map.split_at(entries);
+    let (green, blue) = rest.split_at(entries);
+    indices
+        .into_iter()
+        .map(|i| match (red.get(i), green.get(i), blue.get(i)) {
+            (Some(&r), Some(&g), Some(&b)) => Ok([to8(r), to8(g), to8(b)]),
+            _ => Err(FormatError::Corrupt("a TIFF palette index out of range")),
+        })
+        .collect::<Result<Vec<[u8; 3]>, _>>()
+        .map(Vec::into_flattened)
 }
 
 /// Every sample, already 8 bits, as RGB or RGBA pixels for `colour`.
@@ -222,9 +345,26 @@ impl Format for Tiff {
         {
             return Err(FormatError::Unsupported("JPEG-compressed TIFF"));
         }
-        // tiff 0.11 refuses palette images before any sample is read: said by name here.
+        // tiff 0.11 refuses palette images: read through a copy whose pages say grey.
         if d.find_tag_unsigned::<u16>(Tag::PhotometricInterpretation).ok().flatten() == Some(3) {
-            return Err(FormatError::Unsupported("palette TIFF"));
+            let map = d
+                .find_tag_unsigned_vec::<u16>(Tag::ColorMap)
+                .ok()
+                .flatten()
+                .ok_or(FormatError::Corrupt("a palette TIFF without its palette"))?;
+            let grey = palette_as_grey(data)
+                .ok_or(FormatError::Corrupt("a palette TIFF whose pages could not be walked"))?;
+            let mut d = decoder(&grey, limits)?;
+            full_resolution(&mut d)?;
+            if size_of(&mut d)? != size {
+                return Err(FormatError::Corrupt("the TIFF changed between probe and decode"));
+            }
+            let ColorType::Gray(bits) = d.colortype().map_err(|e| error(&e))? else {
+                return Err(FormatError::Unsupported("a palette TIFF with extra samples"));
+            };
+            let samples = d.read_image().map_err(|e| error(&e))?;
+            let pixels = from_palette(&samples, bits, size.width(), &map)?;
+            return Raster::new(size, Channels::Rgb, pixels);
         }
         let colour = d.colortype().map_err(|e| error(&e))?;
         let photometric: u16 =

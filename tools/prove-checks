@@ -515,6 +515,22 @@ plant_opening_never_shown() {
   sed -i 's/^        if request.window != window {$/        if request.window == window {/' crates/app/src/view.rs
 }
 
+# A copy of an animation is always its first frame, whatever shows.
+plant_copy_first_frame_only() {
+  sed -i 's/^        (Some(n), Some(anim)) => anim.frame(n).map_err(|e| e.to_string())?.3.raster.clone(),$/        (Some(_n), Some(anim)) => anim.frame(0).map_err(|e| e.to_string())?.3.raster.clone(),/' crates/app/src/decode.rs
+}
+
+# Palette TIFF: indices below 8 bits read from the low bits first (FillOrder 1 is high first).
+plant_palette_low_bits_first() {
+  sed -i -e 's/^                1 => (&\[7, 6, 5, 4, 3, 2, 1, 0\], 1),$/                1 => (\&[0, 1, 2, 3, 4, 5, 6, 7], 1),/' \
+    -e 's/^                _ => (&\[4, 0\], 15),$/                _ => (\&[0, 4], 15),/' crates/format-tiff/src/lib.rs
+}
+
+# Palette TIFF: every 16-bit palette entry taken as an old 8-bit one (its low byte).
+plant_palette_low_byte() {
+  sed -i 's/^    let eight_bit = map.iter().all(|&v| v < 256);$/    let eight_bit = map.iter().all(|\&v| v < 65535);/' crates/format-tiff/src/lib.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -707,6 +723,9 @@ plants=(
   "step_shows_next_kept|display (Xvfb flicker gate)|xtest: FAILED: animation step"
   "tile_ignores_maximized|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone"
   "opening_never_shown|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown"
+  "copy_first_frame_only|tests|a_copy_of_an_animation_is_the_frame_showing"
+  "palette_low_bits_first|tests|palette(4|1)-be.tif: "
+  "palette_low_byte|tests|palette8(-lzw)?.tif: "
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

@@ -56,7 +56,7 @@ cartouche --from-clipboard     # the image on the clipboard
 | `m`, `v` | flip horizontally, vertically |
 | `r`, `R` | rotate clockwise, counter-clockwise |
 | `t` | tile a small image (textures, patterns) |
-| Ctrl+C | copy the image as shown, at full size, to the clipboard |
+| Ctrl+C | copy the image as shown (an animation's frame showing), at full size, to the clipboard |
 | Ctrl+V | show the image on the clipboard |
 | Space | pause or play an animation |
 | `.`, `,` | step an animation forwards or backwards |
