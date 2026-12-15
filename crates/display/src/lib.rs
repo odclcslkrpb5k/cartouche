@@ -7,4 +7,7 @@ mod x11;
 
 pub use layout::{ByteOrder, LayoutError, VisualFormat, layout_for};
 pub use shm::FrameMemory;
-pub use x11::{Display, DisplayError, Extents, ExtentsSource, Kept, Pending, Shown, UiEvent};
+pub use x11::{
+    ClipboardRequest, Display, DisplayError, Extents, ExtentsSource, Kept, Pending, Shown, UiEvent,
+    Wanted,
+};

@@ -13,7 +13,9 @@ use crate::helper::Helper;
 use crate::keys::{self, Action};
 use crate::title;
 use crate::zoom::{self, Zoom};
-use cartouche_display::{Display, DisplayError, FrameMemory, Kept, UiEvent};
+use cartouche_display::{
+    ClipboardRequest, Display, DisplayError, FrameMemory, Kept, UiEvent, Wanted,
+};
 use cartouche_format::{Orientation, Size};
 use cartouche_pipeline::{Plan, fit, plan};
 use std::fmt;
@@ -260,10 +262,12 @@ pub(crate) fn show(
     config_error: Option<ConfigError>,
 ) -> Result<(), ViewError> {
     let mut timeline = Timeline::new();
-    let name = match &source {
-        Source::File(p) => title::display_name(p.file_name().unwrap_or(p.as_os_str())),
-        Source::Pattern(s) => format!("pattern {}×{}", s.width(), s.height()),
-        Source::Nothing => "Cartouche".to_owned(),
+    let (name, path) = match &source {
+        Source::File(p) => {
+            (title::display_name(p.file_name().unwrap_or(p.as_os_str())), Some(p.clone()))
+        }
+        Source::Pattern(s) => (format!("pattern {}×{}", s.width(), s.height()), None),
+        Source::Nothing => ("Cartouche".to_owned(), None),
     };
     let mut decoder = Decoder::spawn(source);
     timeline.mark("spawned");
@@ -339,6 +343,8 @@ pub(crate) fn show(
     };
     let mut session = Session {
         name,
+        path,
+        clip: None,
         image,
         view: Orientation::Identity,
         config,
@@ -367,6 +373,10 @@ pub(crate) fn show(
 /// The window after its first frame: what the keys change (docs/plan.md §4.5).
 struct Session {
     name: String,
+    /// The file shown, if any (a copy decodes it again, at full resolution).
+    path: Option<std::path::PathBuf>,
+    /// What this window has put on the clipboard (docs/plan.md §4.8), while it holds it.
+    clip: Option<Clip>,
     /// The image's size as the file shows it (EXIF applied); `None` for an error window.
     image: Option<Size>,
     /// The view transform from `m`, `v`, `r` and `R`.
@@ -425,6 +435,27 @@ fn fits_keep_budget(frames: usize, each: usize) -> bool {
 enum Ahead {
     Drawn(FrameMemory, FrameInfo),
     Kept(usize, FrameInfo),
+}
+
+/// What this window has put on the clipboard: the PNG once encoded, or the worker encoding it.
+struct Clip {
+    png: Option<std::sync::Arc<[u8]>>,
+    coming: Option<mpsc::Receiver<Result<Vec<u8>, String>>>,
+}
+
+/// The image at `path` as a PNG with `view` applied, through a decode helper of its own (the
+/// in-process decoder only if the helper cannot start, as for showing).
+fn encode_copy(path: std::path::PathBuf, view: Orientation) -> Result<Vec<u8>, String> {
+    let source = Source::File(path);
+    if let Ok(mut helper) = Helper::spawn(&source) {
+        return match helper.probed() {
+            Ok(Probed::Image { .. }) => helper.encode_png(view),
+            Ok(Probed::Failed(reason)) => Err(reason),
+            Err(failure) => Err(failure.reason().to_owned()),
+        };
+    }
+    let (mut loaded, _probed) = load(&source);
+    crate::decode::encode_png(&mut loaded, view)
 }
 
 /// A one-time note for the title.
@@ -500,7 +531,10 @@ impl Session {
             last_event = Instant::now();
             let fast = matches!(event, UiEvent::Resized(_) | UiEvent::Drag { .. });
             match self.handle(display, shown, decoder, event)? {
-                Step::Close => return Ok(()),
+                Step::Close => {
+                    self.hand_over_clipboard(display, shown)?;
+                    return Ok(());
+                }
                 Step::Redraw => soft = self.reshow(display, shown, decoder, fast)?,
                 Step::Nothing => {}
             }
@@ -688,8 +722,88 @@ impl Session {
                 self.drag = None;
                 Step::Nothing
             }
-            UiEvent::Close | UiEvent::Key { .. } | UiEvent::DoubleClick | UiEvent::Resized(_) => {
-                Step::Nothing
+            UiEvent::Close
+            | UiEvent::Key { .. }
+            | UiEvent::DoubleClick
+            | UiEvent::Resized(_)
+            | UiEvent::ClipboardRequest(_)
+            | UiEvent::ClipboardLost
+            | UiEvent::ClipboardSaved => Step::Nothing,
+        }
+    }
+
+    /// Ctrl+C: takes the clipboard at once (one `SetSelectionOwner`) and starts encoding the
+    /// image, at full resolution and as shown, on a worker through its own decode helper; a
+    /// paste waits for it (docs/plan.md §4.8).
+    fn copy(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+    ) -> Result<Step, ViewError> {
+        let (Some(path), Some(image)) = (self.path.clone(), self.image) else {
+            return Ok(Step::Nothing);
+        };
+        let note = if display.own_clipboard(shown)? {
+            let (tx, rx) = mpsc::channel();
+            let view = self.view;
+            std::thread::spawn(move || {
+                // The viewer may have moved on: nothing to tell.
+                if tx.send(encode_copy(path, view)).is_err() {}
+            });
+            self.clip = Some(Clip { png: None, coming: Some(rx) });
+            "copied"
+        } else {
+            "the clipboard could not be taken"
+        };
+        self.skipped.set(note.to_owned());
+        let drawn = self.job(display.layout(), shown.size(), false).1;
+        display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+        Ok(Step::Nothing)
+    }
+
+    /// Answers a request for the clipboard: the formats offered, or the PNG (waiting for the
+    /// encoder if it has not finished, up to `COPY_DEADLINE`), or a refusal.
+    fn answer_clipboard(
+        &mut self,
+        display: &mut Display,
+        request: ClipboardRequest,
+    ) -> Result<(), ViewError> {
+        const COPY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+        let png = match (request.wants(), self.clip.as_mut()) {
+            (Wanted::Png, Some(clip)) => {
+                if let Some(rx) = clip.coming.take() {
+                    clip.png =
+                        rx.recv_timeout(COPY_DEADLINE).ok().and_then(Result::ok).map(Into::into);
+                }
+                clip.png.clone()
+            }
+            (Wanted::Targets | Wanted::Other, _) | (Wanted::Png, None) => None,
+        };
+        display.answer_clipboard(request, png)?;
+        Ok(())
+    }
+
+    /// On close, while holding the clipboard: the clipboard manager, if one runs, is asked to
+    /// take a copy, and its requests are answered until it has, or `HANDOVER_DEADLINE` passes.
+    /// Without a manager the copy goes with the window (the X11 model).
+    fn hand_over_clipboard(
+        &mut self,
+        display: &mut Display,
+        shown: &mut cartouche_display::Shown,
+    ) -> Result<(), ViewError> {
+        const HANDOVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+        if self.clip.is_none() || !display.hand_over_clipboard(shown)? {
+            return Ok(());
+        }
+        let until = Instant::now() + HANDOVER_DEADLINE;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match display.next_event_within(shown, left)? {
+                Some(UiEvent::ClipboardRequest(request)) => {
+                    self.answer_clipboard(display, request)?;
+                }
+                Some(UiEvent::ClipboardSaved | UiEvent::ClipboardLost) | None => return Ok(()),
+                Some(_) => {}
             }
         }
     }
@@ -792,6 +906,14 @@ impl Session {
         };
         let action = match event {
             UiEvent::Close => Some(Action::Close),
+            UiEvent::ClipboardRequest(request) => {
+                return self.answer_clipboard(display, request).map(|()| Step::Nothing);
+            }
+            UiEvent::ClipboardLost => {
+                self.clip = None;
+                return Ok(Step::Nothing);
+            }
+            UiEvent::ClipboardSaved => return Ok(Step::Nothing),
             UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
             UiEvent::DoubleClick => Some(Action::ToggleFullscreen),
             UiEvent::Resized(_) => return Ok(Step::Redraw),
@@ -817,6 +939,7 @@ impl Session {
             None => Step::Nothing,
             Some(Action::LeaveFullscreen) if self.restore.is_none() => Step::Nothing,
             Some(Action::Close) => Step::Close,
+            Some(Action::Copy) => self.copy(display, shown)?,
             Some(Action::View(key)) => {
                 // A flip or a turn fits the image again inside the unchanged window (§4.5).
                 self.zoom = None;
@@ -910,6 +1033,7 @@ impl Session {
         path: &std::path::Path,
     ) -> Result<Step, ViewError> {
         self.name = title::display_name(path.file_name().unwrap_or(path.as_os_str()));
+        self.path = Some(path.to_path_buf());
         self.view = Orientation::Identity;
         self.zoom = None;
         self.drag = None;

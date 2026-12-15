@@ -55,6 +55,7 @@ cartouche                      # the window opens on the logo: nothing to show
 | `m`, `v` | flip horizontally, vertically |
 | `r`, `R` | rotate clockwise, counter-clockwise |
 | `t` | tile a small image (textures, patterns) |
+| Ctrl+C | copy the image as shown, at full size, to the clipboard |
 | Space | pause or play an animation |
 | `.`, `,` | step an animation forwards or backwards |
 | `q`, `w`, Ctrl+Q, Ctrl+W | close |

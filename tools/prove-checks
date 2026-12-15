@@ -459,6 +459,16 @@ plant_window_icon_missing() {
   sed -i 's/^        if !icon.is_empty() {$/        if icon.is_empty() {/' crates/display/src/x11.rs
 }
 
+# M8a: a copy ignores the view: a turned image is copied upright.
+plant_copy_ignores_view() {
+  sed -i 's/    let shown = cartouche_pipeline::orient(\&full, info.orientation.then(view))/    let shown = cartouche_pipeline::orient(\&full, info.orientation.then(view.then(view.inverse())))/' crates/app/src/decode.rs
+}
+
+# M8a: an INCR transfer skips a byte between pieces: a large paste arrives corrupt.
+plant_incr_skips_a_byte() {
+  sed -i 's/^                t.sent = end;$/                t.sent = end.saturating_add(1);/' crates/display/src/x11.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -640,6 +650,8 @@ plants=(
   "install_exec_bare|install (into a throwaway prefix, and out)|does not name the installed binary by its full path"
   "nothing_exits|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): nothing"
   "window_icon_missing|display (Xvfb flicker gate)|xtest: FAILED: the window has no icon"
+  "copy_ignores_view|tests|a_copy_is_the_full_image_as_shown_encoded_as_png"
+  "incr_skips_a_byte|display (Xvfb flicker gate)|xtest: FAILED: copy: photo.jpg: the pasted PNG is not the image as shown"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

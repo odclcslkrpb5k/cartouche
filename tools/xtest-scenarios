@@ -397,4 +397,36 @@ for path in "--compositor" ""; do
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
+# Copy (M8a): r, then Ctrl+C (by xdotool, to the window), then xclip pastes. The clipboard
+# offers image/png, and the PNG is the file at full size, turned as shown. The photo's PNG is
+# megabytes: it comes by INCR, at full size, close to libjpeg-turbo's decode.
+copy_check() { # NAME FILE TURN(0|1) WANT_W WANT_H
+  local name=$1 file=$2 turn=$3 w=$4 h=$5 win
+  "$app" "$file" &
+  local viewer=$!
+  tools/wait-for 10 bash -c "xdotool search --name \"^$name\" >/dev/null" || true
+  win=$(xdotool search --name "^$name" | head -1)
+  if [[ -z $win ]]; then printf "xtest: FAILED: copy: %s never appeared\n" "$name"; fail=1; kill "$viewer"; return; fi
+  if ((turn)); then xdotool key --window "$win" r; fi
+  xdotool key --window "$win" ctrl+c
+  tools/wait-for 10 bash -c "xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png" ||
+    { printf "xtest: FAILED: copy: %s: the clipboard does not offer image/png\n" "$name"; fail=1; }
+  if ! timeout 30 xclip -selection clipboard -t image/png -o >"$out/copy-$name.png" ||
+    ! python3 -I -c "
+import sys; from PIL import Image, ImageChops, ImageStat
+got = Image.open(sys.argv[1]).convert(\"RGB\")
+src = Image.open(sys.argv[2]).convert(\"RGB\")
+if sys.argv[3] == \"1\": src = src.transpose(Image.Transpose.ROTATE_270)
+want = (int(sys.argv[4]), int(sys.argv[5]))
+assert got.size == want, (got.size, want)
+mean = sum(ImageStat.Stat(ImageChops.difference(got, src)).mean) / 3
+assert mean < (0.001 if sys.argv[2].endswith(\".png\") else 2.0), mean
+" "$out/copy-$name.png" "$file" "$turn" "$w" "$h"; then
+    printf "xtest: FAILED: copy: %s: the pasted PNG is not the image as shown\n" "$name"; fail=1
+  fi
+  kill "$viewer" 2>/dev/null || true
+  wait "$viewer" 2>/dev/null || true
+}
+copy_check rgb8.png crates/formats/tests/fixtures/png/rgb8.png 1 48 64
+copy_check photo.jpg "$photo" 0 3200 1600
 exit "$fail"

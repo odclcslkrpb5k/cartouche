@@ -319,6 +319,36 @@ fn draw(
     }
 }
 
+/// The image as a PNG for the clipboard (docs/plan.md §4.8): full resolution, the file's
+/// orientation and the view's flips and turns applied, so what is pasted looks like what is
+/// shown. An animation gives its still image.
+pub(crate) fn encode_png(loaded: &mut Loaded, view: Orientation) -> Result<Vec<u8>, String> {
+    let Loaded::Image { format, data, info, cache, .. } = loaded else {
+        return Err("nothing to copy".into());
+    };
+    let full = match cache.as_deref().map(Pyramid::base).filter(|r| r.size == info.stored) {
+        Some(raster) => raster.clone(),
+        None => contain(|| format.decode(data, info, info.stored, Limits::default()))
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?,
+    };
+    let shown = cartouche_pipeline::orient(&full, info.orientation.then(view))
+        .ok_or("the image could not be turned")?;
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, shown.size.width(), shown.size.height());
+    encoder.set_color(match shown.channels {
+        Channels::Rgb => png::ColorType::Rgb,
+        Channels::Rgba => png::ColorType::Rgba,
+    });
+    encoder.set_depth(png::BitDepth::Eight);
+    // Fast: a paste waits for it, and the clipboard is not an archive.
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(&shown.pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 /// Renders the frame for `params` into the frame `slot` gives.
 pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn FrameSlot) -> Outcome {
     let failed_load = matches!(loaded, Loaded::Failed);

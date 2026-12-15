@@ -21,7 +21,7 @@ use x11rb::protocol::sync::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
     ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, ExposeEvent, Gravity, ImageOrder,
-    Keycode, Keysym, PropMode, WindowClass,
+    Keycode, Keysym, PropMode, Property, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -47,7 +47,58 @@ x11rb::atom_manager! {
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_MAXIMIZED_HORZ,
+        CLIPBOARD,
+        TARGETS,
+        INCR,
+        CLIPBOARD_MANAGER,
+        SAVE_TARGETS,
+        CARTOUCHE_SAVE,
+        IMAGE_PNG: b"image/png",
     }
+}
+
+/// The largest PNG sent in one property; a larger one goes by INCR, in pieces of this size
+/// (ICCCM §2.7.2).
+const INCR_CHUNK: usize = 256 << 10;
+
+/// A request for the clipboard's contents (docs/plan.md §4.8), answered with
+/// [`Display::answer_clipboard`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardRequest {
+    requestor: u32,
+    target: u32,
+    property: u32,
+    time: u32,
+    wants: Wanted,
+}
+
+/// What a clipboard request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// The formats offered.
+    Targets,
+    /// The image as a PNG.
+    Png,
+    /// Anything else, which is refused.
+    Other,
+}
+
+impl ClipboardRequest {
+    #[must_use]
+    pub fn wants(&self) -> Wanted {
+        self.wants
+    }
+}
+
+/// A PNG being sent by INCR: to whom, where, and how much has gone.
+#[derive(Debug)]
+struct Incr {
+    requestor: u32,
+    property: u32,
+    data: std::sync::Arc<[u8]>,
+    sent: usize,
+    /// The empty piece that ends the transfer has been written.
+    ended: bool,
 }
 
 /// How long to wait for the window manager to answer `_NET_REQUEST_FRAME_EXTENTS` (M0b: it
@@ -173,6 +224,12 @@ pub enum UiEvent {
     /// A key, as its keysym with Shift and Lock applied (ICCCM's selection: `R` with Shift, `r`
     /// without), and whether Ctrl was held. The app decides what each means (docs/plan.md §4.5).
     Key { keysym: u32, ctrl: bool },
+    /// Another program wants the clipboard's contents (we own it).
+    ClipboardRequest(ClipboardRequest),
+    /// Another program took the clipboard.
+    ClipboardLost,
+    /// The clipboard manager has taken a copy (after [`Display::hand_over_clipboard`]).
+    ClipboardSaved,
 }
 
 /// A connection, with what the startup batch learnt about the screen.
@@ -202,6 +259,11 @@ pub struct Display {
     gc: Option<u32>,
     /// The last button-1 press: when and where, to tell a double click.
     last_click: Option<(Instant, i16, i16)>,
+    /// The server time of the last key or button press: what taking the clipboard must name
+    /// (ICCCM: not `CurrentTime`).
+    last_time: u32,
+    /// PNGs being sent by INCR.
+    transfers: Vec<Incr>,
     /// The margin colour as a pixel: the window's background after the first frame.
     margin_pixel: u32,
 }
@@ -362,6 +424,8 @@ impl Display {
             gc: None,
             last_click: None,
             margin_pixel: 0,
+            last_time: x11rb::CURRENT_TIME,
+            transfers: Vec::new(),
         })
     }
 
@@ -859,6 +923,173 @@ impl Display {
         Ok(reply.value32().is_some_and(|mut states| states.any(|s| held.contains(&s))))
     }
 
+    /// Takes the clipboard (docs/plan.md §4.8): one `SetSelectionOwner`, at the last key or
+    /// button press's time. Whether it was taken (the server may refuse a stale time).
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn own_clipboard(&mut self, shown: &Shown) -> Result<bool, DisplayError> {
+        let a = self.atoms;
+        self.conn.set_selection_owner(shown.window, a.CLIPBOARD, self.last_time)?;
+        let owner = self.conn.get_selection_owner(a.CLIPBOARD)?.reply()?.owner;
+        Ok(owner == shown.window)
+    }
+
+    /// Answers a clipboard request: the formats offered, the PNG (`png`), or a refusal (no PNG,
+    /// or a format not offered). A PNG over [`INCR_CHUNK`] goes by INCR, piece by piece as the
+    /// requestor takes each.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn answer_clipboard(
+        &mut self,
+        request: ClipboardRequest,
+        png: Option<std::sync::Arc<[u8]>>,
+    ) -> Result<(), DisplayError> {
+        let a = self.atoms;
+        let (to, prop) = (request.requestor, request.property);
+        let given = match (request.wants, png) {
+            (Wanted::Targets, _) => {
+                self.conn.change_property32(
+                    PropMode::REPLACE,
+                    to,
+                    prop,
+                    AtomEnum::ATOM,
+                    &[a.TARGETS, a.IMAGE_PNG],
+                )?;
+                prop
+            }
+            (Wanted::Png, Some(data)) if data.len() <= INCR_CHUNK => {
+                self.conn.change_property8(PropMode::REPLACE, to, prop, a.IMAGE_PNG, &data)?;
+                prop
+            }
+            (Wanted::Png, Some(data)) => {
+                // INCR: the size first; each piece once the requestor deletes the last.
+                let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
+                let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+                self.conn.change_window_attributes(to, &watch)?;
+                self.conn.change_property32(PropMode::REPLACE, to, prop, a.INCR, &[size])?;
+                self.transfers.push(Incr {
+                    requestor: to,
+                    property: prop,
+                    data,
+                    sent: 0,
+                    ended: false,
+                });
+                prop
+            }
+            (Wanted::Png, None) | (Wanted::Other, _) => x11rb::NONE,
+        };
+        let notify = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: request.time,
+            requestor: to,
+            selection: a.CLIPBOARD,
+            target: request.target,
+            property: given,
+        };
+        self.conn.send_event(false, to, EventMask::NO_EVENT, notify)?;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    /// The clipboard's events (docs/plan.md §4.8): a request, the clipboard lost, the manager's
+    /// copy taken; and INCR pieces taken, handled here with nothing for the app. Every other
+    /// event goes on to the caller.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only the selection events are ours")]
+    fn clipboard_event(
+        &mut self,
+        shown: &Shown,
+        event: &Event,
+    ) -> Result<Option<UiEvent>, DisplayError> {
+        let a = self.atoms;
+        Ok(match event {
+            Event::SelectionRequest(r) if r.owner == shown.window && r.selection == a.CLIPBOARD => {
+                let wants = if r.target == a.TARGETS {
+                    Wanted::Targets
+                } else if r.target == a.IMAGE_PNG {
+                    Wanted::Png
+                } else {
+                    Wanted::Other
+                };
+                // An obsolete client names no property: the target serves (ICCCM §2.2).
+                let property = if r.property == x11rb::NONE { r.target } else { r.property };
+                Some(UiEvent::ClipboardRequest(ClipboardRequest {
+                    requestor: r.requestor,
+                    target: r.target,
+                    property,
+                    time: r.time,
+                    wants,
+                }))
+            }
+            Event::SelectionClear(c) if c.owner == shown.window && c.selection == a.CLIPBOARD => {
+                self.transfers.clear();
+                Some(UiEvent::ClipboardLost)
+            }
+            Event::SelectionNotify(n)
+                if n.requestor == shown.window && n.selection == a.CLIPBOARD_MANAGER =>
+            {
+                Some(UiEvent::ClipboardSaved)
+            }
+            Event::PropertyNotify(p) if p.state == Property::DELETE => {
+                self.next_piece(p.window, p.atom)?;
+                None
+            }
+            _ => None,
+        })
+    }
+
+    /// The next INCR piece, if `window`'s `property` is a transfer the requestor has just taken
+    /// a piece of; the empty piece ends it.
+    fn next_piece(&mut self, window: u32, property: u32) -> Result<(), DisplayError> {
+        let Some(at) =
+            self.transfers.iter().position(|t| t.requestor == window && t.property == property)
+        else {
+            return Ok(());
+        };
+        let png = self.atoms.IMAGE_PNG;
+        let done = match self.transfers.get_mut(at) {
+            Some(t) if t.ended => true,
+            Some(t) => {
+                let end = t.sent.saturating_add(INCR_CHUNK).min(t.data.len());
+                let piece = t.data.get(t.sent..end).unwrap_or_default();
+                self.conn.change_property8(PropMode::REPLACE, window, property, png, piece)?;
+                t.ended = piece.is_empty();
+                t.sent = end;
+                false
+            }
+            None => false,
+        };
+        if done {
+            self.transfers.remove(at);
+        }
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    /// Asks the clipboard manager, if one runs, to take a copy before the window closes (ICCCM's
+    /// `SAVE_TARGETS`); it then asks for the contents like any requestor, and
+    /// [`UiEvent::ClipboardSaved`] says it has them. Whether a manager was asked.
+    ///
+    /// # Errors
+    /// The connection fails.
+    pub fn hand_over_clipboard(&mut self, shown: &Shown) -> Result<bool, DisplayError> {
+        let a = self.atoms;
+        if self.conn.get_selection_owner(a.CLIPBOARD_MANAGER)?.reply()?.owner == x11rb::NONE {
+            return Ok(false);
+        }
+        self.conn.convert_selection(
+            shown.window,
+            a.CLIPBOARD_MANAGER,
+            a.SAVE_TARGETS,
+            a.CARTOUCHE_SAVE,
+            self.last_time,
+        )?;
+        self.conn.flush()?;
+        Ok(true)
+    }
+
     /// Keeps a copy of the frame showing, on the server, to show again later.
     ///
     /// # Errors
@@ -1050,8 +1281,12 @@ impl Display {
     ) -> Result<Option<UiEvent>, DisplayError> {
         loop {
             let Some(event) = self.read_event(deadline)? else { return Ok(None) };
+            if let Some(ui) = self.clipboard_event(shown, &event)? {
+                return Ok(Some(ui));
+            }
             match event {
                 Event::KeyPress(k) => {
+                    self.last_time = k.time;
                     let state = u16::from(k.state);
                     let (shift, lock, ctrl) = (state & 1 != 0, state & 2 != 0, state & 4 != 0);
                     let keysym = self.keysym(k.detail, shift, lock)?;
@@ -1107,6 +1342,7 @@ impl Display {
                 }
                 Event::Expose(e) if e.window == shown.window => self.repaint(shown, &e)?,
                 Event::ButtonPress(b) if b.event == shown.window => {
+                    self.last_time = b.time;
                     let ctrl = u16::from(b.state) & 4 != 0;
                     if b.detail == 1 {
                         // Two presses within 400 ms, 3 pixels of each other: a double click.

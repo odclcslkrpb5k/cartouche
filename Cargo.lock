@@ -72,6 +72,7 @@ dependencies = [
  "cartouche-format",
  "cartouche-formats",
  "cartouche-pipeline",
+ "png",
  "rustix",
 ]
 

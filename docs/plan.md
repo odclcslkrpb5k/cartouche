@@ -1034,6 +1034,18 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   handoff), Ctrl+V paste, `--from-clipboard`. The probe's scenarios cover a drop and a paste
   with no flicker, and protocol tests run against a fake XDND source and a fake selection owner
   under Xvfb.
+  **M8a (2026-12-14): Ctrl+C.** One `SetSelectionOwner` on CLIPBOARD, at the key press's
+  time; the PNG is encoded on a worker through a decode helper of its own (full resolution, the
+  file's orientation and the view applied, fast compression) and handed back through a sealed
+  memfd (the helper socket's messages stay capped at 64 KiB). Requests: `TARGETS` (TARGETS,
+  image/png), `image/png` (waiting up to 10 s for the encoder), anything else refused. Over
+  256 KiB the PNG goes by INCR, piece by piece as the requestor deletes each. The title says
+  "copied" once. On close, while holding the clipboard, a running clipboard manager is asked
+  for `SAVE_TARGETS` and its requests answered until it confirms or 3 s pass. xtest: `r` then
+  Ctrl+C by xdotool, pasted by xclip (added to the image): the PNG fixture comes back turned and
+  exact, the 3200×1600 photo (6.8 MB, by INCR) at full size close to libjpeg-turbo's decode.
+  **Not yet:** the clipboard-manager handoff is untested (no fake manager yet); an animation
+  copies its still image.
 - **Stretch, after v1:** our own pure-Rust JPEG entropy decoder in its own repository (§11).
 
 ## 11. Decisions from the owner

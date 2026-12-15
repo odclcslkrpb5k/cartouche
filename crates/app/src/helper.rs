@@ -18,7 +18,7 @@
 //! this exists for.
 
 use crate::config::Transparency;
-use crate::decode::{FrameInfo, JobParams, Outcome, Probed, Source, load, render};
+use crate::decode::{FrameInfo, JobParams, Outcome, Probed, Source, encode_png, load, render};
 use cartouche_display::FrameMemory;
 use cartouche_format::{Orientation, PixelLayout, Size};
 use cartouche_pipeline::{Plan, Viewport, frame_len};
@@ -243,6 +243,18 @@ pub(crate) fn decode_params(b: &[u8]) -> Option<JobParams> {
     r.end(JobParams { plan, layout, margin, transparency, view, fast, viewport, tiled, frame })
 }
 
+/// A copy request: the tag, then the view's EXIF value.
+pub(crate) fn encode_png_request(view: Orientation) -> Vec<u8> {
+    [&b"png"[..], &[u8::try_from(view.exif()).unwrap_or(1)]].concat()
+}
+
+pub(crate) fn decode_png_request(b: &[u8]) -> Option<Orientation> {
+    match b {
+        [b'p', b'n', b'g', v] => Orientation::from_exif(u16::from(*v)),
+        _ => None,
+    }
+}
+
 pub(crate) fn encode_outcome(o: &Outcome) -> Vec<u8> {
     let mut out = Vec::new();
     put_text(&mut out, o.failed.as_deref());
@@ -386,9 +398,19 @@ fn recv(stream: &mut UnixStream, deadline: Instant) -> std::io::Result<Vec<u8>> 
     read_payload(stream, &[], Some(deadline))
 }
 
-/// Receives a message and the one descriptor attached to it.
-fn recv_with_fd(stream: &mut UnixStream) -> std::io::Result<(Vec<u8>, Option<OwnedFd>)> {
+/// Receives a message and the one descriptor attached to it, by `deadline` if one is given.
+fn recv_with_fd(
+    stream: &mut UnixStream,
+    deadline: Option<Instant>,
+) -> std::io::Result<(Vec<u8>, Option<OwnedFd>)> {
     use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+    if let Some(at) = deadline {
+        let left = at.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(left))?;
+    }
     let mut first = [0u8; 4];
     let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -408,7 +430,7 @@ fn recv_with_fd(stream: &mut UnixStream) -> std::io::Result<(Vec<u8>, Option<Own
     if got.bytes == 0 {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
-    let payload = read_payload(stream, first.get(..got.bytes).unwrap_or_default(), None)?;
+    let payload = read_payload(stream, first.get(..got.bytes).unwrap_or_default(), deadline)?;
     Ok((payload, fd))
 }
 
@@ -488,6 +510,33 @@ impl Helper {
     ) -> Result<(Outcome, Self), HelperFailure> {
         // On error `self` drops here: killed and reaped.
         self.exchange(params, frame).map(|outcome| (outcome, self))
+    }
+
+    /// The image as a PNG for the clipboard, with `view` applied (the decode stays in this
+    /// helper, docs/plan.md §7).
+    ///
+    /// # Errors
+    /// The helper died, garbled its answer, or could not encode (the reason).
+    pub(crate) fn encode_png(&mut self, view: Orientation) -> Result<Vec<u8>, String> {
+        /// The largest copy taken from a helper: a PNG of the largest image `Limits` allow.
+        const MAX_PNG: usize = 1 << 30;
+        send(&mut self.stream, &encode_png_request(view)).map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + self.deadlines.1;
+        let (bytes, fd) = recv_with_fd(&mut self.stream, Some(deadline))
+            .map_err(|e| failure(&e).reason().to_owned())?;
+        let garbled = || "the decode helper garbled the copy".to_owned();
+        match (bytes.split_first(), fd) {
+            (Some((1, len)), Some(fd)) => {
+                let len = len.try_into().map(u64::from_le_bytes).map_err(|_e| garbled())?;
+                let len =
+                    usize::try_from(len).ok().filter(|n| *n <= MAX_PNG).ok_or_else(garbled)?;
+                // Mapping checks the memfd is sealed at exactly that length.
+                let mut memory = FrameMemory::map(fd, len).map_err(|_e| garbled())?;
+                Ok(memory.bytes_mut().to_vec())
+            }
+            (Some((0, why)), None) => Err(String::from_utf8_lossy(why).into_owned()),
+            _ => Err(garbled()),
+        }
     }
 
     fn exchange(
@@ -614,9 +663,30 @@ fn serve(mut stream: UnixStream, source: &Source) -> Result<(), u8> {
     // (a flip, a rotation, a resize; docs/plan.md §4.5), from the raster cached in `loaded`.
     let mut first = true;
     loop {
-        let Ok((bytes, Some(fd))) = recv_with_fd(&mut stream) else {
+        let Ok((bytes, fd)) = recv_with_fd(&mut stream, None) else {
             // The viewer is gone (or never asked): after the first frame, that is the end.
             return if first { Err(4) } else { Ok(()) };
+        };
+        // A request with no frame: the image as a PNG for the clipboard (docs/plan.md §4.8).
+        let Some(fd) = fd else {
+            let view = decode_png_request(&bytes).ok_or(5u8)?;
+            // The PNG in a sealed memfd of its own (megabytes: no socket message is that long),
+            // its length in the answer.
+            let sent = match encode_png(&mut loaded, view).and_then(|png| {
+                let (mut memory, fd) = FrameMemory::new(png.len()).map_err(|e| e.to_string())?;
+                memory.bytes_mut().copy_from_slice(&png);
+                Ok((png.len(), fd))
+            }) {
+                Ok((len, fd)) => {
+                    let answer =
+                        [&[1u8][..], &u64::try_from(len).unwrap_or(u64::MAX).to_le_bytes()]
+                            .concat();
+                    send_with_fd(&mut stream, &answer, &fd)
+                }
+                Err(reason) => send(&mut stream, &[&[0u8][..], reason.as_bytes()].concat()),
+            };
+            sent.map_err(|_e| 7u8)?;
+            continue;
         };
         let params = decode_params(&bytes).ok_or(5u8)?;
         let len = frame_len(params.plan).ok_or(5u8)?;
@@ -767,6 +837,30 @@ mod tests {
             "glibc.malloc.arena_max=2:glibc.malloc.hugetlb=1"
         );
         assert_eq!(t(Some("glibc.malloc.hugetlb=0")), "glibc.malloc.hugetlb=0");
+    }
+
+    #[test]
+    fn a_copy_is_the_full_image_as_shown_encoded_as_png() {
+        // rgb8.png turned a quarter by the view: the PNG decodes (through the registry) to the
+        // file's pixels turned the same way, at full size.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/fixtures/png/rgb8.png");
+        let mut h = in_process(crate::decode::Source::File(path.clone()));
+        assert!(matches!(h.probed(), Ok(Probed::Image { .. })));
+        let png = h.encode_png(Orientation::Rotate90).unwrap();
+        let read = |bytes: &[u8]| {
+            let format = cartouche_formats::sniff(bytes).unwrap();
+            let info = format.probe(bytes, cartouche_format::Limits::default()).unwrap();
+            format.decode(bytes, &info, info.stored, cartouche_format::Limits::default()).unwrap()
+        };
+        let original = read(&std::fs::read(&path).unwrap());
+        let want = cartouche_pipeline::orient(&original, Orientation::Rotate90).unwrap();
+        assert_eq!(read(&png), want);
+        assert_eq!(
+            super::decode_png_request(&super::encode_png_request(Orientation::Rotate270)),
+            Some(Orientation::Rotate270)
+        );
+        assert_eq!(super::decode_png_request(b"png"), None);
     }
 
     #[test]

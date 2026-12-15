@@ -12,6 +12,7 @@ cartouche-display.workspace = true
 cartouche-format.workspace = true
 cartouche-formats.workspace = true
 cartouche-pipeline.workspace = true
+png.workspace = true
 rustix = { workspace = true, features = ["time", "net", "process"] }
 
 [lints]
