@@ -398,7 +398,108 @@ impl Format for Tiff {
 
 #[cfg(test)]
 mod tests {
-    use super::{to8, unpremultiply};
+    use super::{from_palette, palette_as_grey, to8, unpremultiply};
+    use cartouche_format::FormatError;
+    use tiff::decoder::DecodingResult;
+
+    /// A TIFF of one page holding only `entries` (tag, type, a single short value), classic or
+    /// `BigTIFF`, in either byte order.
+    fn tiff(le: bool, big: bool, entries: &[(u16, u16, u16)]) -> Vec<u8> {
+        let u16b = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let mut out = Vec::from(if le { *b"II" } else { *b"MM" });
+        if big {
+            out.extend(u16b(43));
+            out.extend(u16b(8));
+            out.extend(u16b(0));
+            out.extend(if le { 16u64.to_le_bytes() } else { 16u64.to_be_bytes() });
+            let count = u64::try_from(entries.len()).unwrap();
+            out.extend(if le { count.to_le_bytes() } else { count.to_be_bytes() });
+        } else {
+            out.extend(u16b(42));
+            out.extend(if le { 8u32.to_le_bytes() } else { 8u32.to_be_bytes() });
+            out.extend(u16b(u16::try_from(entries.len()).unwrap()));
+        }
+        for &(tag, kind, value) in entries {
+            out.extend(u16b(tag));
+            out.extend(u16b(kind));
+            if big {
+                out.extend(if le { 1u64.to_le_bytes() } else { 1u64.to_be_bytes() });
+                out.extend(u16b(value));
+                out.extend([0; 6]);
+            } else {
+                out.extend(if le { 1u32.to_le_bytes() } else { 1u32.to_be_bytes() });
+                out.extend(u16b(value));
+                out.extend([0; 2]);
+            }
+        }
+        out.extend(if big { vec![0; 8] } else { vec![0; 4] });
+        out
+    }
+
+    #[test]
+    fn only_a_palette_photometric_entry_is_rewritten_to_grey() {
+        for (le, big) in [(true, false), (false, false), (true, true), (false, true)] {
+            // Compression and ResolutionUnit also hold a SHORT 3, and one Photometric entry is a
+            // LONG: none of them is the palette entry.
+            let with = |photometric| {
+                tiff(le, big, &[(259, 3, 3), (262, 4, 3), (262, 3, photometric), (296, 3, 3)])
+            };
+            assert_eq!(palette_as_grey(&with(3)), Some(with(1)), "le={le} big={big}");
+            assert_eq!(palette_as_grey(&with(2)), None, "no palette page: le={le} big={big}");
+        }
+        assert_eq!(palette_as_grey(b"XX*\0\x08\0\0\0"), None);
+    }
+
+    /// A `bits`-bit palette whose red entries are `red`, green and blue zero.
+    fn map(bits: u8, red: &[u16]) -> Vec<u16> {
+        let n = 1usize.checked_shl(u32::from(bits)).unwrap();
+        let mut m = vec![0; n.checked_mul(3).unwrap()];
+        m[..red.len()].copy_from_slice(red);
+        m
+    }
+
+    fn reds(pixels: &[u8]) -> Vec<u8> {
+        pixels.chunks(3).map(|p| p[0]).collect()
+    }
+
+    #[test]
+    fn palette_indices_at_every_depth_are_looked_up() {
+        // Two bits, five pixels a row: 0 1 2 3 | 1, the row padded to a byte.
+        let two = from_palette(
+            &DecodingResult::U8(vec![0x1b, 0x40]),
+            2,
+            5,
+            &map(2, &[0, 0x100, 0x2ff, 0xff00]),
+        );
+        assert_eq!(reds(&two.unwrap()), [0, 1, 2, 255, 1]);
+        let sixteen =
+            from_palette(&DecodingResult::U16(vec![0, 65_535]), 16, 2, &map(16, &[0x1200]));
+        let mut last = map(16, &[0x1200]);
+        last[65_535] = 0xab00;
+        let sixteen_last = from_palette(&DecodingResult::U16(vec![0, 65_535]), 16, 2, &last);
+        assert_eq!(reds(&sixteen.unwrap()), [0x12, 0]);
+        assert_eq!(reds(&sixteen_last.unwrap()), [0x12, 0xab]);
+    }
+
+    #[test]
+    fn an_old_eight_bit_palette_is_read_as_is_and_256_is_sixteen_bit() {
+        let old =
+            from_palette(&DecodingResult::U8(vec![1, 2, 3]), 8, 3, &map(8, &[0, 10, 255, 255]));
+        assert_eq!(reds(&old.unwrap()), [10, 255, 255]);
+        // 256 the largest entry: a 16-bit map, its high byte 1 (not the low byte, 0).
+        let new = from_palette(&DecodingResult::U8(vec![1]), 8, 1, &map(8, &[0, 256]));
+        assert_eq!(reds(&new.unwrap()), [1]);
+    }
+
+    #[test]
+    fn a_palette_of_the_wrong_length_or_depth_is_corrupt() {
+        let corrupt = Some(FormatError::Corrupt("a TIFF palette of the wrong length"));
+        let short = from_palette(&DecodingResult::U8(vec![0]), 8, 1, &[0; 3 * 255]);
+        assert_eq!(short.err(), corrupt);
+        assert_eq!(from_palette(&DecodingResult::U8(vec![0]), 0, 1, &[0; 3]).err(), corrupt);
+        let wide = from_palette(&DecodingResult::U16(vec![0]), 17, 1, &vec![0; 3 << 17]);
+        assert_eq!(wide.err(), corrupt);
+    }
 
     #[test]
     fn sixteen_bits_round_to_eight_and_alpha_divides_out() {
