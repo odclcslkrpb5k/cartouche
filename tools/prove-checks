@@ -469,6 +469,11 @@ plant_incr_skips_a_byte() {
   sed -i 's/^                t.sent = end;$/                t.sent = end.saturating_add(1);/' crates/display/src/x11.rs
 }
 
+# M8a: closing never hands the copy to the clipboard manager.
+plant_handoff_skipped() {
+  sed -i 's/^        if self.clip.is_none() || !display.hand_over_clipboard(shown)? {$/        if self.clip.is_some() || !display.hand_over_clipboard(shown)? {/' crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -652,6 +657,7 @@ plants=(
   "window_icon_missing|display (Xvfb flicker gate)|xtest: FAILED: the window has no icon"
   "copy_ignores_view|tests|a_copy_is_the_full_image_as_shown_encoded_as_png"
   "incr_skips_a_byte|display (Xvfb flicker gate)|xtest: FAILED: copy: photo.jpg: the pasted PNG is not the image as shown"
+  "handoff_skipped|display (Xvfb flicker gate)|xtest: FAILED: the clipboard manager did not get the copy"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

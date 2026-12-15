@@ -429,4 +429,29 @@ assert mean < (0.001 if sys.argv[2].endswith(\".png\") else 2.0), mean
 }
 copy_check rgb8.png crates/formats/tests/fixtures/png/rgb8.png 1 48 64
 copy_check photo.jpg "$photo" 0 3200 1600
+# Handoff (M8a): with a clipboard manager running (the probe's fake), Ctrl+C then q: before the
+# window goes, the manager is asked to save, takes the PNG, and has the file's pixels.
+"$probe" manager "$out/saved.png" >"$out/manager.log" 2>&1 &
+manager=$!
+tools/wait-for 10 grep -q "manager: ready" "$out/manager.log" || true
+"$app" crates/formats/tests/fixtures/png/rgb8.png &
+viewer=$!
+tools/wait-for 10 bash -c "xdotool search --name \"^rgb8.png\" >/dev/null" || true
+win=$(xdotool search --name "^rgb8.png" | head -1)
+if [[ -n $win ]]; then
+  xdotool key --window "$win" ctrl+c
+  tools/wait-for 10 bash -c "xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png" || true
+  # The window may go between the key's press and release (it closes on the press).
+  xdotool key --window "$win" q 2>/dev/null || true
+fi
+tools/wait-for 15 bash -c "! kill -0 $manager 2>/dev/null" || true
+if ! wait "$manager" || ! python3 -I -c "
+import sys; from PIL import Image
+got, want = Image.open(sys.argv[1]).convert(\"RGB\"), Image.open(sys.argv[2]).convert(\"RGB\")
+assert got.size == want.size and got.tobytes() == want.tobytes()
+" "$out/saved.png" crates/formats/tests/fixtures/png/rgb8.png; then
+  printf "xtest: FAILED: the clipboard manager did not get the copy (%s)\n" "$(tr '\n' ' ' <"$out/manager.log")"; fail=1
+fi
+kill "$viewer" 2>/dev/null || true
+wait "$viewer" 2>/dev/null || true
 exit "$fail"

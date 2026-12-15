@@ -8,6 +8,7 @@
 //!
 //! Exits 0 when every rule held, 1 when one broke (each printed), 2 on a usage or setup error.
 
+mod manager;
 mod oracle;
 mod pixel;
 mod requests;
@@ -179,6 +180,23 @@ fn screen_mode(args: &[String]) -> ExitCode {
     }
 }
 
+/// The modes with arguments of their own: `screen` and `manager`.
+fn other_mode(raw: &[String]) -> Option<ExitCode> {
+    match raw.split_first().map(|(m, r)| (m.as_str(), r)) {
+        Some(("screen", rest)) => Some(screen_mode(rest)),
+        Some(("manager", [out])) => {
+            Some(match manager::run(std::path::Path::new(out), Duration::from_secs(20)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    report(&format!("manager: {e}"));
+                    ExitCode::from(1)
+                }
+            })
+        }
+        _ => None,
+    }
+}
+
 /// What every capture is held to: an animation's frames, a decoded image's close reference, or
 /// an exact one.
 fn expectation<'a>(
@@ -208,8 +226,8 @@ fn read_frames(list: &str) -> Result<Vec<pixel::Rgb>, String> {
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(("screen", rest)) = raw.split_first().map(|(m, r)| (m.as_str(), r)) {
-        return screen_mode(rest);
+    if let Some(code) = other_mode(&raw) {
+        return code;
     }
     let Some(args) = parse(raw) else {
         report(

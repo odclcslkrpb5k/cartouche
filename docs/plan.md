@@ -1044,8 +1044,10 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   for `SAVE_TARGETS` and its requests answered until it confirms or 3 s pass. xtest: `r` then
   Ctrl+C by xdotool, pasted by xclip (added to the image): the PNG fixture comes back turned and
   exact, the 3200×1600 photo (6.8 MB, by INCR) at full size close to libjpeg-turbo's decode.
-  **Not yet:** the clipboard-manager handoff is untested (no fake manager yet); an animation
-  copies its still image.
+  The handoff is tested against the probe's fake clipboard manager (`cartouche-probe manager`:
+  takes `CLIPBOARD_MANAGER`, answers the viewer's `SAVE_TARGETS` by fetching `image/png`,
+  confirms, writes the PNG): Ctrl+C then `q`, and the manager must hold the file's pixels. The
+  owner confirmed the handoff to Jackstay. **Not yet:** an animation copies its still image.
 - **Stretch, after v1:** our own pure-Rust JPEG entropy decoder in its own repository (§11).
 
 ## 11. Decisions from the owner
