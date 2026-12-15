@@ -996,8 +996,14 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   and a kept frame released while showing is first copied into the window's own pixmap. xtest
   requires the looping animation to play from the cache (the viewer says so on its timeline).
   A step (`.`, `,`) to a kept frame presents it directly: stepping back no longer replays from
-  frame 0 while the animation fits the cache (only one too large for it still replays). Not yet
-  checked by the flicker gate: the step keys themselves (unit-tested in `Playback`).
+  frame 0 while the animation fits the cache (only one too large for it still replays). The
+  flicker gate steps it (2026-12-15): the four-colour animation plays until its frames come
+  from the cache, then Space, `.` and `,`; each step must show the frame the viewer names, and
+  the title `paused n/4`, and `,` must land on the frame before.
+  **Tiling while maximized, gated (2026-12-15):** maximized by the window manager (the probe's
+  `maximize`, as the maximize button asks), `t` must tile in place: the image repeated from
+  the corner, the window still maximized and its size untouched (Xvfb's xfwm4 honours the
+  request to shrink that the owner's refused, so the size, not the tiles, shows the bug).
   **M6's checks (2026-12-14):** 103 of 103 plants caught; mutation testing of everything M6
   changed (`tools/mutants --since`, 175 mutants) left only equivalents: restarting earlier or
   later when stepping back gives the same frame (only the cost differs), an APNG's first frame
@@ -1028,6 +1034,8 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   tested the local build (fixes from that testing: crops past the image, tiling while
   maximized, the wheel zooms, no file opens the logo window, the window's icon). Installed
   from GitHub with `curl | bash` into a throwaway prefix: checksums verified, three files.
+  **Second release (2026-12-15): `04db04098f2b`**, with M8 (copy, paste, drag and drop),
+  after the owner tested the build; installed from GitHub into a throwaway prefix.
 - **M7: ship.** Logo and icon (also the error-state image, §4.6), desktop file, install,
   releases, README, third-party notices.
 - **M8: desktop integration (§4.8).** Drag and drop in, Ctrl+C copy (INCR, clipboard-manager

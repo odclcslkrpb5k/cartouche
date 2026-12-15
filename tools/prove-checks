@@ -499,6 +499,18 @@ plant_drop_not_decoded() {
   sed -i "s/^        if b == b'%' {\$/        if b == b'%' \&\& out.len() > usize::MAX - 1 {/" crates/app/src/drop.rs
 }
 
+# M6: a step goes one frame too far, both ways (the step back lands on the same frame).
+plant_step_shows_next_kept() {
+  sed -i 's/^        let index = count.map_or(n, |c| n.checked_rem(c).unwrap_or(0));$/        let index = count.map_or(n, |c| n.saturating_add(1).checked_rem(c).unwrap_or(0));/' crates/app/src/view.rs
+}
+
+# M7: both guards of tiling a maximized window gone (the maximized state ignored, and the
+# window allowed to shrink): the request the window manager refuses, as before the fix.
+plant_tile_ignores_maximized() {
+  sed -i 's/^        let managed = self.restore.is_some() || display.size_is_managed(shown)?;$/        let managed = self.restore.is_some() || (display.size_is_managed(shown)? \&\& self.tiled);/' crates/app/src/view.rs
+  sed -i 's/^        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room).max(now);$/        let grow = |now: u32, room: u32| now.saturating_mul(2).min(room);/' crates/app/src/view.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -688,6 +700,8 @@ plants=(
   "incr_paste_drops|display (Xvfb flicker gate)|xtest: FAILED pixel: from-clipboard-incr"
   "drop_never_accepted|display (Xvfb flicker gate)|xtest: FAILED pixel: drop"
   "drop_not_decoded|tests|local_files_are_decoded_to_bytes_and_the_rest_refused"
+  "step_shows_next_kept|display (Xvfb flicker gate)|xtest: FAILED: animation step"
+  "tile_ignores_maximized|display (Xvfb flicker gate)|xtest: FAILED: t on a maximized window (changed its size|did not tile it)"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"
@@ -717,6 +731,7 @@ plants=(
 strands=(
   "misspelled_lint:lint_without_canary"
   "zoom_never_nearest:stale_plant"
+  "tile_ignores_maximized:tile_window_not_doubled"
 )
 is_stranded() {
   local pair

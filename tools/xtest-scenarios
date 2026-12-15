@@ -493,6 +493,78 @@ for path in "--compositor" ""; do
   fi
 done
 let_go
+# Animation steps (M6, gated 2026-12-15): the four-colour animation plays until its frames come
+# from the cache; Space pauses, '.' steps forwards and ',' back, each to a kept frame (the
+# viewer says which). The window must show that frame's colour and the title its place.
+window_of() { # NAME: the client window titled NAME..., once it appears
+  tools/wait-for 10 bash -c "xdotool search --name \"^$1\" >/dev/null" || true
+  xdotool search --name "^$1" | head -1
+}
+colour_at() { # WINDOW X Y: the pixel there, as RRGGBB
+  import -window "$1" -crop "1x1+$2+$3" -depth 8 txt:- 2>/dev/null | grep -o "#[0-9A-F]\{6\}" | head -1 | tr -d "#"
+}
+colours=(FF0000 00FF00 0000FF FFFF00)
+env CARTOUCHE_TIMELINE_T0=1 "$app" "$out/timing.gif" >"$out/steps.log" 2>&1 &
+viewer=$!
+win=$(window_of timing.gif)
+tools/wait-for 10 grep -q "animation from kept frames=4" "$out/steps.log" || true
+step_check() { # KEY WANT_COUNT: press KEY, then the WANT_COUNTth step's frame must show
+  xdotool key --window "$win" "$1"
+  tools/wait-for 5 bash -c "[[ \$(grep -c \"stepped to kept frame\" $out/steps.log) -ge $2 ]]" || true
+  local k got
+  k=$(grep -o "stepped to kept frame [0-9]*" "$out/steps.log" | sed -n "$2p" | awk "{print \$5}")
+  got=$(colour_at "$win" 64 64)
+  if [[ -z $k || $got != "${colours[$k]}" ]] || ! xprop -id "$win" _NET_WM_NAME | grep -q "paused $((k + 1))/4"; then
+    printf "xtest: FAILED: animation step %s: frame %s, shows %s, title %s\n" "$1" "${k:-none}" "$got" "$(xprop -id "$win" _NET_WM_NAME)"
+    fail=1
+  fi
+  step=$k
+}
+if [[ -n $win ]]; then
+  xdotool key --window "$win" space
+  step_check period 1
+  first=$step
+  step_check comma 2
+  if [[ -n $first && -n $step && $step -ne $(((first + 3) % 4)) ]]; then
+    printf "xtest: FAILED: animation step back went from %s to %s\n" "$first" "$step"; fail=1
+  fi
+else
+  printf "xtest: FAILED: animation steps: the window never appeared\n"; fail=1
+fi
+kill "$viewer" 2>/dev/null || true
+wait "$viewer" 2>/dev/null || true
+# Tiling while maximized (M7 fix, gated 2026-12-15): maximized by the window manager (the
+# probe asks, as the maximize button does), t tiles in place: the image repeated from the corner.
+"$app" crates/formats/tests/fixtures/png/rgb8.png &
+viewer=$!
+win=$(window_of rgb8.png)
+if [[ -n $win ]]; then
+  "$probe" maximize "$win"
+  tools/wait-for 5 bash -c "[[ \$(xwininfo -id $win | awk \"/Width:/ {print \\\$2}\") -gt 128 ]]" || true
+  before=$(xwininfo -id "$win" | awk "/Width:|Height:/ {print \$2}" | tr "\n" x)
+  xdotool key --window "$win" t
+  tools/wait-for 5 bash -c "[[ \$(xprop -id $win _NET_WM_NAME) == *tiled* ]]" || true
+  # It tiles in place: the window stays maximized, its size untouched (a request for another
+  # size is refused by the owner's window manager, and un-maximizes the window here).
+  after=$(xwininfo -id "$win" | awk "/Width:|Height:/ {print \$2}" | tr "\n" x)
+  if [[ $before != "$after" ]] || ! xprop -id "$win" _NET_WM_STATE | grep -q MAXIMIZED_HORZ; then
+    printf "xtest: FAILED: t on a maximized window changed its size (%s to %s)\n" "$before" "$after"; fail=1
+  fi
+  import -window "$win" "$out/maximized-tiled.png" 2>/dev/null || true
+  if ! python3 -I -c "
+import sys; from PIL import Image
+got, tile = Image.open(sys.argv[1]).convert(\"RGB\"), Image.open(sys.argv[2]).convert(\"RGB\")
+assert got.width > 128, got.size
+for x, y in [(0, 0), (64, 0), (0, 48), (64, 48)]:
+  assert got.crop((x, y, x + 64, y + 48)).tobytes() == tile.tobytes(), (x, y)
+" "$out/maximized-tiled.png" crates/formats/tests/fixtures/png/rgb8.png; then
+    printf "xtest: FAILED: t on a maximized window did not tile it\n"; fail=1
+  fi
+else
+  printf "xtest: FAILED: tiling while maximized: the window never appeared\n"; fail=1
+fi
+kill "$viewer" 2>/dev/null || true
+wait "$viewer" 2>/dev/null || true
 # Drag and drop (M8c): the probe's fake XDND source drops the PNG fixture's file:// URI on the
 # logo window; it shows whole in the unchanged window, as a paste does.
 for path in "--compositor" ""; do
