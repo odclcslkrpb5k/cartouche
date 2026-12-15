@@ -1021,6 +1021,15 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   replaces it; one drawn for another window size is opened again at this one; after 200 ms the
   title says what is opening. xtest: Home from the middle of five files shows the first, whole,
   and the viewer says it was not prefetched.
+  **Fixed (owner's test, 2026-12-16):** an image opened this way could not be drawn again
+  (paste, then `t`: "the decoder crashed"). The helper asks to die with its parent
+  (`PR_SET_PDEATHSIG`), and on Linux that parent is the *thread* that started it: started on
+  the worker, it was killed as the worker ended. It is now started on the main thread and only
+  probed and drawn on the worker (Eliminate: the worker starts no process). xtest: paste then
+  `t`, and Home past the neighbours then `t`, must tile, judged by the title; plant
+  opening_helper_on_worker. Copy and prefetch start helpers on threads too, but use and drop
+  them on that thread. Owner, same test: a paste takes the window out of tiling, at its size
+  (xtest; plant paste_keeps_tiling).
   **Desktop measurements (2026-12-16, idle).** Pan steps with the pyramid, a 1920×1080
   viewport of a 24 MP raster, median of 15 (base, then level): 20% 30.5 → 7.8 ms, 35% 33.4 →
   17.1, 50% 19.6 → 5.0, 75% 15.0 (no level), 100% 5.4, 150% 11.9, 250% 11.2, 400% 5.5. Every
