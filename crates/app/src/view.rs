@@ -167,6 +167,21 @@ fn report_navigation(prefetched: bool) {
     report_timeline(&format!("navigated prefetched={prefetched}"));
 }
 
+/// The window manager's close, said on the timeline (what closed a window, when the flicker gate
+/// finds it gone).
+fn closed_by(what: &str) -> Action {
+    report_timeline(&format!("closed by {what}"));
+    Action::Close
+}
+
+/// What a key asks for; a close is said on the timeline, with the key.
+fn key_action(keysym: u32, ctrl: bool) -> Option<Action> {
+    match keys::action(keysym, ctrl) {
+        Some(Action::Close) => Some(closed_by(&format!("key {keysym:#x} (ctrl {ctrl})"))),
+        other => other,
+    }
+}
+
 /// A line of measurement output, with `CARTOUCHE_TIMELINE_T0` set: what the screen cannot show
 /// (a prefetch, the frame cache), so xtest can require it.
 fn report_timeline(line: &str) {
@@ -1007,7 +1022,7 @@ impl Session {
             Step::Redraw
         };
         let action = match event {
-            UiEvent::Close => Some(Action::Close),
+            UiEvent::Close => Some(closed_by("the window manager")),
             UiEvent::ClipboardRequest(request) => {
                 return self.answer_clipboard(display, request).map(|()| Step::Nothing);
             }
@@ -1017,7 +1032,7 @@ impl Session {
             }
             UiEvent::ClipboardSaved => return Ok(Step::Nothing),
             UiEvent::Dropped(list) => return self.dropped(display, shown, decoder, &list),
-            UiEvent::Key { keysym, ctrl } => keys::action(keysym, ctrl),
+            UiEvent::Key { keysym, ctrl } => key_action(keysym, ctrl),
             UiEvent::DoubleClick => Some(Action::ToggleFullscreen),
             UiEvent::Resized(_) => return Ok(Step::Redraw),
             // The wheel zooms about the pointer, with or without Ctrl: "zoom in right here"

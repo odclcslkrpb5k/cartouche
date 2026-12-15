@@ -1283,6 +1283,10 @@ impl Display {
         max: usize,
     ) -> Result<Option<Vec<u8>>, DisplayError> {
         let a = self.atoms;
+        // The time allowed is for each answer, not the whole transfer: a large INCR paste from
+        // a busy owner takes longer and is still progressing (owner deadline, docs/plan.md §4.8;
+        // M8: a 6.8 MB paste overran 5 s in all under host load).
+        let patience = deadline.saturating_duration_since(Instant::now());
         let wanted = self.conn.intern_atom(false, target.as_bytes())?.reply()?.atom;
         if !self.convert(window, selection, time, wanted, deadline)? {
             return Ok(None);
@@ -1305,7 +1309,7 @@ impl Display {
                 matches!(e, Event::PropertyNotify(p)
                     if p.window == window && p.atom == a.CARTOUCHE_PASTE && p.state == Property::NEW_VALUE)
             };
-            if self.await_event(deadline, piece)?.is_none() {
+            if self.await_event(Instant::now() + patience, piece)?.is_none() {
                 return Ok(None);
             }
             let part = self

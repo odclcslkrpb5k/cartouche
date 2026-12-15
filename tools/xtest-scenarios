@@ -441,8 +441,10 @@ win=$(xdotool search --name "^rgb8.png" | head -1)
 if [[ -n $win ]]; then
   xdotool key --window "$win" ctrl+c
   tools/wait-for 10 bash -c "xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png" || true
-  # The window may go between the key's press and release (it closes on the press).
+  # The window may go between the key's press and release (it closes on the press): the release
+  # is sent again, so no key is left held for the next window (xtest also turns autorepeat off).
   xdotool key --window "$win" q 2>/dev/null || true
+  xdotool keyup q 2>/dev/null || true
 fi
 tools/wait-for 15 bash -c "! kill -0 $manager 2>/dev/null" || true
 if ! wait "$manager" || ! python3 -I -c "
@@ -477,18 +479,25 @@ for path in "--compositor" ""; do
   label=paste${path:+ (compositor)}
   # shellcheck disable=SC2086 # $path is empty or one flag
   if ! "$probe" pixel $path --expect "$out/error-ref.ppm" --key 0x76 --ctrl --then "$out/pasted-ref.ppm" \
-      --runs "$runs" -- "$app"; then
+      --runs "$runs" -- env CARTOUCHE_TIMELINE_T0=1 "$app"; then
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
 both from-clipboard "$out/upright-ref.ppm" "$app" --from-clipboard
 let_go
 both from-empty-clipboard "$out/error-ref.ppm" "$app" --from-clipboard
-own_clipboard "$out/copy-photo.jpg.png"
+# The INCR paste: 1024x512 of the photo, uncompressed (1.5 MB, so by INCR), shown at 1:1 and
+# judged exactly (the 6.8 MB photo PNG, drawn smaller, overran the watch under heavy load).
+python3 -I -c "
+import sys; from PIL import Image
+img = Image.open(sys.argv[1]).convert(\"RGB\").resize((1024, 512))
+img.save(sys.argv[2], compress_level=0); img.save(sys.argv[3])
+" "$photo" "$out/incr.png" "$out/incr-ref.ppm"
+own_clipboard "$out/incr.png"
 for path in "--compositor" ""; do
   label=from-clipboard-incr${path:+ (compositor)}
   # shellcheck disable=SC2086 # $path is empty or one flag
-  if ! "$probe" pixel $path --expect "$out/photo-ref.ppm" --close 400 --runs "$runs" -- "$app" --from-clipboard; then
+  if ! "$probe" pixel $path --expect "$out/incr-ref.ppm" --runs "$runs" -- "$app" --from-clipboard; then
     printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
   fi
 done
@@ -539,8 +548,16 @@ wait "$viewer" 2>/dev/null || true
 viewer=$!
 win=$(window_of rgb8.png)
 if [[ -n $win ]]; then
-  "$probe" maximize "$win"
-  tools/wait-for 5 bash -c "[[ \$(xwininfo -id $win | awk \"/Width:/ {print \\\$2}\") -gt 128 ]]" || true
+  # Mapped first: the window manager ignores a state request for a window it does not manage
+  # yet, and under load the window is found by name before it is mapped.
+  tools/wait-for 10 bash -c "xwininfo -id $win | grep -q IsViewable" || true
+  # Asked again until it takes: under load xfwm4 once let a single request go unanswered.
+  tools/wait-for 10 bash -c "\"$probe\" maximize $win; xprop -id $win _NET_WM_STATE | grep -q MAXIMIZED_HORZ" || true
+  # Maximized, and at its maximized size, before t (under load the window manager takes a
+  # while: measuring sooner raced it).
+  tools/wait-for 10 bash -c "xprop -id $win _NET_WM_STATE | grep -q MAXIMIZED_HORZ && [[ \$(xwininfo -id $win | awk \"/Width:/ {print \\\$2}\") -gt 128 ]]" ||
+    printf "xtest: FAILED: the window manager never maximized the window (%s; %s)\n" \
+      "$(xprop -id "$win" _NET_WM_STATE)" "$(xwininfo -id "$win" | grep -E "Map State|Width" | tr -s " " | tr "\n" " ")"
   before=$(xwininfo -id "$win" | awk "/Width:|Height:/ {print \$2}" | tr "\n" x)
   xdotool key --window "$win" t
   tools/wait-for 5 bash -c "[[ \$(xprop -id $win _NET_WM_NAME) == *tiled* ]]" || true

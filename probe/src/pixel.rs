@@ -269,195 +269,217 @@ pub fn watch(
     while conn.poll_for_event().map_err(s)?.is_some() {}
 
     let mut child = spawn().map_err(s)?;
-    let pid = child.id();
-    let start = Instant::now();
-    let mut run = Run::default();
-    let found = find_window(&conn, root, pid_atom, pid, start + Duration::from_secs(5))?;
-    let Some((frame, client)) = found else {
-        child.kill().map_err(s)?;
-        return Err("the viewer's window never appeared".into());
-    };
-    conn.change_window_attributes(
-        client,
-        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-    )
-    .map_err(s)?;
-    let target = if compositor { frame } else { client };
-    let dmg = conn.generate_id().map_err(s)?;
-    conn.damage_create(dmg, target, damage::ReportLevel::NON_EMPTY).map_err(s)?;
-    conn.sync().map_err(s)?;
+    // A failure says whether the viewer had already gone, and how (M8: under host load it
+    // vanished now and then without a word, and the reason could not be told).
+    let mut observe = || -> Result<Run, String> {
+        let pid = child.id();
+        let start = Instant::now();
+        let mut run = Run::default();
+        let found = find_window(&conn, root, pid_atom, pid, start + Duration::from_secs(5))?;
+        let Some((frame, client)) = found else {
+            child.kill().map_err(s)?;
+            return Err("the viewer's window never appeared".into());
+        };
+        conn.change_window_attributes(
+            client,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )
+        .map_err(s)?;
+        let target = if compositor { frame } else { client };
+        let dmg = conn.generate_id().map_err(s)?;
+        conn.damage_create(dmg, target, damage::ReportLevel::NON_EMPTY).map_err(s)?;
+        conn.sync().map_err(s)?;
 
-    // Every visible capture, with when and why it was taken, and whether the key had been
-    // pressed; judged at the end.
-    let mut seen: Vec<(Rgb, String, bool, u128)> = Vec::new();
-    let mut pressed = false;
-    let capture = |run: &mut Run,
-                   seen: &mut Vec<(Rgb, String, bool, u128)>,
-                   why: &str,
-                   after: bool|
-     -> Result<(), String> {
-        run.captures += 1;
-        if compositor && hidden(&conn, client, opacity)? {
-            return Ok(());
-        }
-        run.visible += 1;
-        let Some(img) = grab(&conn, compositor, frame, client)? else { return Ok(()) };
-        run.reached_reference |= match expect {
-            Expect::Exact(reference) => img == *reference,
-            Expect::Close { reference, max_mean_milli } => {
-                mean_milli(&img, reference).is_some_and(|m| m <= max_mean_milli)
+        // Every visible capture, with when and why it was taken, and whether the key had been
+        // pressed; judged at the end.
+        let mut seen: Vec<(Rgb, String, bool, u128)> = Vec::new();
+        let mut pressed = false;
+        let capture = |run: &mut Run,
+                       seen: &mut Vec<(Rgb, String, bool, u128)>,
+                       why: &str,
+                       after: bool|
+         -> Result<(), String> {
+            run.captures += 1;
+            if compositor && hidden(&conn, client, opacity)? {
+                return Ok(());
             }
-            // Judged over everything seen, below.
-            Expect::OneOf { .. } => false,
+            run.visible += 1;
+            let Some(img) = grab(&conn, compositor, frame, client)? else { return Ok(()) };
+            run.reached_reference |= match expect {
+                Expect::Exact(reference) => img == *reference,
+                Expect::Close { reference, max_mean_milli } => {
+                    mean_milli(&img, reference).is_some_and(|m| m <= max_mean_milli)
+                }
+                // Judged over everything seen, below.
+                Expect::OneOf { .. } => false,
+            };
+            let ms = start.elapsed().as_millis();
+            seen.push((img, format!("{why} at {ms} ms"), after, ms));
+            Ok(())
         };
-        let ms = start.elapsed().as_millis();
-        seen.push((img, format!("{why} at {ms} ms"), after, ms));
-        Ok(())
-    };
-    // Strict: the window counts as shown from its map.
-    capture(&mut run, &mut seen, "map", false)?;
-    let mut reached_at: Option<Instant> = None;
-    let mut phase_start = start;
-    loop {
-        if let Expect::OneOf { frames, timing } = expect {
-            let distinct =
-                frames.iter().filter(|f| seen.iter().any(|(img, _, _, _)| img == *f)).count();
-            let timed = timing.is_none_or(|_| changes(&seen, frames).len() > TIMED_CHANGES);
-            run.reached_reference = distinct >= frames_needed(frames) && timed;
-        }
-        let reached_now = if pressed {
-            seen.iter().any(|(img, _, after, _)| *after && then.is_some_and(|t| img == t.reference))
-        } else {
-            run.reached_reference
-        };
-        if reached_now && reached_at.is_none() {
-            reached_at = Some(Instant::now());
-        }
-        let limit = reached_at.map_or(phase_start + Duration::from_secs(8), |t| t + settle);
-        if Instant::now() >= limit {
-            match then {
-                Some(t) if !pressed && reached_at.is_some() => {
-                    match t.action {
-                        Action::Key(keysym, ctrl) => press(&conn, root, client, keysym, ctrl)?,
-                        Action::Drop => {
-                            let uri = t.drop.unwrap_or_default().to_owned();
-                            // Its own connection and thread: the watch goes on capturing. A drop
-                            // that fails shows as the new image never shown.
-                            std::thread::spawn(move || {
-                                crate::xdnd::drop(client, &uri, Duration::from_secs(10))
-                            });
+        // Strict: the window counts as shown from its map.
+        capture(&mut run, &mut seen, "map", false)?;
+        let mut reached_at: Option<Instant> = None;
+        let mut phase_start = start;
+        loop {
+            if let Expect::OneOf { frames, timing } = expect {
+                let distinct =
+                    frames.iter().filter(|f| seen.iter().any(|(img, _, _, _)| img == *f)).count();
+                let timed = timing.is_none_or(|_| changes(&seen, frames).len() > TIMED_CHANGES);
+                run.reached_reference = distinct >= frames_needed(frames) && timed;
+            }
+            let reached_now = if pressed {
+                seen.iter()
+                    .any(|(img, _, after, _)| *after && then.is_some_and(|t| img == t.reference))
+            } else {
+                run.reached_reference
+            };
+            if reached_now && reached_at.is_none() {
+                reached_at = Some(Instant::now());
+            }
+            let limit = reached_at.map_or(phase_start + Duration::from_secs(8), |t| t + settle);
+            if Instant::now() >= limit {
+                match then {
+                    Some(t) if !pressed && reached_at.is_some() => {
+                        match t.action {
+                            Action::Key(keysym, ctrl) => press(&conn, root, client, keysym, ctrl)?,
+                            Action::Drop => {
+                                let uri = t.drop.unwrap_or_default().to_owned();
+                                // Its own connection and thread: the watch goes on capturing. A drop
+                                // that fails shows as the new image never shown.
+                                std::thread::spawn(move || {
+                                    crate::xdnd::drop(client, &uri, Duration::from_secs(10))
+                                });
+                            }
+                            Action::Resize(w, h) => {
+                                let size = ConfigureWindowAux::new()
+                                    .width(u32::from(w))
+                                    .height(u32::from(h));
+                                conn.configure_window(client, &size).map_err(s)?;
+                                conn.flush().map_err(s)?;
+                            }
                         }
-                        Action::Resize(w, h) => {
-                            let size =
-                                ConfigureWindowAux::new().width(u32::from(w)).height(u32::from(h));
-                            conn.configure_window(client, &size).map_err(s)?;
-                            conn.flush().map_err(s)?;
-                        }
+                        pressed = true;
+                        reached_at = None;
+                        phase_start = Instant::now();
+                        continue;
                     }
-                    pressed = true;
-                    reached_at = None;
-                    phase_start = Instant::now();
-                    continue;
-                }
-                _ => break,
-            }
-        }
-        let Some(event) = conn.poll_for_event().map_err(s)? else {
-            std::thread::sleep(Duration::from_millis(1));
-            continue;
-        };
-        match event {
-            Event::DamageNotify(_) => {
-                conn.damage_subtract(dmg, x11rb::NONE, x11rb::NONE).map_err(s)?;
-                capture(&mut run, &mut seen, "damage", pressed)?;
-            }
-            Event::PropertyNotify(p) if p.window == client && p.atom == opacity => {
-                capture(&mut run, &mut seen, "opacity change", pressed)?;
-            }
-            _ => {}
-        }
-    }
-    child.kill().map_err(s)?;
-    child.wait().map_err(s)?;
-    // The standard every visible capture is held to: the reference, or the final frame.
-    let standard = match expect {
-        Expect::Exact(reference) => Some(reference.clone()),
-        Expect::Close { .. } => seen.iter().rev().find(|c| !c.2).map(|(img, _, _, _)| img.clone()),
-        Expect::OneOf { frames, timing } => {
-            for (img, when, _, _) in &seen {
-                if !frames.contains(img) && run.violations.len() < 8 {
-                    dump(img, run.violations.len());
-                    run.violations.push(format!(
-                        "{when}: the visible client area ({}x{}) is none of the {} frames",
-                        img.width,
-                        img.height,
-                        frames.len()
-                    ));
+                    _ => break,
                 }
             }
-            if let Some(delays) = timing {
-                let seq = changes(&seen, frames);
-                for pair in seq.windows(2) {
-                    let [(i, shown), (_, replaced)] = pair else { continue };
-                    let delay = u128::from(delays.get(*i).copied().unwrap_or(0));
-                    let held = replaced.saturating_sub(*shown);
-                    if held.saturating_add(EARLY_MARGIN_MS) < delay && run.violations.len() < 8 {
+            let Some(event) = conn.poll_for_event().map_err(s)? else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            match event {
+                Event::DamageNotify(_) => {
+                    conn.damage_subtract(dmg, x11rb::NONE, x11rb::NONE).map_err(s)?;
+                    capture(&mut run, &mut seen, "damage", pressed)?;
+                }
+                Event::PropertyNotify(p) if p.window == client && p.atom == opacity => {
+                    capture(&mut run, &mut seen, "opacity change", pressed)?;
+                }
+                _ => {}
+            }
+        }
+        child.kill().map_err(s)?;
+        child.wait().map_err(s)?;
+        // The standard every visible capture is held to: the reference, or the final frame.
+        let standard = match expect {
+            Expect::Exact(reference) => Some(reference.clone()),
+            Expect::Close { .. } => {
+                seen.iter().rev().find(|c| !c.2).map(|(img, _, _, _)| img.clone())
+            }
+            Expect::OneOf { frames, timing } => {
+                for (img, when, _, _) in &seen {
+                    if !frames.contains(img) && run.violations.len() < 8 {
+                        dump(img, run.violations.len());
                         run.violations.push(format!(
-                            "frame {i} was replaced after {held} ms, before its delay of {delay} ms"
+                            "{when}: the visible client area ({}x{}) is none of the {} frames",
+                            img.width,
+                            img.height,
+                            frames.len()
                         ));
                     }
                 }
-                let n = seq.len().saturating_sub(1);
-                if n < TIMED_CHANGES {
-                    run.violations.push(format!("only {n} frame changes in the watch"));
+                if let Some(delays) = timing {
+                    let seq = changes(&seen, frames);
+                    for pair in seq.windows(2) {
+                        let [(i, shown), (_, replaced)] = pair else { continue };
+                        let delay = u128::from(delays.get(*i).copied().unwrap_or(0));
+                        let held = replaced.saturating_sub(*shown);
+                        if held.saturating_add(EARLY_MARGIN_MS) < delay && run.violations.len() < 8
+                        {
+                            run.violations.push(format!(
+                                "frame {i} was replaced after {held} ms, before its delay of {delay} ms"
+                            ));
+                        }
+                    }
+                    let n = seq.len().saturating_sub(1);
+                    if n < TIMED_CHANGES {
+                        run.violations.push(format!("only {n} frame changes in the watch"));
+                    }
+                }
+                None
+            }
+        };
+        if let Some(standard) = standard {
+            for (img, when, after, _) in &seen {
+                // After the key, the new reference is allowed too; nothing else ever is.
+                let allowed = *img == standard
+                    || (*after
+                        && then.is_some_and(|t| {
+                            *img == *t.reference
+                                || ((t.reference.width, t.reference.height)
+                                    != (standard.width, standard.height)
+                                    && (picture_or_margin(img, &standard, t.margin)
+                                        || t.between
+                                            .is_some_and(|b| picture_or_margin(img, b, t.margin))))
+                        }));
+                if !allowed && run.violations.len() < 8 {
+                    dump(img, run.violations.len());
+                    run.violations.push(format!(
+                        "{when}: the visible client area ({}x{}) differs from {} ({}x{}) in {} pixels",
+                        img.width,
+                        img.height,
+                        expect.reference(),
+                        standard.width,
+                        standard.height,
+                        differing(img, &standard),
+                    ));
                 }
             }
-            None
         }
-    };
-    if let Some(standard) = standard {
-        for (img, when, after, _) in &seen {
-            // After the key, the new reference is allowed too; nothing else ever is.
-            let allowed = *img == standard
-                || (*after
-                    && then.is_some_and(|t| {
-                        *img == *t.reference
-                            || ((t.reference.width, t.reference.height)
-                                != (standard.width, standard.height)
-                                && (picture_or_margin(img, &standard, t.margin)
-                                    || t.between
-                                        .is_some_and(|b| picture_or_margin(img, b, t.margin))))
-                    }));
-            if !allowed && run.violations.len() < 8 {
-                dump(img, run.violations.len());
-                run.violations.push(format!(
-                    "{when}: the visible client area ({}x{}) differs from {} ({}x{}) in {} pixels",
-                    img.width,
-                    img.height,
-                    expect.reference(),
-                    standard.width,
-                    standard.height,
-                    differing(img, &standard),
-                ));
+        if !run.reached_reference {
+            let detail = match (expect, seen.last()) {
+                (Expect::Close { reference, .. }, Some((last, _, _, _))) => {
+                    mean_milli(last, reference).map_or(" (sizes differ)".to_owned(), |m| {
+                        format!(" (mean difference {m}/1000)")
+                    })
+                }
+                _ => String::new(),
+            };
+            run.violations.push(format!("the reference image was never shown{detail}"));
+        }
+        if let Some(t) = then {
+            if !pressed {
+                run.violations
+                    .push("the action never happened (the first frame never settled)".into());
+            } else if !seen.iter().any(|(img, _, after, _)| *after && img == t.reference) {
+                run.violations.push("the image after the action was never shown".into());
             }
         }
-    }
-    if !run.reached_reference {
-        let detail = match (expect, seen.last()) {
-            (Expect::Close { reference, .. }, Some((last, _, _, _))) => mean_milli(last, reference)
-                .map_or(" (sizes differ)".to_owned(), |m| format!(" (mean difference {m}/1000)")),
-            _ => String::new(),
+        Ok(run)
+    };
+    observe().map_err(|e| {
+        let gone = match child.try_wait() {
+            Ok(Some(status)) => format!(" (the viewer had exited: {status})"),
+            Ok(None) | Err(_) => String::new(),
         };
-        run.violations.push(format!("the reference image was never shown{detail}"));
-    }
-    if let Some(t) = then {
-        if !pressed {
-            run.violations.push("the action never happened (the first frame never settled)".into());
-        } else if !seen.iter().any(|(img, _, after, _)| *after && img == t.reference) {
-            run.violations.push("the image after the action was never shown".into());
-        }
-    }
-    Ok(run)
+        drop(child.kill());
+        drop(child.wait());
+        format!("{e}{gone}")
+    })
 }
 
 /// Writes a violating capture to `$CARTOUCHE_PROBE_DUMP/violation-N.ppm`, when that is set: a

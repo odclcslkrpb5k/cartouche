@@ -27,6 +27,10 @@ export DISPLAY=$display
 cleanup() { kill "$xvfb" 2>/dev/null || true; }
 trap cleanup EXIT
 tools/wait-for 10 xdpyinfo >/dev/null 2>&1 || { printf 'xtest: Xvfb did not start\n'; exit 1; }
+# No key autorepeat: a key left held (xdotool types to the focused window through XTEST, and a
+# window that closes on the press can leave the release unsent) would otherwise repeat into
+# every later window. M8: a stuck q closed the next scenarios' viewers, under load.
+xset r off
 
 # The window manager needs Xfconf, which needs a session bus: a private one for this run.
 dbus-run-session -- tools/xtest-scenarios "$out" "$runs" "$app" "$probe"
