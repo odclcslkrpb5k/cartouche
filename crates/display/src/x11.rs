@@ -396,6 +396,8 @@ impl Display {
         conn.prefetch_extension_information(shm::X11_EXTENSION_NAME)?;
         // Asked for in the same batch, so the sync counter costs no round trip of its own.
         conn.prefetch_extension_information(sync::X11_EXTENSION_NAME)?;
+        // RandR too, so batch 2 can ask for the monitors without a lookup of its own.
+        conn.prefetch_extension_information(x11rb::protocol::randr::X11_EXTENSION_NAME)?;
         let atoms_cookie = Atoms::new(&conn)?;
         let cm_name = format!("_NET_WM_CM_S{screen_num}");
         let cm_cookie = conn.intern_atom(false, cm_name.as_bytes())?;
@@ -413,12 +415,32 @@ impl Display {
             conn.get_property(false, root, atoms._NET_CURRENT_DESKTOP, AtomEnum::CARDINAL, 0, 1)?;
         let area =
             conn.get_property(false, root, atoms._NET_WORKAREA, AtomEnum::CARDINAL, 0, 4096)?;
+        // The monitor under the pointer: where the window manager will place the window (by
+        // the owner's placement_mode=mouse, and xfwm4's other modes alike), so the window is
+        // sized for it, not for the work area of every monitor together.
+        let pointer = conn.query_pointer(root)?;
+        let monitors = conn
+            .extension_information(x11rb::protocol::randr::X11_EXTENSION_NAME)?
+            .map(|_| conn.randr_get_monitors(root, true))
+            .transpose()?;
         let compositor = owner.reply()?.owner != x11rb::NONE;
         let supported: Vec<u32> =
             supported.reply()?.value32().map(Iterator::collect).unwrap_or_default();
         let desktop = desktop.reply()?.value32().and_then(|mut v| v.next()).unwrap_or(0);
         let area: Vec<u32> = area.reply()?.value32().map(Iterator::collect).unwrap_or_default();
-        let work_area = work_area_of(&area, desktop, screen_size);
+        let pointer = pointer.reply().ok().map(|p| (i32::from(p.root_x), i32::from(p.root_y)));
+        let monitors: Vec<(i32, i32, u32, u32)> = monitors
+            .and_then(|c| c.reply().ok())
+            .map(|r| {
+                r.monitors
+                    .iter()
+                    .map(|m| {
+                        (i32::from(m.x), i32::from(m.y), u32::from(m.width), u32::from(m.height))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let work_area = on_monitor(work_area_of(&area, desktop, screen_size), &monitors, pointer);
         let has_sync = conn.extension_information(sync::X11_EXTENSION_NAME)?.is_some();
 
         Ok(Self {
@@ -648,7 +670,9 @@ impl Display {
         let window = pending.window;
         let (ax, ay, aw, ah) = self.work_area;
         let e = pending.extents;
-        // Centred in the work area, decorations included.
+        // Centred in the work area on the pointer's monitor, decorations included: where the
+        // window goes with no window manager. With one, it places the window (USPosition is not
+        // set, below).
         let outer_w = size.width().saturating_add(e.left).saturating_add(e.right);
         let outer_h = size.height().saturating_add(e.top).saturating_add(e.bottom);
         let x = ax.saturating_add(i32::try_from(aw.saturating_sub(outer_w) / 2).unwrap_or(0));
@@ -657,11 +681,12 @@ impl Display {
             window,
             &ConfigureWindowAux::new().x(x).y(y).width(size.width()).height(size.height()),
         )?;
-        // WM_NORMAL_HINTS: user-specified position and size (USPosition | USSize), so the window
-        // manager neither places nor resizes the window (docs/plan.md §4.1).
+        // WM_NORMAL_HINTS: a user-specified size (USSize), so the window manager does not resize
+        // the window (docs/plan.md §4.1); no position flag, so it places the window by its own
+        // policy (owner, 2026-12-16: USPosition overrode xfwm4's placement under the mouse).
         let mut hints = [0u32; 18];
         if let Some(flags) = hints.get_mut(0) {
-            *flags = 1 | 2;
+            *flags = 2;
         }
         for (slot, value) in hints.iter_mut().skip(1).zip([
             x.cast_unsigned(),
@@ -1774,6 +1799,34 @@ impl Keymap {
     }
 }
 
+/// The part of `work_area` on the monitor holding `pointer` (each rectangle x, y, w, h): the
+/// work area alone when there is no pointer, no such monitor, or nothing in common. The work
+/// area spans every monitor, so on two the window would otherwise be sized, and centred, for
+/// both (owner, 2026-12-16).
+fn on_monitor(
+    work_area: (i32, i32, u32, u32),
+    monitors: &[(i32, i32, u32, u32)],
+    pointer: Option<(i32, i32)>,
+) -> (i32, i32, u32, u32) {
+    let end = |at: i32, len: u32| i64::from(at) + i64::from(len);
+    let Some((px, py)) = pointer else { return work_area };
+    let Some(&(mx, my, mw, mh)) = monitors.iter().find(|&&(x, y, w, h)| {
+        (i64::from(x)..end(x, w)).contains(&i64::from(px))
+            && (i64::from(y)..end(y, h)).contains(&i64::from(py))
+    }) else {
+        return work_area;
+    };
+    let (ax, ay, aw, ah) = work_area;
+    let (x0, y0) = (ax.max(mx), ay.max(my));
+    let (x1, y1) = (end(ax, aw).min(end(mx, mw)), end(ay, ah).min(end(my, mh)));
+    let w = u32::try_from(x1 - i64::from(x0)).ok().filter(|w| *w > 0);
+    let h = u32::try_from(y1 - i64::from(y0)).ok().filter(|h| *h > 0);
+    match (w, h) {
+        (Some(w), Some(h)) => (x0, y0, w, h),
+        _ => work_area,
+    }
+}
+
 /// The current desktop's work area from `_NET_WORKAREA` (x, y, w, h per desktop), or the whole
 /// screen when the window manager publishes none.
 fn work_area_of(area: &[u32], desktop: u32, screen: (u32, u32)) -> (i32, i32, u32, u32) {
@@ -1800,6 +1853,32 @@ fn wait_readable(conn: &RustConnection, timeout: Duration) -> Result<(), Display
 #[cfg(test)]
 mod tests {
     use super::work_area_of;
+
+    #[test]
+    fn the_work_area_is_cut_to_the_monitor_under_the_pointer() {
+        // Two 1920x1080 monitors side by side; a panel takes the top 30 rows of both.
+        let monitors = [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+        let area = (0, 30, 3840, 1050);
+        assert_eq!(super::on_monitor(area, &monitors, Some((2500, 500))), (1920, 30, 1920, 1050));
+        assert_eq!(super::on_monitor(area, &monitors, Some((10, 10))), (0, 30, 1920, 1050));
+        // The last pixel of the first monitor is on it; the next is on the second.
+        assert_eq!(super::on_monitor(area, &monitors, Some((1919, 0))).0, 0);
+        assert_eq!(super::on_monitor(area, &monitors, Some((1920, 0))).0, 1920);
+        // No pointer, no monitor under it, or nothing in common: the work area as it is.
+        assert_eq!(super::on_monitor(area, &monitors, None), area);
+        assert_eq!(super::on_monitor(area, &monitors, Some((5000, 10))), area);
+        assert_eq!(super::on_monitor(area, &[], Some((10, 10))), area);
+        assert_eq!(
+            super::on_monitor((0, 0, 100, 100), &[(200, 0, 50, 50)], Some((210, 10))),
+            (0, 0, 100, 100)
+        );
+        // A monitor left of and above the origin.
+        let left = [(-1280, -200, 1280, 1024), (0, 0, 1920, 1080)];
+        assert_eq!(
+            super::on_monitor((-1280, -200, 3200, 1280), &left, Some((-5, 0))),
+            (-1280, -200, 1280, 1024)
+        );
+    }
 
     #[test]
     fn keysyms_follow_shift_and_lock() {

@@ -181,9 +181,12 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
   fetch the keymap; list the folder; start idle work (§4.5)
 ```
 
-- **The window is created at its final size and never resized at open.** It is centred on the
-  monitor under the pointer with PPosition and PWinGravity, so the window manager has nothing to
-  correct. A **minimum client size**, configurable per axis with a default of 128×128 (§4.9),
+- **The window is created at its final size and never resized at open.** It is sized for the
+  work area on the monitor under the pointer and asks for that size (USSize); the window
+  manager places it by its own policy, as the owner's `placement_mode=mouse` (owner,
+  2026-12-16: the window used to set USPosition, centred in a work area that spans every
+  monitor, which overrode xfwm4's placement). The centred position it is created at counts
+  only without a window manager. A **minimum client size**, configurable per axis with a default of 128×128 (§4.9),
   keeps a tiny image (2×2, say) from making a tiny window. It leaves room for the window
   manager's buttons and some of the title. The image sits centred in the background colour.
   Whether the window manager's own minimum frame width can still grow the window after map was
@@ -796,7 +799,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
     - compositor detection through the `_NET_WM_CM_Sn` owner;
     - frame extents only when the window manager advertises them, with a 100 ms deadline;
     - the current desktop's work area;
-    - a window created at its final size and centred, with USPosition and USSize;
+    - a window created at its final size, with USSize (USPosition too until 2026-12-16; §4.1);
     - the frame in an SHM pixmap from a memfd: the one `unsafe` exception, `shm.rs`;
     - opacity 0 and an immediate map with a compositor, the background pixmap before map
       without one;

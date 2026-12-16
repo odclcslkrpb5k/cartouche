@@ -549,6 +549,11 @@ plant_paste_keeps_tiling() {
   sed -i '/^        \/\/ A paste takes the window out of tiling, at its size (owner, 2026-12-16).$/{n;d}' crates/app/src/view.rs
 }
 
+# The window asks for its position again, which overrides the window manager's placement.
+plant_window_places_itself() {
+  sed -i 's/^            \*flags = 2;$/            *flags = 1 | 2;/' crates/display/src/x11.rs
+}
+
 # --- fuzzing ------------------------------------------------------------------------------
 plant_broken_fuzz_target() {
   printf '\nfn planted() -> u8 {\n    "x"\n}\n' >> fuzz/fuzz_targets/decode.rs
@@ -746,6 +751,7 @@ plants=(
   "palette_low_byte|tests|palette8(-lzw)?.tif: "
   "opening_helper_on_worker|display (Xvfb flicker gate)|xtest: FAILED: t after (a paste|Home): title .*can't open: the decoder crashed"
   "paste_keeps_tiling|display (Xvfb flicker gate)|xtest: FAILED: a paste while tiled: title .*tiled"
+  "window_places_itself|display (Xvfb flicker gate)|xtest: FAILED: the window's size hints ask for a position"
   "fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:"
   "broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types"
   "empty_fuzz_corpus|tests|only 0 corpus inputs decoded"

@@ -26,6 +26,12 @@ icon=$(xprop -id "$warm_id" _NET_WM_ICON | head -1)
 if ! grep -q "Icon (16 x 16):" <<<"$icon"; then
   printf "xtest: FAILED: the window has no icon (xprop: %s)\n" "$icon"; fail=1
 fi
+# The window manager places the window (owner, 2026-12-16: a USPosition overrode xfwm4's
+# placement under the mouse): a size is asked for, a position is not.
+hints=$(xprop -id "$warm_id" WM_NORMAL_HINTS)
+if grep -q "specified location" <<<"$hints" || ! grep -q "user specified size" <<<"$hints"; then
+  printf "xtest: FAILED: the window's size hints ask for a position or no size (%s)\n" "$(tr "\n" " " <<<"$hints")"; fail=1
+fi
 kill "$warm" 2>/dev/null || true
 wait "$warm" 2>/dev/null || true
 # name | pattern size | window size the planner must choose (the 128 floor for the small one)
