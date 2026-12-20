@@ -1186,6 +1186,13 @@ Added 2026-12-12 (requirements for later milestones):
   changes and no git dependency is allowed. Adoption needs a `deny.toml` allow-git entry for that
   repository and re-derived JPEG conformance tolerances. Its instruction counts come from
   callgrind; they are not comparable with the `perf` counts in `docs/perf-baseline.md`.
+- **The JPEG bar, revised (2026-12-20):** Cartouche measures paranoid-jpeg itself, against the
+  jpeg-decoder build it ships (its SIMD paths on), in wall time on this machine. Safety is worth a
+  small cost: losing about 20 ms to have no `unsafe` code is acceptable; a hit a person would
+  notice is not.
+- **paranoid-codecs order (2026-12-20):** PNG and GIF are the next formats Cartouche adopts from
+  it. BMP, TGA, PNM, QOI and ICO stay in Cartouche and are tightened here (a fuzz target per
+  format, metered work). No JPEG 2000.
 
 Open: none.
 
