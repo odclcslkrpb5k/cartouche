@@ -1178,6 +1178,14 @@ Added 2026-12-12 (requirements for later milestones):
   (it used to print that and exit).
 - **Our own JPEG entropy decoder:** not in the MVP. A stretch goal after v1, shipped as a separate
   crate in its own repository, since a fast pure-Rust JPEG decoder is useful beyond Cartouche.
+- **paranoid-codecs (2026-12-19):** that decoder lives in `odclcslkrpb5k/paranoid-codecs`, shared
+  with Mainsheet: `paranoid-jpeg` (output equal to djpeg 2.1.5, sample for sample) and
+  `paranoid-pixels` (one shared raster type, and the halving and pyramid copied from
+  cartouche@7f3fd79). Cartouche adopts both together, and only once the JPEG decoder passes the
+  speed gate against the current decoder on instruction counts. Until then nothing in Cartouche
+  changes and no git dependency is allowed. Adoption needs a `deny.toml` allow-git entry for that
+  repository and re-derived JPEG conformance tolerances. Its instruction counts come from
+  callgrind; they are not comparable with the `perf` counts in `docs/perf-baseline.md`.
 
 Open: none.
 
