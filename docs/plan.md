@@ -88,7 +88,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 |---|---|---|
 | X11 protocol | `x11rb` | `shm`, `present`, `sync`, `randr`; no `allow-unsafe-code`. The probe also needs `composite`, `damage` and `record`, but the probe is outside the workspace (§3) |
 | Shared-memory segment | `rustix` (`memfd`, `mmap`) | the one `unsafe` exception (§7) |
-| JPEG (baseline and progressive) | `jpeg-decoder` with DCT scaling | M0b: fewer instructions than zune on every file, progressive too; zune only for idle full-resolution decodes if it proves faster there |
+| JPEG (baseline and progressive) | `paranoid-jpeg` with DCT scaling, four threads (from 2026-12-20; §11) | No `unsafe`, output equal to libjpeg-turbo's, work metered. It replaced `jpeg-decoder`, which M0b had chosen over zune by instruction count |
 | PNG and APNG | `png` | |
 | GIF | `gif` | |
 | WebP | `image-webp` | |
@@ -285,9 +285,9 @@ target size → orientation folded into the final BGRX write into the SHM segmen
   is reaped after the present, and exits without freeing its memory. malloc huge pages
   (`glibc.malloc.hugetlb=1`) saved 2–3 ms in each of decode and resample under Xvfb; not adopted
   until the desktop baseline shows its p90 (memory compaction can stall).
-- **JPEG decoder:** `jpeg-decoder` with DCT scaling, the largest of 1/8, 1/4, 1/2 or 1/1 at or
-  above the target, for baseline and progressive alike. By instruction count it beat zune-jpeg
-  on every file (M0b). The size hint is in **stored** (pre-orientation) axes, or orientations 5–8
+- **JPEG decoder:** `paranoid-jpeg` (2026-12-20, §11; `jpeg-decoder` until then, chosen in M0b
+  over zune-jpeg by instruction count) with DCT scaling, the smallest of 1/8, 1/4, 1/2 or 1/1
+  that covers the target on both axes, for baseline and progressive alike. The size hint is in **stored** (pre-orientation) axes, or orientations 5–8
   pick the wrong scale; a property test covers it.
 - **Entropy decoding is the wall.** About 70% of a scaled baseline decode is Huffman, and about
   half of a progressive one is AC refinement. libjpeg-turbo needs 1.5–1.9 times fewer
@@ -1193,6 +1193,12 @@ Added 2026-12-12 (requirements for later milestones):
 - **paranoid-codecs order (2026-12-20):** PNG and GIF are the next formats Cartouche adopts from
   it. BMP, TGA, PNM, QOI and ICO stay in Cartouche and are tightened here (a fuzz target per
   format, metered work). No JPEG 2000.
+- **paranoid-jpeg adopted (2026-12-20):** pinned at `2936b40`, four threads. Measured against
+  jpeg-decoder's SIMD build, medians of interleaved runs: opening at 1/2, baseline +1 ms (5 MP
+  photo), +9 (12 MP), +16 to +23 (24 MP); progressive 4-16 ms faster; full size +1 to +16 ms
+  baseline, 20-28 ms faster progressive. Every JPEG conformance fixture now matches libjpeg-turbo
+  exactly (tolerance 0, was 4; the 1/2 fixture against libjpeg-turbo's own scaled decode). A
+  truncated JPEG is refused rather than shown part grey.
 
 Open: none.
 

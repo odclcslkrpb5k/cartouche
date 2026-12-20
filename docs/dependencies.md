@@ -12,7 +12,7 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `x11rb` | `=0.14.0`, no default features, `shm` | the X protocol in pure Rust, with no Xlib and no `dlopen` (plan §2); only `crates/display` uses it |
 | `rustix` | `=1.1.6` (`std`, `fs`, `mm`, `event`, `time`) | the memfd, `mmap` and `poll` behind the shared frame and the extents wait (`crates/display`); the monotonic clock for the measurement timeline (`crates/app`) |
 | `png` | `=0.18.1`, no default features | PNG decoding (`crates/format-png`); `#![forbid(unsafe_code)]` |
-| `jpeg-decoder` | `=0.3.2`, no default features (no rayon) | JPEG with DCT-scaled decoding (`crates/format-jpeg`); M0b chose it over zune-jpeg by instruction count |
+| `paranoid-jpeg` | git, `odclcslkrpb5k/paranoid-codecs` at `2936b40`, `threads` | JPEG with DCT-scaled decoding (`crates/format-jpeg`), on up to four scoped threads. Our owner's own decoder, shared with Mainsheet (plan §11, 2026-12-20): no dependencies, no `unsafe`, output equal to libjpeg-turbo's, work metered and allocation fallible. Replaced `jpeg-decoder` 0.3.2, whose SIMD paths were `unsafe`; within 1-23 ms of it when opening, faster on progressive files |
 | `fast_image_resize` | `=6.2.0`, `std` only | Lanczos3 resampling with premultiplied alpha (`crates/pipeline`) |
 | `moxcms` | `=0.9.3`, default features | ICC profile to sRGB at the target size (`crates/pipeline`) |
 | `gif` | `=0.14.2`, `std` only (no encoder colour quantiser) | GIF decoding (`crates/format-gif`); `#![forbid(unsafe_code)]`; image-rs project |
@@ -22,7 +22,7 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `resvg` | `=0.51.0`, `text`, `system-fonts`, `memmap-fonts` | SVG: `usvg` parses, `tiny-skia` rasterises, harfrust shapes text with system fonts found by fontdb (`crates/format-svg`). Text added by the owner's decision, 2026-12-13 (about 25 crates). Off: raster images (zune-jpeg and second copies of our decoders), svgz (we inflate with a cap) |
 | `flate2` | `=1.1.11`, `rust_backend` | already shipped through png; used directly to inflate SVGZ with a size cap (usvg's own inflate has none) |
 
-They pull in `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
+They pull in `paranoid-pixels` (paranoid-jpeg's raster type, same repository and commit); `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
 `miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (PNG's inflate); `usvg`, `roxmltree`, `svgtypes`, `kurbo`, `polycool`, `simplecss`, `data-url`,
 `imagesize`, `filtra` (resvg's tree, parsing, geometry and filters); `weezl` (GIF's LZW,
 `forbid(unsafe_code)`); `byteorder-lite` and `quick-error` (image-webp's); `thiserror` and
@@ -57,8 +57,9 @@ Reviewed 2026-12-12 (M1b):
   parsed profile and a buffer of known size.
 - `pxfm`: moxcms's maths functions; `unsafe` is runtime-dispatched FMA intrinsics (its
   `forbid(unsafe_code)` is commented out upstream).
-- `jpeg-decoder`: `#![deny(unsafe_code)]` with local exceptions for SIMD IDCT and colour
-  conversion paths. Fuzzed through our adapter (M2, plan §9).
+- `paranoid-jpeg`: no `unsafe` at `2936b40`; the one match is its crate comment saying so. Its
+  workspace denies `unsafe_code` and its gate refuses any exception, but lints do not travel with
+  a dependency, so a new pin is checked again here (reviewed 2026-12-20).
 - `crc32fast`: `#![deny(unsafe_code)]`, with exceptions for its SIMD (PCLMULQDQ) CRC. PNG's
   chunk CRCs.
 - `simd-adler32`: SIMD Adler-32 for zlib streams.

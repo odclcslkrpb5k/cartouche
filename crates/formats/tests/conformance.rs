@@ -267,8 +267,8 @@ fn oversized_dimensions_are_refused_at_probe() {
 #[test]
 fn lossless_jpeg_is_refused_by_name_not_shown_as_noise() {
     // A baseline fixture with its frame marker rewritten SOF0 -> SOF3 (lossless). The refusal
-    // happens at the frame header, before any scan is read (M2 review: jpeg-decoder ignores
-    // DCT scaling for lossless and returns native-endian 16-bit samples).
+    // happens at the frame header, before any scan is read (M2 review: jpeg-decoder ignored DCT
+    // scaling for lossless and returned native-endian 16-bit samples; paranoid-jpeg refuses it).
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jpeg");
     // grey.jpg: one component on quantisation table 0, the only one a lossless frame may name.
     let mut data = std::fs::read(dir.join("grey.jpg")).unwrap();
@@ -284,7 +284,7 @@ fn lossless_jpeg_is_refused_by_name_not_shown_as_noise() {
     let format = sniff(&data).expect("still sniffs as JPEG");
     assert_eq!(
         format.probe(&data, Limits::default()).err(),
-        Some(FormatError::Unsupported("lossless JPEG"))
+        Some(FormatError::Unsupported("arithmetic coding, lossless or hierarchical frames"))
     );
 }
 
@@ -322,9 +322,29 @@ proptest::proptest! {
 }
 
 #[test]
+fn a_truncated_jpeg_is_refused_not_shown_part_grey() {
+    // paranoid-jpeg returns what it decoded, the rest mid-grey, as libjpeg does; Cartouche shows
+    // only whole images (goal 2).
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jpeg");
+    for name in ["baseline-420.jpg", "progressive.jpg"] {
+        let whole = std::fs::read(dir.join(name)).unwrap();
+        let sos = whole.windows(2).position(|w| w == [0xff, 0xda]).expect("a SOS marker");
+        // Cut halfway through the entropy-coded data.
+        let data = &whole[..sos + (whole.len() - sos) / 2];
+        let format = sniff(data).unwrap();
+        let info = format.probe(data, Limits::default()).unwrap();
+        assert_eq!(
+            format.decode(data, &info, info.stored, Limits::default()).err(),
+            Some(FormatError::Truncated),
+            "{name} cut short"
+        );
+    }
+}
+
+#[test]
 fn one_pixel_thin_jpegs_decode_at_least_every_hint() {
-    // jpeg-decoder takes the first DCT scale at which either axis meets its request, and a
-    // one-pixel axis meets any request: the adapter must not let it (M3 fuzzing).
+    // A one-pixel axis meets any request, so a scale chosen by either axis is too small (M3
+    // fuzzing, against jpeg-decoder): the scale must cover both.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edge");
     for name in ["thin-1792x1.jpg", "tall-1x1792.jpg"] {
         let data = std::fs::read(dir.join(name)).unwrap();

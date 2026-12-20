@@ -52,7 +52,9 @@ cartouche-pipeline = { path = "crates/pipeline" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Decoders (docs/plan.md §2, §5): pure Rust.
 png = { version = "=0.18.1", default-features = false }
-jpeg-decoder = { version = "=0.3.2", default-features = false }
+# JPEG: paranoid-jpeg (owner, 2026-12-20; docs/plan.md §11), from git at a full commit: no
+# unsafe, output equal to libjpeg-turbo's, its work metered. `threads` only when we ask for them.
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "2936b40a0f3c7231f51bbb024fa85d96ea83c0e1", features = ["threads"] }
 gif = { version = "=0.14.2", default-features = false, features = ["std"] }
 image-webp = { version = "=0.2.5", default-features = false }
 tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }

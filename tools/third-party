@@ -8,8 +8,9 @@
 # The crates are those linked into the cartouche binary on x86_64 Linux: normal dependencies,
 # without build scripts' or proc macros' (`cargo tree`), each with the licence, notice and
 # copyright files of its package. Identical texts are printed once, with the crates that carry
-# them. Every crate comes from crates.io (the gate's cargo-deny allows no other source), so a
-# package's files are in cargo's registry. Adapted from Jackstay's tools/third-party.
+# them. A crate comes from crates.io or from a git repository deny.toml allows; its files are
+# where cargo metadata says. A crate from git whose own folder has no licence file takes its
+# repository's, the nearest one above it in the checkout. Adapted from Jackstay's tools/third-party.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -27,14 +28,14 @@ if [[ "${CARTOUCHE_DEV_CONTAINER:-}" != 1 ]]; then
 fi
 
 cargo fetch --locked --quiet
-registry=$(printf '%s\n' "${CARGO_HOME:?}"/registry/src/index.crates.io-*)
-[[ -d "$registry" ]] || { printf 'no crates.io registry at %s\n' "$registry" >&2; exit 1; }
+meta=$(cargo metadata --locked --format-version 1)
+checkouts=${CARGO_HOME:?}/git/checkouts
 
 # "name version<TAB>licence", one a crate, sorted; the workspace's own (a path) left out, and the
 # blank lines between the three programs' trees.
 crates=$(cargo tree --locked -e normal,no-proc-macro --target x86_64-unknown-linux-gnu \
   -p cartouche --prefix none --format $'{p}\t{l}' \
-  | sed -E 's/ \(\*\)$//; s/^([^ ]+) v/\1 /' | grep -v -e ' (/' -e '^$' | LC_ALL=C sort -u || true)
+  | sed -E 's/ \(\*\)$//; s/^([^ ]+) v/\1 /; s/ \(https:[^)]*\)//' | grep -v -e ' (/' -e '^$' | LC_ALL=C sort -u || true)
 # The binary itself is always listed (a path package, filtered out above): a tree that lists
 # nothing at all means cargo tree failed.
 cargo tree --locked -e normal -p cartouche --prefix none --depth 0 | grep -q '^cartouche v' \
@@ -42,6 +43,16 @@ cargo tree --locked -e normal -p cartouche --prefix none --depth 0 | grep -q '^c
 
 texts=$(mktemp -d)
 trap 'rm -rf "$texts"' EXIT
+# The licence, notice and copyright files directly in `dir`, NUL-separated; fails when none.
+licence_files() {
+  local list
+  list=$(find "$1" -maxdepth 1 -type f -regextype posix-extended \
+    -iregex '.*/(licen[cs]e|copying|notice|copyright)([-._][^/]*)?' -print0 | LC_ALL=C sort -z |
+    tr '\0' '\n')
+  [[ -n "$list" ]] || return 1
+  printf '%s\n' "$list" | tr '\n' '\0'
+}
+
 notices() {
   cat <<'EOF'
 # Third-party notices
@@ -63,16 +74,21 @@ EOF
     name=${package% *}
     version=${package#* }
     printf '| %s | %s | %s |\n' "$name" "$version" "${licence:-unknown}"
-    dir=$registry/$name-$version
-    [[ -d "$dir" ]] || { printf '%s: not in the registry\n' "$dir" >&2; return 1; }
+    dir=$(jq -r --arg n "$name" --arg v "$version" \
+      '.packages[] | select(.name == $n and .version == $v) | .manifest_path' <<<"$meta" |
+      head -n1 | xargs -r dirname)
+    [[ -d "$dir" ]] || { printf '%s %s: not found by cargo metadata\n' "$name" "$version" >&2; return 1; }
+    licence_files "$dir" >/dev/null || while [[ "$dir" == "$checkouts"/*/*/* ]]; do
+      dir=${dir%/*}
+      licence_files "$dir" >/dev/null && break
+    done
     local found=0
     while IFS= read -r -d '' file; do
       found=1
       sum=$(sed -e 's/[[:space:]]*$//' "$file" | sha256sum | cut -c1-64)
       [[ -f "$texts/$sum" ]] || sed -e 's/[[:space:]]*$//' "$file" >"$texts/$sum"
       printf '%s %s (%s)\n' "$name" "$version" "${file##*/}" >>"$texts/$sum.users"
-    done < <(find "$dir" -maxdepth 1 -type f -regextype posix-extended \
-      -iregex '.*/(licen[cs]e|copying|notice|copyright)([-._][^/]*)?' -print0 | LC_ALL=C sort -z)
+    done < <(licence_files "$dir")
     if ((!found)); then
       line="(No licence file in the package; its manifest says ${licence:-nothing}.)"
       sum=$(printf '%s' "$line" | sha256sum | cut -c1-64)

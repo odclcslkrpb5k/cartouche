@@ -54,3 +54,6 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# paranoid-codecs: our owner's own decoders, shared with Mainsheet (docs/plan.md §11, 2026-12-20).
+# Pinned to a full commit; tools/check-structure refuses a git dependency without one.
+allow-git = ["https://github.com/odclcslkrpb5k/paranoid-codecs"]

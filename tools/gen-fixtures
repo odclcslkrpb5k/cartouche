@@ -86,6 +86,14 @@ def decoded(data: bytes, mode: str) -> Image.Image:
     return Image.open(io.BytesIO(data)).convert(mode)
 
 
+def draft(data: bytes, size) -> Image.Image:
+    """libjpeg-turbo's DCT-scaled decode to at least `size`."""
+    img = Image.open(io.BytesIO(data))
+    img.draft("RGB", size)
+    assert img.size == size, img.size
+    return img.convert("RGB")
+
+
 def png_fixtures():
     w = Writer("png")
     base = pattern(64, 48)
@@ -118,34 +126,31 @@ def png_fixtures():
 def jpeg_fixtures():
     w = Writer("jpeg")
     base = pattern(64, 48)
-    # jpeg-decoder against libjpeg-turbo, measured 2026-12-12 on these fixtures: at most 3 levels
-    # in any channel, mean 0.106 at worst. The tolerance (4, 0.2) sits just above that; the first
-    # guess (8, 1.5) would have let a real regression through.
+    # paranoid-jpeg's output equals libjpeg-turbo's sample for sample (2026-12-20; jpeg-decoder
+    # was within 3 levels, tolerance 4), so every reference here must match exactly.
     j420 = encode(base, "JPEG", quality=92, subsampling=2)
-    w.add("baseline-420.jpg", j420, decoded(j420, "RGB"), max_diff=4, mean_milli=200)
+    w.add("baseline-420.jpg", j420, decoded(j420, "RGB"))
     j444 = encode(base, "JPEG", quality=92, subsampling=0)
-    w.add("baseline-444.jpg", j444, decoded(j444, "RGB"), max_diff=4, mean_milli=200)
+    w.add("baseline-444.jpg", j444, decoded(j444, "RGB"))
     prog = encode(base, "JPEG", quality=92, subsampling=2, progressive=True)
-    w.add("progressive.jpg", prog, decoded(prog, "RGB"), max_diff=4, mean_milli=200)
+    w.add("progressive.jpg", prog, decoded(prog, "RGB"))
     grey = encode(base.convert("L"), "JPEG", quality=92)
-    w.add("grey.jpg", grey, decoded(grey, "RGB"), max_diff=4, mean_milli=200)
+    w.add("grey.jpg", grey, decoded(grey, "RGB"))
     odd = encode(pattern(65, 47), "JPEG", quality=92, subsampling=2)
-    w.add("odd-size.jpg", odd, decoded(odd, "RGB"), max_diff=4, mean_milli=200)
+    w.add("odd-size.jpg", odd, decoded(odd, "RGB"))
     rst = encode(base, "JPEG", quality=92, subsampling=2, restart_marker_blocks=1)
-    w.add("restart.jpg", rst, decoded(rst, "RGB"), max_diff=4, mean_milli=200)
+    w.add("restart.jpg", rst, decoded(rst, "RGB"))
     for o in range(1, 9):
         data = encode(base, "JPEG", quality=92, subsampling=2, exif=exif_orientation(o))
-        w.add(f"orient{o}.jpg", data, decoded(data, "RGB"), orientation=o, max_diff=4, mean_milli=200)
+        w.add(f"orient{o}.jpg", data, decoded(data, "RGB"), orientation=o)
     xmp = with_app1_xmp(j420, 8)
-    w.add("xmp-orient8.jpg", xmp, decoded(xmp, "RGB"), orientation=8, max_diff=4, mean_milli=200)
-    # A reduced decode against a box downscale of libjpeg-turbo's full decode. DCT scaling is an
-    # approximation, and two correct decoders differ: measured 2026-12-12, jpeg-decoder at 1/2 was
-    # max 37 / mean 5.17 from this reference, libjpeg-turbo's own 1/2 (draft mode) max 50 / mean
-    # 5.42, and the two max 86 / mean 10.4 from each other (chroma at the checker edges). A 1-pixel
-    # shift or swapped channels would push the mean far past the tolerance below.
+    w.add("xmp-orient8.jpg", xmp, decoded(xmp, "RGB"), orientation=8)
+    # A reduced decode against libjpeg-turbo's own DCT-scaled decode at 1/2 (Pillow's draft mode),
+    # exactly. (Against a box downscale of the full decode, as with jpeg-decoder, two correct
+    # decoders differed by up to 86 levels at the checker edges.)
     big = pattern(256, 192)
     data = encode(big, "JPEG", quality=92, subsampling=2)
-    w.add("half@128x96.jpg", data, decoded(data, "RGB").reduce(2), max_diff=40, mean_milli=6000)
+    w.add("half@128x96.jpg", data, draft(data, (128, 96)))
     w.finish()
 
 

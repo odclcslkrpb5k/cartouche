@@ -1,7 +1,8 @@
-//! JPEG (docs/plan.md §4.3, §5), through `jpeg-decoder`, decoded at the largest DCT scale of 1/8,
-//! 1/4, 1/2 or 1/1 that is at least the target: on real photos 1.7-2.8 times faster than a full
-//! decode and resample, and by instruction count ahead of zune-jpeg on every file M0b measured,
-//! progressive included.
+//! JPEG (docs/plan.md §4.3, §5), through paranoid-jpeg (owner, 2026-12-20; §11): no `unsafe`,
+//! output equal to libjpeg-turbo's sample for sample, and its work metered. Decoded at the
+//! smallest DCT scale of 1/8, 1/4, 1/2 or 1/1 that covers the target, on up to four threads:
+//! measured 2026-12-20, opening at 1/2 within 1-23 ms of jpeg-decoder's SIMD build, progressive
+//! files faster.
 //!
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
@@ -19,46 +20,64 @@
 use cartouche_format::{
     Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
 };
-use std::io::Cursor;
+use paranoid_jpeg::{ColorSpace, Scale, Transform};
+use std::num::NonZeroUsize;
 
 #[derive(Debug)]
 pub struct Jpeg;
 
-/// jpeg-decoder's output side at a DCT scale of `eighths`/8: `ceil(len * eighths / 8)`.
-fn scaled(len: u32, eighths: u32) -> u32 {
-    len.saturating_mul(eighths).div_ceil(8)
+/// The most threads a decode uses: four measured as fast as six, two clearly slower
+/// (2026-12-20). Fewer when the machine has fewer.
+const MAX_THREADS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
+
+fn threads() -> NonZeroUsize {
+    std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |n| n.min(MAX_THREADS))
 }
 
-/// The smallest DCT scale (in eighths: 1, 2, 4 or 8) at which both sides cover `hint`, or
-/// reach the full size where the hint asks for more.
-fn scale_for(width: u32, height: u32, hint: Size) -> u32 {
-    let (want_w, want_h) = (hint.width().min(width), hint.height().min(height));
-    [1, 2, 4]
-        .into_iter()
-        .find(|&e| scaled(width, e) >= want_w && scaled(height, e) >= want_h)
-        .unwrap_or(8)
+/// The smallest DCT scale at which both sides cover `hint`, or the full size where the hint asks
+/// for more.
+fn scale_for(stored: Size, hint: Size) -> Scale {
+    let (w, h) = (stored.width(), stored.height());
+    Scale::covering((w, h), hint.width().min(w), hint.height().min(h))
 }
 
-fn error(e: &jpeg_decoder::Error) -> FormatError {
+fn error(e: paranoid_jpeg::Error, stored: Option<Size>) -> FormatError {
     match e {
-        jpeg_decoder::Error::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
-            FormatError::Truncated
+        paranoid_jpeg::Error::Truncated => FormatError::Truncated,
+        paranoid_jpeg::Error::Unsupported(what) => FormatError::Unsupported(what),
+        paranoid_jpeg::Error::Corrupt(what) => FormatError::Corrupt(what),
+        paranoid_jpeg::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
+        // Its work is capped (about 17 s) below the helper's deadline: a file built to make a
+        // decoder spin, such as thousands of tiny progressive scans.
+        paranoid_jpeg::Error::WorkLimit => {
+            FormatError::Corrupt("a JPEG that takes too much work to decode")
         }
-        jpeg_decoder::Error::Io(_) => FormatError::Corrupt("unreadable JPEG data"),
-        jpeg_decoder::Error::Format(_) => FormatError::Corrupt("not a valid JPEG"),
-        jpeg_decoder::Error::Unsupported(_) => FormatError::Unsupported("a JPEG coding feature"),
-        jpeg_decoder::Error::Internal(_) => FormatError::Corrupt("the JPEG decoder failed"),
+        paranoid_jpeg::Error::OutOfMemory => match stored {
+            Some(s) => FormatError::TooLarge { width: s.width(), height: s.height() },
+            None => FormatError::Corrupt("a JPEG too large to decode"),
+        },
     }
 }
 
-/// A decoder that has read the headers, and what they say.
-type Header<'a> = (jpeg_decoder::Decoder<Cursor<&'a [u8]>>, jpeg_decoder::ImageInfo);
+fn their_limits(limits: Limits) -> paranoid_jpeg::Limits {
+    paranoid_jpeg::Limits {
+        max_side: limits.max_side,
+        max_pixels: limits.max_pixels,
+        ..paranoid_jpeg::Limits::default()
+    }
+}
 
-fn header(data: &[u8]) -> Result<Header<'_>, FormatError> {
-    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
-    decoder.read_info().map_err(|e| error(&e))?;
-    let info = decoder.info().ok_or(FormatError::Corrupt("a JPEG without a frame header"))?;
-    Ok((decoder, info))
+/// The headers, refusing what Cartouche does not show.
+fn header(data: &[u8], limits: Limits) -> Result<(paranoid_jpeg::Info, Size), FormatError> {
+    let info = paranoid_jpeg::probe(data, their_limits(limits)).map_err(|e| error(e, None))?;
+    let stored =
+        Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized JPEG"))?;
+    limits.check(stored)?;
+    // CMYK needs colour management to show truthfully; refused by name until then.
+    if matches!(info.color_space(), ColorSpace::Cmyk | ColorSpace::Ycck) {
+        return Err(FormatError::Unsupported("CMYK JPEG"));
+    }
+    Ok((info, stored))
 }
 
 impl Format for Jpeg {
@@ -75,25 +94,14 @@ impl Format for Jpeg {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let (decoder, info) = header(data)?;
-        let stored = Size::new(u32::from(info.width), u32::from(info.height))
-            .ok_or(FormatError::Corrupt("zero-sized JPEG"))?;
-        limits.check(stored)?;
-        if info.pixel_format == jpeg_decoder::PixelFormat::CMYK32 {
-            return Err(FormatError::Unsupported("CMYK JPEG"));
-        }
-        // jpeg-decoder ignores DCT scaling for lossless JPEG and returns native-endian samples
-        // of up to 16 bits: refused clearly until M3 handles it, rather than shown as noise (M2
-        // review).
-        if info.coding_process == jpeg_decoder::CodingProcess::Lossless {
-            return Err(FormatError::Unsupported("lossless JPEG"));
-        }
-        let orientation = decoder
-            .exif_data()
+        let (info, stored) = header(data, limits)?;
+        let orientation = info
+            .exif
+            .as_deref()
             .and_then(cartouche_metadata::exif_orientation)
-            .or_else(|| decoder.xmp_data().and_then(cartouche_metadata::xmp_orientation))
+            .or_else(|| info.xmp.as_deref().and_then(cartouche_metadata::xmp_orientation))
             .unwrap_or(Orientation::Identity);
-        Ok(ImageInfo { stored, orientation, icc: decoder.icc_profile() })
+        Ok(ImageInfo { stored, orientation, icc: info.icc })
     }
 
     fn decode(
@@ -104,41 +112,28 @@ impl Format for Jpeg {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let (mut decoder, _) = header(data)?;
-        // The scale is chosen here, requiring both axes to cover the hint (M2 review), and it
-        // is requested on the longer axis alone, the other set to u16::MAX: jpeg-decoder takes
-        // the first scale at which *either* axis meets its request, so a request on both axes
-        // let a short axis win (a 1792x1 image decoded at 224x1 for a full-size hint; M3
-        // fuzzing). On the longer axis the scaled sizes strictly increase from 2 pixels up, so
-        // the scale asked for is the scale given; if not (tiny images), decode at full size.
-        let (sw, sh) = (info.stored.width(), info.stored.height());
-        let eighths = scale_for(sw, sh, hint);
-        let request = |e: u32| {
-            let clamp = |v: u32| u16::try_from(v).unwrap_or(u16::MAX).max(1);
-            if sw >= sh {
-                (clamp(scaled(sw, e)), u16::MAX)
-            } else {
-                (u16::MAX, clamp(scaled(sh, e)))
-            }
-        };
-        let (rw, rh) = request(eighths);
-        let (ow, oh) = decoder.scale(rw, rh).map_err(|e| error(&e))?;
-        if u32::from(ow) < hint.width().min(sw) || u32::from(oh) < hint.height().min(sh) {
-            let (fw, fh) = request(8);
-            decoder.scale(fw, fh).map_err(|e| error(&e))?;
+        let (_, stored) = header(data, limits)?;
+        let image = paranoid_jpeg::decode_metered_threads(
+            data,
+            scale_for(stored, hint),
+            Transform::Auto,
+            false,
+            their_limits(limits),
+            &mut 0,
+            threads(),
+        )
+        .map_err(|e| error(e, Some(stored)))?;
+        // What is missing would be mid-grey: shown only whole (goal 2).
+        if !image.complete {
+            return Err(FormatError::Truncated);
         }
-        let pixels = decoder.decode().map_err(|e| error(&e))?;
-        let out = decoder.info().ok_or(FormatError::Corrupt("a JPEG without a frame header"))?;
-        let size = Size::new(u32::from(out.width), u32::from(out.height))
+        let out = image.raster.size();
+        let size = Size::new(out.width(), out.height())
             .ok_or(FormatError::Corrupt("zero-sized JPEG output"))?;
-        let rgb = match out.pixel_format {
-            jpeg_decoder::PixelFormat::RGB24 => pixels,
-            jpeg_decoder::PixelFormat::L8 => pixels.iter().flat_map(|&l| [l, l, l]).collect(),
-            // 16-bit lossless grey, big-endian: the high byte (M3 keeps the precision).
-            jpeg_decoder::PixelFormat::L16 => {
-                pixels.as_chunks::<2>().0.iter().flat_map(|&[h, _]| [h, h, h]).collect()
-            }
-            jpeg_decoder::PixelFormat::CMYK32 => return Err(FormatError::Unsupported("CMYK JPEG")),
+        let rgb = match image.raster.channels().count() {
+            3 => image.raster.into_samples(),
+            1 => image.raster.samples().iter().flat_map(|&l| [l, l, l]).collect(),
+            _ => return Err(FormatError::Unsupported("a JPEG of this colour space")),
         };
         Raster::new(size, Channels::Rgb, rgb)
     }
@@ -151,18 +146,21 @@ mod tests {
 
     #[test]
     fn the_scale_covers_both_axes_of_the_hint() {
-        use super::{scale_for, scaled};
+        use super::scale_for;
         use cartouche_format::Size;
+        use paranoid_jpeg::Scale;
         let s = |w, h| Size::new(w, h).unwrap();
-        // The review's case: either-axis would pick 1/8 (height 1 meets 1), giving width 500.
-        assert_eq!(scale_for(4000, 3, s(1916, 1)), 4);
-        assert!(scaled(4000, 4) >= 1916);
-        // A ±1 px case: 801x800 at a 201x201 hint needs 1/2 (4 eighths: 401x400), not 1/4
-        // (201x200, one row short).
-        assert_eq!(scale_for(801, 800, s(201, 201)), 4);
-        assert_eq!(scale_for(4000, 3000, s(1344, 1008)), 4);
-        assert_eq!(scale_for(4000, 3000, s(4000, 3000)), 8);
-        assert_eq!(scale_for(64, 48, s(1, 1)), 1);
+        // Either-axis would pick 1/8 (height 1 meets 1), giving width 500 (M2 review).
+        assert_eq!(scale_for(s(4000, 3), s(1916, 1)), Scale::Half);
+        // A ±1 px case: 801x800 at a 201x201 hint needs 1/2 (401x400), not 1/4 (201x200, one row
+        // short).
+        assert_eq!(scale_for(s(801, 800), s(201, 201)), Scale::Half);
+        assert_eq!(scale_for(s(4000, 3000), s(1344, 1008)), Scale::Half);
+        assert_eq!(scale_for(s(4000, 3000), s(4000, 3000)), Scale::Full);
+        // A hint past the image asks for no more than the image.
+        assert_eq!(scale_for(s(64, 48), s(9000, 9000)), Scale::Full);
+        assert_eq!(scale_for(s(64, 48), s(1, 1)), Scale::Eighth);
+        assert_eq!(scale_for(s(1600, 1200), s(400, 300)), Scale::Quarter);
     }
 
     #[test]

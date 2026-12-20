@@ -130,7 +130,7 @@ version = "0.1.0"
 dependencies = [
  "cartouche-format",
  "cartouche-metadata",
- "jpeg-decoder",
+ "paranoid-jpeg",
 ]
 
 [[package]]
@@ -503,12 +503,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
-
-[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -603,6 +597,19 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "paranoid-jpeg"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2936b40a0f3c7231f51bbb024fa85d96ea83c0e1#2936b40a0f3c7231f51bbb024fa85d96ea83c0e1"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-pixels"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2936b40a0f3c7231f51bbb024fa85d96ea83c0e1#2936b40a0f3c7231f51bbb024fa85d96ea83c0e1"
 
 [[package]]
 name = "pico-args"
