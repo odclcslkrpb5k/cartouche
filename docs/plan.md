@@ -610,8 +610,37 @@ app's own first frame as "correct", or that copies xfwm4's damage rule, proves n
 
 ## 7. Paranoid Rust rules
 
-The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/beefb80a995aa0b6212da4c91a5b10dd1cfc9ea2/appendices/rust.md)
+The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/9810935e810391f24acb3d7edb6599f683bfd1ff/appendices/rust.md)
 applies in full.
+
+### The standard at 9810935 (re-read 2026-12-20)
+
+Changes since `beefb80` and where Cartouche stands. Six came from this project's own proposals.
+
+- Met:
+  - SV-20 (helpers fork from a long-lived thread): the decoder is spawned on the main thread.
+  - TS-5 (a plant meant for a test must not fail at lint first): prove-checks asserts the step.
+  - SH-7 (a benchmark names its measure): M0b counted instructions; the JPEG bar is wall time.
+  - Git pins (TC-3): a full commit, required by the gate; a second commit of a git crate is
+    refused too (plant `git_crate_twice`); tools find crate files through `cargo metadata`.
+  - Dependency lints do not travel (TC-7): the `unsafe` scan runs on source at every pin.
+  - Unsafe- and thread-affecting features (TC-7): listed in `docs/dependencies.md`.
+  - Peak memory per process (TS-6): `peak.rs` refuses to run outside nextest's process per test.
+  - CD-9 (a non-obvious constant says what it is and why, PROPOSED): the constants that lacked a
+    comment have one.
+- Not yet met, each an Engineer control:
+  - **BD-10 (metered work, PROPOSED).** JPEG's work is metered. The other decoders are bounded
+    only by the helper's deadline and address-space cap, and most size their buffers by the
+    file's claim, not by the target. Due as each format moves to paranoid-codecs (PNG, GIF next)
+    or is tightened here (BMP, TGA, PNM, QOI, ICO; §11).
+  - **AD-2's panic inventory.** No tool lists the standard library's panic calls in the
+    decoders' LLVM IR against a reviewed file. The helper contains such a panic, so this is
+    about knowing them, not surviving them.
+  - **CD-6, a decoder reaches nothing outside its bytes.** No `disallowed_types` or
+    `disallowed_methods` list for the format crates. Our `clippy.toml` is shared with the app,
+    which needs files and clocks, so this needs a per-crate list.
+  - **CD-9's check.** A check listing uncommented constants is the standard's missing control;
+    the audit above was a one-off.
 
 ### Lints (Galley's set, plus what this project needs)
 

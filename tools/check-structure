@@ -145,6 +145,11 @@ compare() { # marker, found...
     diff <(printf '%s\n' "$found") <(printf '%s\n' "$reviewed_list") || true
   fi
 }
+# 7b. One commit of each git crate: cargo builds two revs of one crate side by side, with exit 0
+#     and two entries in Cargo.lock (Rust appendix, TC-3).
+twice=$(jq -r '[.packages[] | select(.source // "" | startswith("git+"))] | group_by(.name)
+  | map(select(length > 1) | "\(.[0].name): \(map(.source) | join(", "))") | .[]' <<<"$meta")
+[[ -z "$twice" ]] || bad "a git crate at more than one commit: $twice"
 compare reviewed-unsafe "${has_unsafe[@]}"
 compare reviewed-build "${runs_at_build[@]}"
 

@@ -32,6 +32,14 @@ fn peak_resident_bytes() -> u64 {
 }
 
 fn reset_peak() {
+    // VmHWM is the process's: under `cargo test` every test here shares one process, and read
+    // that way a decode measured 22-31 bytes a pixel where the truth was 3-7 (Rust appendix,
+    // peak memory). Refused rather than misread.
+    assert_eq!(
+        std::env::var("NEXTEST_EXECUTION_MODE").as_deref(),
+        Ok("process-per-test"),
+        "peak-memory tests need a process each: run them with cargo nextest"
+    );
     std::fs::write("/proc/self/clear_refs", "5").unwrap();
 }
 

@@ -848,6 +848,8 @@ impl Session {
         shown: &mut cartouche_display::Shown,
         decoder: &mut Decoder,
     ) -> Result<Step, ViewError> {
+        // How long the clipboard's owner, another client, may take to hand the image over. The
+        // viewer waits for it, so a hung owner freezes the window this long at most.
         const PASTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
         let data = if let Some(clip) = self.clip.as_mut() {
             // Our own copy: asking the server would ask ourselves, who are waiting.
@@ -933,6 +935,8 @@ impl Session {
         display: &mut Display,
         request: ClipboardRequest,
     ) -> Result<(), ViewError> {
+        // The PNG encode of a large image may still be running when a paste asks for it; past
+        // this the request is refused rather than the window frozen longer.
         const COPY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
         let png = match (request.wants(), self.clip.as_mut()) {
             (Wanted::Png, Some(clip)) => {
@@ -956,6 +960,8 @@ impl Session {
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
     ) -> Result<(), ViewError> {
+        // How long closing may wait for the clipboard manager to take the copy: the window is
+        // already asked to go, so the wait is kept short.
         const HANDOVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
         if self.clip.is_none() || !display.hand_over_clipboard(shown)? {
             return Ok(());
@@ -1289,6 +1295,7 @@ impl Session {
         shown: &mut cartouche_display::Shown,
         decoder: &mut Decoder,
     ) -> Result<(), ViewError> {
+        // An open that finishes sooner never changes the title, so quick opens do not flash it.
         const SAY_OPENING: std::time::Duration = std::time::Duration::from_millis(200);
         let Some(pending) = &mut self.opening else { return Ok(()) };
         let opened = match pending.rx.try_recv() {

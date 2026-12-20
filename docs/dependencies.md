@@ -29,6 +29,27 @@ They pull in `paranoid-pixels` (paranoid-jpeg's raster type, same repository and
 `document-features` (fast_image_resize's errors and docs); `pxfm` and `num-traits` (moxcms's
 maths).
 
+### Features that turn `unsafe` or threads on or off
+
+`default-features = false` does not mean a crate's `unsafe` or its threads are off (Rust appendix,
+TC-7): jpeg-decoder 0.3.2 kept its SIMD and its worker threads with no default features. Each
+shipped crate with such a feature, and whether it is on (reviewed 2026-12-20, `cargo metadata`):
+
+| Crate | Feature | On? | Why |
+|---|---|---|---|
+| `x11rb` | `allow-unsafe-code` | off | we ask for none; without it x11rb forbids `unsafe` |
+| `paranoid-jpeg` | `threads` | on | ours: four scoped threads, measured (plan §11) |
+| `fast_image_resize` | `rayon` (threads) | off | one resample at a time; its SIMD is runtime-dispatched and has no off switch |
+| `moxcms` | `avx`, `sse`, `neon` and their LUT and shaper paths | on | its defaults, kept on purpose (below: the safe path's cost to goal 1) |
+| `tiny-skia` | `simd` | on | resvg's default for it; SVG only |
+| `fearless_simd` | (none to turn off) | | filtra's SIMD for resvg's filters; SVG only |
+| `base64` | `simd-unsafe` | on | usvg's default for it (data URLs in SVG); usvg offers no way to drop it |
+| `miniz_oxide` | `simd` (via `simd-adler32`) | on | png's default for it; goes when PNG moves to paranoid-codecs (plan §11) |
+| `crc32fast` | `nightly` | off | |
+
+The ones on come from another crate's defaults that its feature list does not let us turn off,
+short of forking it; all but moxcms's are reached only through SVG or PNG, the next to move.
+
 ### Reviewed: crates containing `unsafe`
 
 Reviewed 2026-12-12 (M1b):

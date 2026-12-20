@@ -26,6 +26,8 @@ use cartouche_format::{
 pub struct Ico;
 
 const BAD: FormatError = FormatError::Corrupt("not a valid ICO or CUR");
+// PNG's 8-byte signature (PNG specification 5.2): an icon entry that starts with it is a PNG, not a
+// BMP without its file header.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

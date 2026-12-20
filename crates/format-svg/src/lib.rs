@@ -31,6 +31,7 @@ use std::io::Read as _;
 #[derive(Debug)]
 pub struct Svg;
 
+// gzip's two magic bytes (RFC 1952, 2.3.1): an SVGZ file.
 const GZIP: &[u8] = &[0x1f, 0x8b];
 /// The most an SVGZ may inflate to.
 const MAX_INFLATED: u64 = 64 << 20;

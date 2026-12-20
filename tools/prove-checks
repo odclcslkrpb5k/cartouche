@@ -142,6 +142,14 @@ plant_stale_third_party_notices() {
   sed -i 's/^# Third-party notices$/# Third party notices/' THIRD-PARTY-NOTICES.md
 }
 
+# A second commit of a git crate beside the pinned one: cargo builds both without complaint.
+plant_git_crate_twice() {
+  sed -i 's|^paranoid-jpeg = |paranoid-pixels-old = { package = "paranoid-pixels", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "c385949be3e1580d77060c05df9f3afecfbe32e3" }\nparanoid-jpeg = |' Cargo.toml
+  sed -i 's/^paranoid-jpeg.workspace = true$/paranoid-jpeg.workspace = true\nparanoid-pixels-old.workspace = true/' \
+    crates/format-jpeg/Cargo.toml
+  cargo update --quiet -p paranoid-pixels-old 2>/dev/null || cargo update --quiet --workspace
+}
+
 # --- the decode helper (docs/plan.md §7) ----------------------------------------------------
 # The helper cannot be found: the viewer quietly decodes in a thread, which only the gate's
 # decoder=helper check notices.
@@ -643,6 +651,7 @@ plant_probe_rule_disabled() {
 plants=(
   "unsafe_call|structure|unsafe outside the allowed files"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
+  "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"
   "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
   "crate_not_in_default_members|structure|crates/metadata is not in default-members"

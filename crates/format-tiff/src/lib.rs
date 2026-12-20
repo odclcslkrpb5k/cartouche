@@ -121,6 +121,8 @@ fn u64_at(data: &[u8], at: usize, le: bool) -> Option<u64> {
 /// colour indices as grey samples. `None` when the file cannot be walked or has no such page.
 /// At most 64 pages are walked, so a chain that loops ends.
 fn palette_as_grey(data: &[u8]) -> Option<Vec<u8>> {
+    // TIFF 6.0 numbers: tag 262 is PhotometricInterpretation, field type 3 is SHORT, and value 3
+    // means a palette (section 8).
     const PHOTOMETRIC: u16 = 262;
     const SHORT: u16 = 3;
     const PALETTE: u16 = 3;

@@ -23,6 +23,8 @@ use cartouche_format::{
 #[derive(Debug)]
 pub struct Qoi;
 
+// The QOI specification's header: the magic, then width and height (4 bytes each), channels and
+// colour space (1 byte each), 14 bytes in all.
 const MAGIC: &[u8] = b"qoif";
 const HEADER_LEN: usize = 14;
 
