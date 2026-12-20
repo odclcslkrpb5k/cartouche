@@ -164,6 +164,16 @@ mod tests {
     }
 
     #[test]
+    fn our_limits_reach_the_decoder_and_at_most_four_threads_are_used() {
+        let ours = Limits { max_side: 100, max_pixels: 5000, ..Limits::default() };
+        let theirs = super::their_limits(ours);
+        assert_eq!((theirs.max_side, theirs.max_pixels), (100, 5000));
+        assert_eq!(theirs.max_work, paranoid_jpeg::Limits::default().max_work);
+        let cores = std::thread::available_parallelism().unwrap().get();
+        assert_eq!(super::threads().get(), cores.min(4));
+    }
+
+    #[test]
     fn magic_is_soi_then_a_marker() {
         assert!(Jpeg.magic().matches(b"\xff\xd8\xff\xe0"));
         assert!(!Jpeg.magic().matches(b"\xff\xd8\x00"));
