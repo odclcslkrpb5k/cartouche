@@ -175,6 +175,29 @@ for dir in crates/format crates/metadata crates/format-*; do
     bad "$dir/clippy.toml: not a link to tools/decoder-clippy.toml (CD-6)"
 done
 
+# 10. A constant set from a literal says what it is and why (CD-9): a comment directly above it,
+#     or above the run of constants it belongs to. 0, 1 and "" explain themselves; test modules
+#     are not checked. The comment's sufficiency stays the author's judgement.
+# shellcheck disable=SC2016 # the perl program's $ are perl's
+uncommented=$(find crates -path '*/src/*' -name '*.rs' -print0 | sort -z | xargs -0 perl -ne '
+  BEGIN { @prev = () }
+  $test = 1 if /^#\[cfg\(test\)\]/;
+  my $line = $_;
+  if (!$test && /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+[A-Z0-9_]+\s*:[^=]+=\s*(-?[0-9][0-9_a-fA-Fx.]*(?:[uif](?:8|16|32|64|128|size))?|b?"[^"]*"|b\x27.\x27)\s*;/ && $1 !~ /^(0|1|"")$/) {
+    my $ok = 0;
+    for my $p (reverse @prev) {
+      next if $p =~ /^\s*#\[/ || $p =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s/;
+      $ok = $p =~ m{^\s*//};
+      last;
+    }
+    print "$ARGV:$.: $line" unless $ok;
+  }
+  push @prev, $line; shift @prev if @prev > 64;
+  if (eof) { close ARGV; @prev = (); $test = 0 }
+' || true)
+[[ -z "$uncommented" ]] || bad "a constant with no comment saying what it is and why (CD-9):
+$uncommented"
+
 if ((fail)); then exit 1; fi
 printf 'structure: ok (%s shipped dependencies)\n' "$(grep -c . <<<"$shipped" || true)"
 exit

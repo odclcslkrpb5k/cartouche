@@ -614,6 +614,7 @@ fn parse_source(args: &[OsString]) -> Option<Source> {
 /// p90, and the 12 MP JPEG from 156 to 147 and 169 to 156: fewer page faults in decode and
 /// resample, and no slower tail.
 fn tunables(existing: Option<OsString>) -> OsString {
+    // glibc's tunable that backs malloc with transparent huge pages (measured above).
     const HUGE_PAGES: &str = "glibc.malloc.hugetlb=1";
     match existing {
         Some(theirs) if theirs.to_string_lossy().contains("glibc.malloc.hugetlb") => theirs,

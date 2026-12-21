@@ -277,6 +277,7 @@ impl FrameSlot for FrameMemory {
     }
 }
 
+// The error when the shared frame (a memfd) cannot be mapped into this process.
 const NO_FRAME: &str = "the frame could not be mapped";
 
 /// Draws `raster` into `frame` over its backdrop: the underlay is only resolved (an image only
