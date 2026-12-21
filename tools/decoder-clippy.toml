@@ -1,0 +1,36 @@
+# clippy.toml for the crates that read outside data: a decoder reaches nothing outside its bytes
+# (CD-6, SV-1). Each such crate's clippy.toml is a link to this file (tools/check-structure §9);
+# clippy reads the one in the crate's own folder, not the root's. Ambient authority here is a
+# build error; an exception is an #[expect] with a reason, at its use.
+
+# As the root clippy.toml: these exempt only #[test] functions and #[cfg(test)] modules.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "RandomState reads the system's randomness; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "RandomState reads the system's randomness; use BTreeSet" },
+    { path = "std::time::Instant", reason = "a decoder reads no clock" },
+    { path = "std::time::SystemTime", reason = "a decoder reads no clock" },
+    { path = "std::fs::File", reason = "a decoder reads only the bytes it is given" },
+]
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "a decoder writes nothing" },
+    { path = "std::io::stderr", reason = "a decoder writes nothing" },
+    { path = "std::env::var", reason = "a decoder reads no environment" },
+    { path = "std::env::var_os", reason = "a decoder reads no environment" },
+    { path = "std::fs::read", reason = "a decoder reads only the bytes it is given" },
+    { path = "std::fs::read_to_string", reason = "a decoder reads only the bytes it is given" },
+    { path = "std::fs::File::open", reason = "a decoder reads only the bytes it is given" },
+    { path = "std::process::exit", reason = "a decoder returns an error" },
+    { path = "std::process::abort", reason = "a decoder returns an error" },
+    { path = "std::thread::spawn", reason = "a decoder starts no thread" },
+    { path = "std::thread::Builder::spawn", reason = "a decoder starts no thread" },
+    { path = "std::thread::scope", reason = "a decoder starts no thread" },
+    { path = "std::thread::available_parallelism", reason = "a decoder reads no system state" },
+    { path = "usvg::fontdb::Database::load_system_fonts", reason = "a decoder reads only the bytes it is given" },
+    { path = "usvg::fontdb::Database::load_fonts_dir", reason = "a decoder reads only the bytes it is given" },
+    { path = "usvg::fontdb::Database::load_font_file", reason = "a decoder reads only the bytes it is given" },
+]

@@ -166,6 +166,15 @@ for script in check dev install.sh .githooks/* tools/*; do
 done
 compare reviewed-build "${runs_at_build[@]}"
 
+# 9. A decoder reaches nothing outside its bytes (CD-6): every crate that reads outside data,
+#    except the pipeline (it times its phases), takes its clippy.toml from
+#    tools/decoder-clippy.toml through a link. A crate without one is linted by the root's
+#    clippy.toml, which allows files, clocks and threads.
+for dir in crates/format crates/metadata crates/format-*; do
+  [[ "$(readlink "$dir/clippy.toml" 2>/dev/null)" == ../../tools/decoder-clippy.toml ]] ||
+    bad "$dir/clippy.toml: not a link to tools/decoder-clippy.toml (CD-6)"
+done
+
 if ((fail)); then exit 1; fi
 printf 'structure: ok (%s shipped dependencies)\n' "$(grep -c . <<<"$shipped" || true)"
 exit

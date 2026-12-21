@@ -121,6 +121,10 @@ fn looks_like_svg(head: &[u8]) -> bool {
 /// Measured on the owner's desktop (659 fonts, 2026-12-13): 43-170 ms warm to cold, against
 /// 350-780 ms reading every file whole; so the scan starts on a thread as soon as the probe sees
 /// text, and runs while the window manager maps the window.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SVG text is drawn with the system's fonts (owner, 2026-12-13; plan §2)"
+)]
 static FONTS: std::sync::LazyLock<std::sync::Arc<usvg::fontdb::Database>> =
     std::sync::LazyLock::new(|| {
         let mut db = usvg::fontdb::Database::new();
@@ -245,6 +249,10 @@ impl Format for Svg {
             // Detached: the scan's result is a static, and decode waits for it if needed. A thread
             // that cannot be had (the helper's address-space cap) is not an error: decode scans
             // the fonts itself. `thread::spawn` would panic there (docs/panic-sites.txt).
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the font scan overlaps the window manager's map (plan §2)"
+            )]
             drop(std::thread::Builder::new().spawn(|| std::sync::LazyLock::force(&FONTS)));
         }
         let stored = intrinsic(&tree, limits)?;

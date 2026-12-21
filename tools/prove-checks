@@ -229,6 +229,16 @@ plant_new_panic_site() {
   sed -i 's/^#\[cfg(test)\]$/#[must_use]\npub fn planted(v: \&std::cell::RefCell<u8>) -> u8 {\n    let a = v.borrow_mut();\n    let b = v.borrow_mut();\n    a.wrapping_add(*b)\n}\n\n#[cfg(test)]/' crates/format-qoi/src/lib.rs
 }
 
+# A decoder reads the environment (CD-6).
+plant_decoder_reads_env() {
+  sed -i 's/^#\[cfg(test)\]$/#[must_use]\npub fn planted() -> bool {\n    std::env::var("HOME").is_ok()\n}\n\n#[cfg(test)]/' crates/format-qoi/src/lib.rs
+}
+
+# A decoder crate linted by the root clippy.toml, which allows files, clocks and threads.
+plant_decoder_lint_unlinked() {
+  rm crates/format-qoi/clippy.toml
+}
+
 # GIF: a frame cut short is shown, its missing pixels transparent.
 plant_gif_partial_shown() {
   sed -i 's/    if frame.complete() { Ok(frame) }/    if frame.complete() || frame.decoded > 0 { Ok(frame) }/' crates/format-gif/src/lib.rs
@@ -671,6 +681,8 @@ plants=(
   "script_unwrapped|structure|tools/wait-for: the body does not start with \\{ \\(SH-14\\)"
   "gif_partial_shown|tests|cut short"
   "new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already"
+  "decoder_reads_env|clippy|use of a disallowed method `std::env::var`"
+  "decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"

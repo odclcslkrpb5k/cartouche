@@ -120,6 +120,8 @@ dbg_macro = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 disallowed_methods = "deny"
+# Ambient authority in a decoder (tools/decoder-clippy.toml, CD-6).
+disallowed_types = "deny"
 
 [profile.release]
 lto = "fat"

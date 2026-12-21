@@ -30,6 +30,10 @@ pub struct Jpeg;
 /// (2026-12-20). Fewer when the machine has fewer.
 const MAX_THREADS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the core count sizes paranoid-jpeg's threads (owner, 2026-12-20; plan §11)"
+)]
 fn threads() -> NonZeroUsize {
     std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |n| n.min(MAX_THREADS))
 }
@@ -169,6 +173,7 @@ mod tests {
         let theirs = super::their_limits(ours);
         assert_eq!((theirs.max_side, theirs.max_pixels), (100, 5000));
         assert_eq!(theirs.max_work, paranoid_jpeg::Limits::default().max_work);
+        #[expect(clippy::disallowed_methods, reason = "the test checks threads() against it")]
         let cores = std::thread::available_parallelism().unwrap().get();
         assert_eq!(super::threads().get(), cores.min(4));
     }
