@@ -16,25 +16,8 @@ format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::deco
 format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
 format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
 format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
-format-png: <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u8, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<[u8; 2: usize]>, [u8; 4: usize], <cartouche_format_png::Png as cartouche_format::image::Format>::decode::{closure#2}>>>::from_iter -> core::panicking::panic_fmt
-format-png: <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u8, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<u8>, [u8; 3: usize], <cartouche_format_png::Png as cartouche_format::image::Format>::decode::{closure#1}>>>::from_iter -> core::panicking::panic_fmt
-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::option::unwrap_failed
-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_mul_overflow
 format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_fmt
-format-png: <cartouche_format_png::ApngAnimation>::begin -> core::option::unwrap_failed
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::animation -> core::option::unwrap_failed
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::option::unwrap_failed
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_div_by_zero
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_mul_overflow
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::probe -> core::option::unwrap_failed
-format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<&[u8]>> -> core::option::unwrap_failed
-format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic
-format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_add_overflow
-format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::option::unwrap_failed
-format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic
-format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_add_overflow
+format-png: cartouche_format_png::decode_metered -> core::panicking::panic_fmt
 format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> core::panicking::panic_const::panic_const_add_overflow
 format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> core::panicking::panic_const::panic_const_sub_overflow
 format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_fmt

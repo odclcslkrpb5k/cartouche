@@ -30,10 +30,9 @@ const BAD: FormatError = FormatError::Corrupt("not a valid ICO or CUR");
 // PNG's 8-byte signature (PNG specification 5.2): an icon entry that starts with it is a PNG, not a
 // BMP without its file header.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
-// Work per directory entry read, and per pixel of an embedded PNG (the png crate meters nothing
-// itself), in Meter units (crates/formats/tests/meter.rs).
+// Work per directory entry read, in Meter units (crates/formats/tests/meter.rs). An embedded PNG
+// is charged by paranoid-png itself.
 const ENTRY_WORK: u64 = 32;
-const PNG_PIXEL_WORK: u64 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
@@ -106,11 +105,7 @@ fn decode_entry(
     let end = entry.offset.checked_add(entry.len).ok_or(BAD)?;
     let image = data.get(entry.offset..end).ok_or(FormatError::Truncated)?;
     if image.starts_with(PNG) {
-        let png = cartouche_format_png::Png;
-        let info = png.probe(image, limits)?;
-        let pixels = usize::try_from(info.stored.pixels()).unwrap_or(usize::MAX);
-        meter.charge(units(pixels, PNG_PIXEL_WORK))?;
-        png.decode(image, &info, info.stored, limits)
+        cartouche_format_png::decode_metered(image, limits, meter)
     } else {
         cartouche_format_bmp::decode_dib(image, limits, meter)
     }

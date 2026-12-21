@@ -10,7 +10,7 @@ license.workspace = true
 [dependencies]
 cartouche-format.workspace = true
 cartouche-metadata.workspace = true
-png.workspace = true
+paranoid-png.workspace = true
 
 [lints]
 workspace = true

@@ -51,13 +51,16 @@ cartouche-metadata = { path = "crates/metadata" }
 cartouche-pipeline = { path = "crates/pipeline" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Decoders (docs/plan.md §2, §5): pure Rust.
+# Encoding only: the PNG that "copy" puts on the clipboard (crates/app). Decoding is paranoid-png.
 png = { version = "=0.18.1", default-features = false }
 # JPEG: paranoid-jpeg (owner, 2026-12-20; docs/plan.md §11), from git at a full commit: no
 # unsafe, output equal to libjpeg-turbo's, its work metered. `threads` only when we ask for them.
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "cb6067c4a1e1ac08ea14c43d3111bab824af9328", features = ["threads"] }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "692964e0f9dcd8fba870dd601cabab3e4554436c", features = ["threads"] }
 # GIF: paranoid-gif (owner, 2026-12-20; §11), the same repository and commit (one commit of each
 # git crate: tools/check-structure §7b).
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "cb6067c4a1e1ac08ea14c43d3111bab824af9328" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "692964e0f9dcd8fba870dd601cabab3e4554436c" }
+# PNG and APNG: paranoid-png (owner, 2026-12-21; §11), the same repository and commit.
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "692964e0f9dcd8fba870dd601cabab3e4554436c" }
 image-webp = { version = "=0.2.5", default-features = false }
 tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
 # tiff accepts 2.4.1; from 2.5, half needs zerocopy and its proc macro (docs/dependencies.md).

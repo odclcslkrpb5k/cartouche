@@ -436,12 +436,23 @@ plant_gif_passes_off_by_one() {
 
 # M6b: APNG "over" composes the canvas over the frame, not the frame over the canvas.
 plant_apng_over_as_source() {
-  sed -i 's/^                    png::BlendOp::Over => over(\*s, \*d),$/                    png::BlendOp::Over => over(*d, *s),/' crates/format-png/src/lib.rs
+  sed -i 's/^                    paranoid_png::Blend::Over => over(\*s, \*d),$/                    paranoid_png::Blend::Over => over(*d, *s),/' crates/format-png/src/lib.rs
 }
 
-# M6b: an APNG's default image (not part of the animation) is played as its first frame.
-plant_apng_default_image_played() {
-  sed -i 's/^        if self.reader.info().frame_control.is_none() {$/        if self.reader.info().frame_control.is_none() \&\& self.frames == 0 {/' crates/format-png/src/lib.rs
+# M6b: "previous" on an APNG's first frame restores the canvas instead of clearing it. (The
+# default image's place in the animation is paranoid-png's, tested there, since 2026-12-21.)
+plant_apng_first_previous_kept() {
+  sed -i 's/^            paranoid_png::Dispose::Previous if self.first => paranoid_png::Dispose::Background,$/            paranoid_png::Dispose::Previous if !self.first => paranoid_png::Dispose::Background,/' crates/format-png/src/lib.rs
+}
+
+# PNG: image data cut short shown part black instead of refused.
+plant_png_partial_shown() {
+  sed -i 's/^    if image.complete { Ok(image.raster) } else { Err(FormatError::Truncated) }$/    if image.raster.size().pixels() > 0 { Ok(image.raster) } else { Err(FormatError::Truncated) }/' crates/format-png/src/lib.rs
+}
+
+# PNG: paranoid-png's work not charged to the caller's meter (an ICO's PNG entry runs free).
+plant_png_work_uncharged() {
+  sed -i 's/^    meter.charge(spent)?;$/    meter.charge(spent >> 40)?;/' crates/format-png/src/lib.rs
 }
 
 # M6b: animated WebP treated as a still.
@@ -780,9 +791,11 @@ plants=(
   "delay_clamp_short|tests|delays_of_ten_ms_or_less_are_a_tenth_of_a_second|animations_compose_every_frame_like_the_reference"
   "gif_passes_off_by_one|tests|animations_compose_every_frame_like_the_reference"
   "apng_over_as_source|tests|animations_compose_every_frame_like_the_reference"
-  "apng_default_image_played|tests|animations_compose_every_frame_like_the_reference"
+  "apng_first_previous_kept|tests|animations_compose_every_frame_like_the_reference"
   "webp_never_animated|tests|animations_compose_every_frame_like_the_reference"
   "apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says"
+  "png_partial_shown|tests|a_png_cut_short_is_refused_not_shown_part_black"
+  "png_work_uncharged|tests|its_work_reaches_our_meter_exactly"
   "animation_never_plays|display (Xvfb flicker gate)|VIOLATION: the reference image was never shown"
   "deadline_without_delay|tests|deadlines_are_absolute_and_a_stall_resyncs"
   "pause_ignored|tests|pause_steps_and_the_title"

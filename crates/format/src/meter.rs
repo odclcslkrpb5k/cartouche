@@ -40,6 +40,12 @@ impl Meter {
     pub fn spent(&self) -> u64 {
         self.spent
     }
+
+    /// The units that may still be charged: the allowance a decoder that meters itself is lent.
+    #[must_use]
+    pub fn left(&self) -> u64 {
+        self.max.saturating_sub(self.spent)
+    }
 }
 
 /// `count` items of `each` units, saturating: a charge that cannot be counted is refused anyway.
@@ -94,11 +100,12 @@ mod tests {
     #[test]
     fn a_charge_past_the_limit_is_refused_and_not_counted() {
         let mut m = Meter::new(Limits { max_work: 10, ..Limits::default() });
+        assert_eq!(m.left(), 10);
         assert_eq!(m.charge(6), Ok(()));
         assert_eq!(m.charge(5), Err(TOO_MUCH_WORK));
-        assert_eq!(m.spent(), 6);
+        assert_eq!((m.spent(), m.left()), (6, 4));
         assert_eq!(m.charge(4), Ok(()));
-        assert_eq!(m.spent(), 10);
+        assert_eq!((m.spent(), m.left()), (10, 0));
         assert_eq!(m.charge(u64::MAX), Err(TOO_MUCH_WORK));
         assert_eq!(units(3, 7), 21);
         assert_eq!(units(usize::MAX, u64::MAX), u64::MAX);

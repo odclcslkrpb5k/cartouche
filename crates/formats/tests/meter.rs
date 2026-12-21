@@ -288,53 +288,6 @@ fn dib(side: u32, bits: u16, body: &[u8]) -> Vec<u8> {
     v
 }
 
-/// CRC-32 (PNG's), bit by bit: test inputs only.
-fn crc(parts: &[&[u8]]) -> u32 {
-    let mut c = u32::MAX;
-    for &b in parts.iter().flat_map(|p| p.iter()) {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = if c & 1 == 1 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
-        }
-    }
-    !c
-}
-
-/// An RGBA PNG of `side` square, its zlib stream in stored blocks.
-fn png(side: u32, pixels: &[u8]) -> Vec<u8> {
-    let row = side as usize * 4;
-    let raw: Vec<u8> =
-        pixels.chunks(row).flat_map(|r| std::iter::once(0).chain(r.iter().copied())).collect();
-    let mut z = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
-    for (i, b) in blocks.iter().enumerate() {
-        z.push(u8::from(i + 1 == blocks.len()));
-        z.extend_from_slice(&(b.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(b.len() as u16)).to_le_bytes());
-        z.extend_from_slice(b);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in &raw {
-        a = (a + u32::from(byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
-    let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut chunk = |kind: &[u8], data: &[u8]| {
-        v.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        v.extend_from_slice(kind);
-        v.extend_from_slice(data);
-        v.extend_from_slice(&crc(&[kind, data]).to_be_bytes());
-    };
-    let mut ihdr = side.to_be_bytes().to_vec();
-    ihdr.extend_from_slice(&side.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
-    chunk(b"IHDR", &ihdr);
-    chunk(b"IDAT", &z);
-    chunk(b"IEND", &[]);
-    v
-}
-
 fn ico_largest(
     data: &[u8],
     limits: Limits,
@@ -358,6 +311,9 @@ fn ico_costs_about_the_same_per_unit_for_every_class() {
         body.extend_from_slice(mask);
         body
     };
+    // No PNG entry: since 2026-12-21 it is charged by paranoid-png, whose units its own cost
+    // tests hold (stored blocks are charged about 16 times what they cost: safe, and theirs).
+    // `crates/format-png` tests that its charge reaches our meter exactly.
     hold(
         "ico",
         ico_largest,
@@ -366,7 +322,6 @@ fn ico_costs_about_the_same_per_unit_for_every_class() {
             ("32-bit, no alpha: the mask", ico(1, 0, &dib(side, 32, &with_mask(&opaque32)))),
             ("24-bit and mask", ico(1, 0, &dib(side, 24, &with_mask(&n[..px * 3])))),
             ("8-bit and mask", ico(1, 0, &dib(side, 8, &with_mask(&n[..px])))),
-            ("PNG entry", ico(1, 0, &png(side, &n[..px * 4]))),
             (
                 "65 535 entries, one tiny image",
                 ico(u16::MAX, 1, &dib(1, 32, &[1, 2, 3, 4, 0, 0, 0, 0])),

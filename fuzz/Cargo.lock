@@ -113,7 +113,7 @@ version = "0.1.0"
 dependencies = [
  "cartouche-format",
  "cartouche-metadata",
- "png",
+ "paranoid-png",
 ]
 
 [[package]]
@@ -511,16 +511,21 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "paranoid-gif"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=692964e0f9dcd8fba870dd601cabab3e4554436c#692964e0f9dcd8fba870dd601cabab3e4554436c"
 dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
 
 [[package]]
+name = "paranoid-inflate"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=692964e0f9dcd8fba870dd601cabab3e4554436c#692964e0f9dcd8fba870dd601cabab3e4554436c"
+
+[[package]]
 name = "paranoid-jpeg"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=692964e0f9dcd8fba870dd601cabab3e4554436c#692964e0f9dcd8fba870dd601cabab3e4554436c"
 dependencies = [
  "paranoid-pixels",
 ]
@@ -528,12 +533,21 @@ dependencies = [
 [[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=692964e0f9dcd8fba870dd601cabab3e4554436c#692964e0f9dcd8fba870dd601cabab3e4554436c"
 
 [[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=692964e0f9dcd8fba870dd601cabab3e4554436c#692964e0f9dcd8fba870dd601cabab3e4554436c"
+
+[[package]]
+name = "paranoid-png"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=692964e0f9dcd8fba870dd601cabab3e4554436c#692964e0f9dcd8fba870dd601cabab3e4554436c"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-pixels",
+]
 
 [[package]]
 name = "pico-args"

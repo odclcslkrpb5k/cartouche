@@ -89,7 +89,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | X11 protocol | `x11rb` | `shm`, `present`, `sync`, `randr`; no `allow-unsafe-code`. The probe also needs `composite`, `damage` and `record`, but the probe is outside the workspace (§3) |
 | Shared-memory segment | `rustix` (`memfd`, `mmap`) | the one `unsafe` exception (§7) |
 | JPEG (baseline and progressive) | `paranoid-jpeg` with DCT scaling, four threads (from 2026-12-20; §11) | No `unsafe`, output equal to libjpeg-turbo's, work metered. It replaced `jpeg-decoder`, which M0b had chosen over zune by instruction count |
-| PNG and APNG | `png` | |
+| PNG and APNG | `paranoid-png` (from 2026-12-21; §11) | No `unsafe`, samples equal to libpng's, work metered. It replaced `png`, which stays for encoding only (copy) |
 | GIF | `paranoid-gif` (from 2026-12-20; §11) | No `unsafe`, indices equal to giflib's, work metered. It replaced `gif` |
 | WebP | `image-webp` | |
 | TIFF | `tiff` (`deflate`, `lzw`) | M3: uncompressed, PackBits, LZW, Deflate; strips and tiles; 8 and 16 bits; the full-resolution page. Refused by name: JPEG compression (it would add zune-jpeg, a second JPEG decoder), palette (tiff 0.11 refuses it), YCbCr, Lab, floating point. `half` is pinned to 2.4.1 to keep zerocopy out |
@@ -655,7 +655,8 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     system fonts.
   - CD-9's check (met 2026-12-20): tools/check-structure §10 refuses a literal constant with no
     comment above it or its group (plant `constant_unexplained`).
-  - BD-10 for every decoder but PNG (2026-12-20). JPEG and GIF meter in paranoid-codecs, under
+  - BD-10 for every decoder (2026-12-20; PNG 2026-12-21). JPEG, GIF and PNG meter in
+    paranoid-codecs, under
     our `Limits::max_work` (2^34 units, about 17 s). BMP, TGA, PNM, QOI and ICO charge a
     `Meter` before working; where a format bounds the pixels a byte can give (QOI 62, TGA runs
     64, raw rows), a file whose data cannot hold its pixels is refused before a buffer is made,
@@ -664,10 +665,8 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     fixture refused one unit short), a peak test (a short file claiming 64 MP allocates nothing),
     and a fuzz target per decoder (`tools/fuzz`). Deviation: buffers are sized by the image,
     within the limits, not by the target, since these formats have no reduced decode; the
-    pipeline resamples after.
-- Not yet met, each an Engineer control:
-  - **BD-10 for PNG (PROPOSED).** PNG is decoded by the png crate, unmetered, until it moves
-    to paranoid-codecs (§11). Bounded by the helper's deadline and address-space cap.
+    pipeline resamples after. PNG is lent what is left of a meter's allowance, so an ICO's PNG
+    entry is charged with its directory (`cartouche_format_png::decode_metered`).
 
 ### Lints (Galley's set, plus what this project needs)
 
@@ -1273,6 +1272,15 @@ Added 2026-12-12 (requirements for later milestones):
   and 4K screenshots but 2-2.5× slower on 12 MP photos (+190 ms). At `a1c8257` (2026-12-21,
   idle, owner's laptop) screenshots and 1080p are within 10 ms, 12 MP photos still +49 to +116 ms
   (1.4-1.9×; 1.45-1.65× the crate's instructions at lower IPC): PNG still waits.
+
+- **paranoid-png adopted (2026-12-21):** "Make the switch", on the numbers below. All of
+  paranoid-codecs pinned at `692964e` (JPEG, GIF and LZW code unchanged since `cb6067c`; the
+  pin is one rev ahead of the idle-measured `baa3732`, adding in-place 16-to-8-bit cuts and faster
+  Sub and Average, measured no slower). Idle, the owner's laptop, against `png` 0.18.1 as Cartouche
+  called it, medians of 9 in-process: the owner's real 16.8 MP photo +12 ms RGB (6%), +9 ms
+  RGBA, +11 ms grey; screenshots within 3 ms; 1080p +8 ms; synthetic noise photos up to +48 ms
+  (12 MP RGB) and +75 ms (24 MP), the worst case. Page faults equal to the png crate's. A PNG
+  whose data ends early is refused rather than shown part black, as JPEG and GIF are.
 
 - **The helpers drawing neighbours ahead: 512 MiB (2026-12-21)**, the owner's choice of 256 MiB,
   512 MiB or 1 GiB. Both neighbours of a 24 MP photo are drawn ahead; an image of 50 MP or more

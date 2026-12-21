@@ -1,6 +1,9 @@
-//! PNG and APNG (docs/plan.md §5), through the `png` crate. `decode` gives the image a viewer
-//! without APNG support shows; `animation` composes the APNG frames (M6).
+//! PNG and APNG (docs/plan.md §5), through paranoid-png: our owner's own decoder (plan §11,
+//! 2026-12-21), no `unsafe`, its samples equal to libpng's, its work metered. `decode` gives
+//! the image a viewer without APNG support shows; `animation` composes the APNG frames (M6).
 //!
+//! Image data that ends early, fails its CRC or holds a bad filter type is refused rather than
+//! shown part black, as for JPEG and GIF.
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
@@ -15,41 +18,93 @@
 )]
 
 use cartouche_format::{
-    Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
-    Raster, Size, clamp_delay,
+    Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Meter, Orientation,
+    Passes, Raster, Size, TOO_MUCH_WORK, clamp_delay,
 };
-use std::io::Cursor;
 use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Png;
 
-/// The `png` crate's own allocation cap: our pixel limit as 16-bit RGBA, plus headroom.
-fn png_limits(limits: Limits) -> png::Limits {
-    let bytes = limits.max_pixels.saturating_mul(8).saturating_add(64 << 20);
-    png::Limits { bytes: usize::try_from(bytes).unwrap_or(usize::MAX) }
-}
-
-fn error(e: &png::DecodingError) -> FormatError {
-    match e {
-        png::DecodingError::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
-            FormatError::Truncated
-        }
-        png::DecodingError::IoError(_) => FormatError::Corrupt("unreadable PNG data"),
-        png::DecodingError::Format(_) => FormatError::Corrupt("not a valid PNG"),
-        png::DecodingError::Parameter(_) => FormatError::Unsupported("a PNG feature"),
-        png::DecodingError::LimitsExceeded => FormatError::TooLarge { width: 0, height: 0 },
+/// Our limits, in paranoid-png's terms, work included (for `Frames`, its allowance covers one
+/// pass).
+fn their_limits(limits: Limits) -> paranoid_png::Limits {
+    paranoid_png::Limits {
+        max_side: limits.max_side,
+        max_pixels: limits.max_pixels,
+        max_work: limits.max_work,
     }
 }
 
-fn reader<R: std::io::BufRead + std::io::Seek>(
-    input: R,
+fn error(e: paranoid_png::Error) -> FormatError {
+    match e {
+        paranoid_png::Error::Truncated => FormatError::Truncated,
+        paranoid_png::Error::Unsupported(what) => FormatError::Unsupported(what),
+        paranoid_png::Error::Corrupt(what) => FormatError::Corrupt(what),
+        paranoid_png::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
+        paranoid_png::Error::WorkLimit => TOO_MUCH_WORK,
+        paranoid_png::Error::OutOfMemory => FormatError::TooLarge { width: 0, height: 0 },
+    }
+}
+
+/// An image decoded in full, or refused: damaged data is not shown part black.
+fn whole(image: paranoid_png::Image) -> Result<paranoid_png::Raster, FormatError> {
+    if image.complete { Ok(image.raster) } else { Err(FormatError::Truncated) }
+}
+
+/// The raster's size in our terms.
+fn size_of(raster: &paranoid_png::Raster) -> Result<Size, FormatError> {
+    let s = raster.size();
+    Size::new(s.width(), s.height()).ok_or(FormatError::Corrupt("zero-sized PNG"))
+}
+
+/// The decoded samples as RGB or RGBA: grey is widened, RGB and RGBA are kept as they are.
+fn ours(raster: paranoid_png::Raster) -> Result<Raster, FormatError> {
+    let size = size_of(&raster)?;
+    let count = raster.channels().count();
+    let samples = raster.into_samples();
+    let (channels, pixels) = match count {
+        3 => (Channels::Rgb, samples),
+        4 => (Channels::Rgba, samples),
+        1 => (Channels::Rgb, samples.iter().flat_map(|&l| [l, l, l]).collect()),
+        2 => (
+            Channels::Rgba,
+            samples.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
+        ),
+        _ => return Err(FormatError::Unsupported("a PNG sample layout")),
+    };
+    Raster::new(size, channels, pixels)
+}
+
+/// A frame's samples as RGBA.
+fn rgba(raster: paranoid_png::Raster) -> Result<Vec<u8>, FormatError> {
+    let count = raster.channels().count();
+    let samples = raster.into_samples();
+    Ok(match count {
+        4 => samples,
+        3 => samples.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect(),
+        1 => samples.iter().flat_map(|&l| [l, l, l, 255]).collect(),
+        2 => samples.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
+        _ => return Err(FormatError::Unsupported("a PNG sample layout")),
+    })
+}
+
+/// Decodes `data`, its work charged to `meter`: paranoid-png is lent what is left of the
+/// allowance and charges its work before it does it, so a decode that would pass the limit
+/// fails before it starts (BD-10). For ICO's PNG entries too.
+///
+/// # Errors
+/// Why the PNG cannot be shown; [`TOO_MUCH_WORK`] past the meter's limit.
+pub fn decode_metered(
+    data: &[u8],
     limits: Limits,
-) -> Result<png::Reader<R>, FormatError> {
-    let mut decoder = png::Decoder::new_with_limits(input, png_limits(limits));
-    // Palettes and low bit depths to 8-bit, tRNS to alpha; 16-bit to 8 (M3 keeps the precision).
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    decoder.read_info().map_err(|e| error(&e))
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
+    let lent = paranoid_png::Limits { max_work: meter.left(), ..their_limits(limits) };
+    let mut spent = 0;
+    let decoded = paranoid_png::decode_metered(data, lent, &mut spent);
+    meter.charge(spent)?;
+    ours(whole(decoded.map_err(error)?)?)
 }
 
 impl Format for Png {
@@ -66,17 +121,16 @@ impl Format for Png {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let r = reader(Cursor::new(data), limits)?;
-        let info = r.info();
+        let info = paranoid_png::probe(data, their_limits(limits)).map_err(error)?;
         let stored =
             Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized PNG"))?;
         limits.check(stored)?;
         let orientation = info
-            .exif_metadata
+            .exif
             .as_deref()
             .and_then(cartouche_metadata::exif_orientation)
             .unwrap_or(Orientation::Identity);
-        Ok(ImageInfo { stored, orientation, icc: info.icc_profile.as_deref().map(<[u8]>::to_vec) })
+        Ok(ImageInfo { stored, orientation, icc: info.icc })
     }
 
     fn decode(
@@ -87,31 +141,11 @@ impl Format for Png {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let mut r = reader(Cursor::new(data), limits)?;
-        let len = r.output_buffer_size().ok_or(FormatError::TooLarge {
-            width: info.stored.width(),
-            height: info.stored.height(),
-        })?;
-        let mut buf = vec![0u8; len];
-        let frame = r.next_frame(&mut buf).map_err(|e| error(&e))?;
-        buf.truncate(frame.buffer_size());
-        let size = Size::new(frame.width, frame.height)
-            .ok_or(FormatError::Corrupt("zero-sized PNG frame"))?;
-        let (channels, pixels) = match frame.color_type {
-            png::ColorType::Rgb => (Channels::Rgb, buf),
-            png::ColorType::Rgba => (Channels::Rgba, buf),
-            png::ColorType::Grayscale => {
-                (Channels::Rgb, buf.iter().flat_map(|&l| [l, l, l]).collect())
-            }
-            png::ColorType::GrayscaleAlpha => (
-                Channels::Rgba,
-                buf.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
-            ),
-            png::ColorType::Indexed => {
-                return Err(FormatError::Unsupported("an unexpanded PNG palette"));
-            }
-        };
-        Raster::new(size, channels, pixels)
+        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        if raster.size != info.stored {
+            return Err(FormatError::Corrupt("the PNG changed between probe and decode"));
+        }
+        Ok(raster)
     }
 
     fn animation(
@@ -121,32 +155,16 @@ impl Format for Png {
         limits: Limits,
     ) -> Result<Option<Box<dyn Animation>>, FormatError> {
         limits.check(info.stored)?;
-        let r = reader(Cursor::new(Arc::clone(&data)), limits)?;
-        match r.info().animation_control {
-            // One frame, or none, is a still image.
-            Some(control) if control.num_frames > 1 => {
+        let found = paranoid_png::probe(&data, their_limits(limits)).map_err(error)?;
+        match found.animation {
+            // One frame, or none, is a still image; so is an APNG whose frame controls are
+            // invalid (paranoid-png gives no animation then), as browsers show it.
+            Some(a) if a.frames > 1 => {
                 Ok(Some(Box::new(ApngAnimation::new(data, info.stored, limits)?)))
             }
             Some(_) | None => Ok(None),
         }
     }
-}
-
-/// A decoded frame's pixels as RGBA.
-fn to_rgba(color: png::ColorType, buf: &[u8]) -> Result<Vec<u8>, FormatError> {
-    Ok(match color {
-        png::ColorType::Rgba => buf.to_vec(),
-        png::ColorType::Rgb => {
-            buf.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect()
-        }
-        png::ColorType::Grayscale => buf.iter().flat_map(|&l| [l, l, l, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => {
-            buf.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect()
-        }
-        png::ColorType::Indexed => {
-            return Err(FormatError::Unsupported("an unexpanded PNG palette"));
-        }
-    })
 }
 
 /// `src` over `dst`, straight (not premultiplied) alpha, rounded.
@@ -174,20 +192,30 @@ fn over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
     [channel(src[0], dst[0]), channel(src[1], dst[1]), channel(src[2], dst[2]), a]
 }
 
+/// A frame's rectangle on the canvas.
+#[derive(Clone, Copy)]
+struct Rect {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+}
+
 /// An APNG played: each frame blended onto the canvas, then disposed of as it asks.
 struct ApngAnimation {
     data: Arc<[u8]>,
     limits: Limits,
     canvas: Size,
-    reader: png::Reader<Cursor<Arc<[u8]>>>,
-    /// Frames of the animation in a pass, and those still to come in this one.
-    frames: u32,
-    left: u32,
+    /// The frames of this pass; its work allowance covers the pass.
+    frames: paranoid_png::Frames<Arc<[u8]>>,
+    /// The first frame of the pass is still to come ("previous" on it is "background").
+    first: bool,
     /// The canvas, RGBA, transparent black at the start of each pass (APNG).
     image: Vec<u8>,
+    /// The canvas before a frame that will be undone (dispose "previous").
     saved: Option<Vec<u8>>,
-    after: Option<(png::FrameControl, png::DisposeOp)>,
-    buf: Vec<u8>,
+    /// The last frame shown and what to do with it before the next.
+    after: Option<(Rect, paranoid_png::Dispose)>,
     passes: Passes,
 }
 
@@ -198,58 +226,37 @@ impl ApngAnimation {
             .ok()
             .and_then(|p| p.checked_mul(4))
             .ok_or(too_large)?;
-        let reader = reader(Cursor::new(Arc::clone(&data)), limits)?;
-        let mut anim = Self {
+        let frames =
+            paranoid_png::Frames::new(Arc::clone(&data), their_limits(limits)).map_err(error)?;
+        let passes = match frames.info().animation.map(|a| a.plays) {
+            Some(0) => Passes::Forever,
+            Some(n) => Passes::Times(n),
+            None => Passes::Times(1),
+        };
+        Ok(Self {
             data,
             limits,
             canvas,
-            reader,
-            frames: 0,
-            left: 0,
+            frames,
+            first: true,
             image: vec![0; len],
             saved: None,
             after: None,
-            buf: Vec::new(),
-            passes: Passes::Times(1),
-        };
-        anim.begin()?;
-        Ok(anim)
+            passes,
+        })
     }
 
-    /// Positions the reader at the first frame of the animation, passing by a default image
-    /// that is not part of it (an IDAT with no frame control before it).
-    fn begin(&mut self) -> Result<(), FormatError> {
-        let control =
-            self.reader.info().animation_control.ok_or(FormatError::Corrupt("not an APNG"))?;
-        (self.frames, self.left) = (control.num_frames, control.num_frames);
-        self.passes = match control.num_plays {
-            0 => Passes::Forever,
-            n => Passes::Times(n),
-        };
-        let size = self.reader.output_buffer_size().ok_or(FormatError::TooLarge {
-            width: self.canvas.width(),
-            height: self.canvas.height(),
-        })?;
-        self.buf = vec![0; size];
-        if self.reader.info().frame_control.is_none() {
-            self.reader.next_frame(&mut self.buf).map_err(|e| error(&e))?;
-        }
-        Ok(())
-    }
-
-    /// Byte ranges of each row of `fc`'s rectangle on the canvas, clipped.
-    fn rows(&self, fc: &png::FrameControl) -> Vec<std::ops::Range<usize>> {
+    /// Byte ranges of each row of `rect` that lies on the canvas, clipped.
+    fn rows(&self, rect: Rect) -> Vec<std::ops::Range<usize>> {
         let cw = usize::try_from(self.canvas.width()).unwrap_or(0);
         let ch = usize::try_from(self.canvas.height()).unwrap_or(0);
-        let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
-        let (left, top) = (to(fc.x_offset).min(cw), to(fc.y_offset).min(ch));
-        let right = left.saturating_add(to(fc.width)).min(cw);
-        let bottom = top.saturating_add(to(fc.height)).min(ch);
-        (top..bottom)
+        let right = rect.left.saturating_add(rect.width).min(cw);
+        let bottom = rect.top.saturating_add(rect.height).min(ch);
+        (rect.top.min(bottom)..bottom)
             .map(|y| {
                 let row = y.saturating_mul(cw);
-                row.saturating_add(left).saturating_mul(4)
-                    ..row.saturating_add(right).saturating_mul(4)
+                let from = row.saturating_add(rect.left.min(right)).saturating_mul(4);
+                from..row.saturating_add(right).saturating_mul(4)
             })
             .collect()
     }
@@ -257,68 +264,72 @@ impl ApngAnimation {
 
 impl Animation for ApngAnimation {
     fn next_frame(&mut self) -> Result<Option<Frame>, FormatError> {
-        if self.left == 0 {
-            return Ok(None);
-        }
+        // The previous frame's disposal, now that it has been shown.
         match self.after.take() {
-            Some((fc, png::DisposeOp::Background)) => {
-                for range in self.rows(&fc) {
+            Some((rect, paranoid_png::Dispose::Background)) => {
+                for range in self.rows(rect) {
                     if let Some(row) = self.image.get_mut(range) {
                         row.fill(0);
                     }
                 }
             }
-            Some((_, png::DisposeOp::Previous)) => {
+            Some((_, paranoid_png::Dispose::Previous)) => {
                 if let Some(saved) = self.saved.take() {
                     self.image = saved;
                 }
             }
-            Some((_, png::DisposeOp::None)) | None => {}
+            Some((_, paranoid_png::Dispose::None)) | None => {}
         }
-        let first = self.left == self.frames;
-        let out = self.reader.next_frame(&mut self.buf).map_err(|e| error(&e))?;
-        self.left = self.left.saturating_sub(1);
-        let fc = self
-            .reader
-            .info()
-            .frame_control
-            .ok_or(FormatError::Corrupt("an APNG frame with no control"))?;
-        let pixels =
-            to_rgba(out.color_type, self.buf.get(..out.buffer_size()).unwrap_or_default())?;
-        // "Previous" on the first frame is "background" (APNG).
-        let dispose = match fc.dispose_op {
-            png::DisposeOp::Previous if first => png::DisposeOp::Background,
-            png::DisposeOp::Previous => png::DisposeOp::Previous,
-            png::DisposeOp::Background => png::DisposeOp::Background,
-            png::DisposeOp::None => png::DisposeOp::None,
+        let Some(frame) = self.frames.next_frame().map_err(error)? else {
+            return Ok(None);
         };
-        if dispose == png::DisposeOp::Previous {
+        let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
+        let pixels = whole(frame.image)?;
+        let size = pixels.size();
+        let rect = Rect {
+            left: to(frame.x),
+            top: to(frame.y),
+            width: to(size.width()),
+            height: to(size.height()),
+        };
+        // "Previous" on the first frame is "background" (APNG).
+        let dispose = match frame.dispose {
+            paranoid_png::Dispose::Previous if self.first => paranoid_png::Dispose::Background,
+            d @ (paranoid_png::Dispose::Previous
+            | paranoid_png::Dispose::Background
+            | paranoid_png::Dispose::None) => d,
+        };
+        self.first = false;
+        if dispose == paranoid_png::Dispose::Previous {
             self.saved = Some(self.image.clone());
         }
-        let row_bytes = usize::try_from(fc.width).unwrap_or(0).saturating_mul(4).max(1);
-        for (src, range) in pixels.chunks_exact(row_bytes).zip(self.rows(&fc)) {
+        let pixels = rgba(pixels)?;
+        let row_bytes = rect.width.saturating_mul(4).max(1);
+        for (src, range) in pixels.chunks_exact(row_bytes).zip(self.rows(rect)) {
             let Some(dst) = self.image.get_mut(range) else { continue };
             for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-                *d = match fc.blend_op {
-                    png::BlendOp::Source => *s,
-                    png::BlendOp::Over => over(*s, *d),
+                *d = match frame.blend {
+                    paranoid_png::Blend::Source => *s,
+                    paranoid_png::Blend::Over => over(*s, *d),
                 };
             }
         }
-        self.after = Some((fc, dispose));
+        self.after = Some((rect, dispose));
         // delay_num / delay_den seconds; a denominator of 0 means 100 (APNG).
-        let den = if fc.delay_den == 0 { 100 } else { u32::from(fc.delay_den) };
-        let ms = u32::from(fc.delay_num).saturating_mul(1000).checked_div(den).unwrap_or(0);
+        let den = if frame.delay_den == 0 { 100 } else { u32::from(frame.delay_den) };
+        let ms = u32::from(frame.delay_num).saturating_mul(1000).checked_div(den).unwrap_or(0);
         let raster = Raster::new(self.canvas, Channels::Rgba, self.image.clone())?;
         Ok(Some(Frame { raster, delay_ms: clamp_delay(ms) }))
     }
 
     fn restart(&mut self) -> Result<(), FormatError> {
-        self.reader = reader(Cursor::new(Arc::clone(&self.data)), self.limits)?;
+        self.frames = paranoid_png::Frames::new(Arc::clone(&self.data), their_limits(self.limits))
+            .map_err(error)?;
+        self.first = true;
         self.image.fill(0);
         self.saved = None;
         self.after = None;
-        self.begin()
+        Ok(())
     }
 
     fn passes(&self) -> Passes {
@@ -329,7 +340,10 @@ impl Animation for ApngAnimation {
 #[cfg(test)]
 mod tests {
     use super::Png;
-    use cartouche_format::{Format, FormatError, Limits};
+    use cartouche_format::{Format, FormatError, Limits, Meter, TOO_MUCH_WORK};
+
+    /// An 8-bit RGB PNG from the conformance fixtures.
+    const RGB8: &[u8] = include_bytes!("../../formats/tests/fixtures/png/rgb8.png");
 
     #[test]
     fn over_composes_straight_alpha_as_apng_says() {
@@ -356,6 +370,14 @@ mod tests {
     }
 
     #[test]
+    fn our_limits_reach_the_decoder() {
+        let ours = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 12_345 };
+        let theirs = super::their_limits(ours);
+        assert_eq!((theirs.max_side, theirs.max_pixels), (100, 5000));
+        assert_eq!(theirs.max_work, 12_345);
+    }
+
+    #[test]
     fn magic_is_the_png_signature() {
         assert!(Png.magic().matches(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"));
         assert!(!Png.magic().matches(b"\xff\xd8\xff"));
@@ -365,8 +387,38 @@ mod tests {
     fn a_bare_signature_is_truncated_and_garbage_is_corrupt() {
         assert_eq!(Png.probe(b"\x89PNG\r\n\x1a\n", Limits::default()), Err(FormatError::Truncated));
         assert!(matches!(
-            Png.probe(b"\x89PNG\r\n\x1a\n\0\0\0\x0dXXXXjunkjunkjunkjunk", Limits::default()),
+            // A whole first chunk (13 bytes and a CRC) that is not IHDR.
+            Png.probe(b"\x89PNG\r\n\x1a\n\0\0\0\x0dXXXXjunkjunkjunk!crc!", Limits::default()),
             Err(FormatError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn a_png_cut_short_is_refused_not_shown_part_black() {
+        let whole = RGB8;
+        let info = Png.probe(whole, Limits::default()).unwrap();
+        assert!(Png.decode(whole, &info, info.stored, Limits::default()).is_ok());
+        // The last image data and IEND gone: paranoid-png decodes what is there, as incomplete.
+        let cut = whole.get(..whole.len() - 40).unwrap();
+        assert_eq!(
+            Png.decode(cut, &info, info.stored, Limits::default()),
+            Err(FormatError::Truncated)
+        );
+    }
+
+    #[test]
+    fn its_work_reaches_our_meter_exactly_and_is_charged_before_it_is_done() {
+        let mut theirs = 0;
+        let limits = Limits::default();
+        paranoid_png::decode_metered(RGB8, super::their_limits(limits), &mut theirs).unwrap();
+        assert!(theirs > 0);
+        let mut meter = Meter::new(limits);
+        meter.charge(7).unwrap();
+        super::decode_metered(RGB8, limits, &mut meter).unwrap();
+        assert_eq!(meter.spent(), theirs + 7, "all of it, added to what was spent before");
+        let short = Limits { max_work: theirs + 6, ..limits };
+        let mut meter = Meter::new(short);
+        meter.charge(7).unwrap();
+        assert_eq!(super::decode_metered(RGB8, short, &mut meter), Err(TOO_MUCH_WORK));
     }
 }
