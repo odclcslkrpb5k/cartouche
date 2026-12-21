@@ -610,8 +610,14 @@ app's own first frame as "correct", or that copies xfwm4's damage rule, proves n
 
 ## 7. Paranoid Rust rules
 
-The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/b663537fa1c0db0751bf241ec0ad9105863eef89/appendices/rust.md)
+The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/22236319bd066d518cf23c2f0409a01cd8ef82e2/appendices/rust.md)
 applies in full.
+
+### The standard at 2223631 (2026-12-20)
+
+AD-2's own-function filter and `invoke`, CD-6's per-crate list through a linked clippy.toml, and
+CD-9's check (no longer proposed), all from this project's proposals: met, as described in
+"The standard at 9810935" below.
 
 ### The standard at b663537 (2026-12-20)
 
