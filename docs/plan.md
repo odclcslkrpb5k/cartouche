@@ -641,16 +641,19 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     Adapted from paranoid-codecs'. It found one to remove: the SVG font scan's `thread::spawn`,
     which panics when no thread can be had (the helper's address-space cap); now
     `thread::Builder::spawn`, its error ignored.
+  - CD-6, a decoder reaches nothing outside its bytes (met 2026-12-20): each crate that reads
+    outside data, but the pipeline, links its clippy.toml to `tools/decoder-clippy.toml`, which
+    refuses hashed collections, clocks, files, the environment, output, exit, threads, the core
+    count and fontdb's font loading (tools/check-structure §9; plants `decoder_reads_env`,
+    `decoder_lint_unlinked`). Two exceptions, each an `#[expect]`: JPEG's core count, SVG's
+    system fonts.
+  - CD-9's check (met 2026-12-20): tools/check-structure §10 refuses a literal constant with no
+    comment above it or its group (plant `constant_unexplained`).
 - Not yet met, each an Engineer control:
-  - **BD-10 (metered work, PROPOSED).** JPEG and GIF work is metered. The other decoders are bounded
-    only by the helper's deadline and address-space cap, and most size their buffers by the
-    file's claim, not by the target. Due as each format moves to paranoid-codecs (PNG, GIF next)
-    or is tightened here (BMP, TGA, PNM, QOI, ICO; §11).
-  - **CD-6, a decoder reaches nothing outside its bytes.** No `disallowed_types` or
-    `disallowed_methods` list for the format crates. Our `clippy.toml` is shared with the app,
-    which needs files and clocks, so this needs a per-crate list.
-  - **CD-9's check.** A check listing uncommented constants is the standard's missing control;
-    the audit above was a one-off.
+  - **BD-10 (metered work, PROPOSED).** JPEG and GIF work is metered. The other decoders are
+    bounded only by the helper's deadline and address-space cap, and most size their buffers by
+    the file's claim, not by the target. Due as PNG moves to paranoid-codecs and the others are
+    tightened here (BMP, TGA, PNM, QOI, ICO; §11).
 
 ### Lints (Galley's set, plus what this project needs)
 
