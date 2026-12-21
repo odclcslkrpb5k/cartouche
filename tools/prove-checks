@@ -11,6 +11,11 @@
 # and its build cache stay under .cache/plants (TS-8: never a target directory shared with
 # another tree). Framework adapted from Jackstay's tools/prove-checks.
 # shellcheck disable=SC2329 # each plant_* function is called by name, below
+
+# The whole script is one compound command, so bash reads all of it before running any: an edit
+# made during a run (they take hours) cannot change or break it partway (2026-12-20: a full run
+# ended in a syntax error at the line an edit had moved).
+{
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -896,3 +901,4 @@ sync_copy
 if ((ran == 0)); then printf 'no plants ran\n'; exit 2; fi
 ((applies_only)) && ((failures == 0)) && printf 'every one of %d plants still applies\n' "$ran"
 exit "$failures"
+}
