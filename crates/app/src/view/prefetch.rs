@@ -1,7 +1,9 @@
 //! Neighbours rendered ahead (docs/plan.md §4.5, §4.7): after an image is shown, the next and
 //! previous images are decoded and drawn, fitted to the window as it is, on worker threads, so
 //! Right and Left can show them at once. Each worker drops its decoder when its frame is drawn:
-//! neighbours are held at display size only, within [`BUDGET`].
+//! neighbours are held at display size only, within [`BUDGET`]. The helpers drawing them are
+//! counted too, within [`HELPER_BUDGET`], until each has finished, including those the viewer
+//! has moved past.
 
 use super::Decoder;
 use crate::config::Transparency;
@@ -11,11 +13,82 @@ use cartouche_format::{Orientation, PixelLayout, Size};
 use cartouche_pipeline::{Plan, fit};
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 /// The most memory neighbours' frames may take, ready or being drawn (docs/plan.md §4.5's
 /// budget: two 1920×1080 frames are 16 MiB; a 4K window's two are 64 MiB).
 pub(super) const BUDGET: usize = 64 << 20;
+
+/// The most memory the helpers drawing neighbours may take at once (owner, 2026-12-21): both
+/// neighbours of a 24 MP photo fit; an image of 50 MP or more is decoded when it is reached.
+pub(super) const HELPER_BUDGET: usize = 512 << 20;
+
+/// What a helper takes per image pixel, at most: the largest of the ceilings
+/// `formats/tests/peak.rs` holds the decoders to (progressive JPEG's 9 bytes an output pixel).
+/// The image's own pixels are counted, not the hint's, so a JPEG decoded smaller is overcounted.
+const HELPER_PIXEL_BYTES: usize = 9;
+
+/// A helper's own memory before it reads the file: 3.5 MiB measured (maximum resident size of
+/// `cartouche --decode-helper pattern 10x10`, 2026-12-21).
+const HELPER_BASE: usize = 4 << 20;
+
+/// What the helpers drawing neighbours take, in bytes, shared by every worker, past or present.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Spend(Arc<AtomicUsize>);
+
+/// Bytes charged to a [`Spend`], given back when dropped.
+#[derive(Debug)]
+pub(super) struct Charge {
+    spend: Spend,
+    bytes: usize,
+}
+
+impl Spend {
+    /// Charges `bytes` if the total stays within [`HELPER_BUDGET`]; `None` if it would not.
+    pub(super) fn charge(&self, bytes: usize) -> Option<Charge> {
+        self.take(bytes).then(|| Charge { spend: self.clone(), bytes })
+    }
+
+    /// Adds `bytes` if the total stays within [`HELPER_BUDGET`].
+    fn take(&self, bytes: usize) -> bool {
+        self.0
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |spent| {
+                spent.checked_add(bytes).filter(|&total| total <= HELPER_BUDGET)
+            })
+            .is_ok()
+    }
+
+    /// The bytes charged now.
+    #[cfg(test)]
+    pub(super) fn spent(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Charge {
+    /// Charges `more` to the same spend, or gives back nothing and returns `false`.
+    fn grow(&mut self, more: usize) -> bool {
+        let taken = self.spend.take(more);
+        if taken {
+            self.bytes = self.bytes.saturating_add(more);
+        }
+        taken
+    }
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        // Never below zero: every byte given back was charged by this charge.
+        let give = |spent: usize| spent.checked_sub(self.bytes);
+        if self.spend.0.try_update(Ordering::AcqRel, Ordering::Acquire, give).is_err() {}
+    }
+}
+
+/// What a helper takes at most for an image of `image` pixels, besides its file, base and frame.
+fn helper_bytes(image: Size) -> usize {
+    usize::try_from(image.pixels()).unwrap_or(usize::MAX).saturating_mul(HELPER_PIXEL_BYTES)
+}
 
 /// What a frame drawn ahead needs besides its file: the window and the frame's look.
 #[derive(Clone, Debug)]
@@ -39,7 +112,7 @@ pub(super) struct Ready {
 }
 
 /// How a neighbour is drawn: [`render_ahead`] in use; a fake in tests.
-pub(super) type Render = fn(&Path, &Look) -> Option<Ready>;
+pub(super) type Render = fn(&Path, &Look, &Spend) -> Option<Ready>;
 
 /// One neighbour, being drawn or drawn.
 struct Slot {
@@ -52,6 +125,8 @@ struct Slot {
 pub(super) struct Prefetch {
     slots: Vec<Slot>,
     render: Render,
+    /// What the helpers take, shared with every worker started.
+    spend: Spend,
 }
 
 /// The bytes one frame of `window` takes.
@@ -61,7 +136,7 @@ fn frame_bytes(window: Size) -> usize {
 
 impl Prefetch {
     pub(super) fn new(render: Render) -> Self {
-        Self { slots: Vec::new(), render }
+        Self { slots: Vec::new(), render, spend: Spend::default() }
     }
 
     /// Draws `paths` ahead at `look`. Neighbours already being drawn for this window are kept;
@@ -79,9 +154,10 @@ impl Prefetch {
             }
             let (tx, rx) = mpsc::channel();
             let (render, file, how) = (self.render, path.clone(), look.clone());
+            let spend = self.spend.clone();
             std::thread::spawn(move || {
                 // The viewer may have moved on: nothing to tell.
-                if tx.send(render(&file, &how)).is_err() {}
+                if tx.send(render(&file, &how, &spend)).is_err() {}
             });
             self.slots.push(Slot { path: path.clone(), window: look.window, done: rx });
         }
@@ -103,10 +179,19 @@ impl Prefetch {
 }
 
 /// Draws `path` fitted to `look.window` through its own decoder, then drops the decoder (the
-/// helper exits, and its decoded raster with it).
-pub(super) fn render_ahead(path: &Path, look: &Look) -> Option<Ready> {
+/// helper exits, and its decoded raster with it). The helper is charged to `spend` while it
+/// lives: its file and base before it starts, its pixels once probed; a neighbour that does
+/// not fit is not drawn (it is decoded when it is reached).
+pub(super) fn render_ahead(path: &Path, look: &Look, spend: &Spend) -> Option<Ready> {
+    let file = usize::try_from(std::fs::metadata(path).ok()?.len()).unwrap_or(usize::MAX);
+    // Declared before the decoder, so dropped after it: the helper is gone before its bytes are
+    // given back.
+    let mut charge = spend.charge(HELPER_BASE.saturating_add(file))?;
     let mut decoder = Decoder::spawn(Source::File(path.to_path_buf()));
     let Probed::Image { shown, animated } = decoder.probed() else { return None };
+    if !charge.grow(helper_bytes(shown)) {
+        return None;
+    }
     let plan = Plan { window: look.window, image: fit(shown, look.window) };
     let (memory, server_fd) = FrameMemory::new(frame_bytes(look.window)).ok()?;
     let params = JobParams {
@@ -129,7 +214,7 @@ pub(super) fn render_ahead(path: &Path, look: &Look) -> Option<Ready> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUDGET, Look, Prefetch, Ready};
+    use super::{BUDGET, HELPER_BUDGET, Look, Prefetch, Ready, Spend};
     use crate::config::Transparency;
     use cartouche_display::FrameMemory;
     use cartouche_format::{PixelLayout, Size};
@@ -137,7 +222,7 @@ mod tests {
 
     /// A fake neighbour: a frame of the window's size whose first byte is the name's length.
     #[expect(clippy::unnecessary_wraps, reason = "the Render signature")]
-    fn fake(path: &Path, look: &Look) -> Option<Ready> {
+    fn fake(path: &Path, look: &Look, _: &Spend) -> Option<Ready> {
         let len = usize::try_from(look.window.pixels() * 4).unwrap();
         let (mut frame, server_fd) = FrameMemory::new(len).unwrap();
         frame.bytes_mut()[0] = u8::try_from(path.as_os_str().len()).unwrap();
@@ -181,5 +266,50 @@ mod tests {
         // Too large for even one.
         p.start(&paths, &look(8192, 4608));
         assert_eq!(p.bytes(), 0);
+    }
+
+    #[test]
+    fn helpers_are_charged_within_their_budget_until_dropped() {
+        let spend = Spend::default();
+        let mut a = spend.charge(HELPER_BUDGET - 10).expect("fits");
+        assert!(spend.charge(11).is_none(), "one byte over");
+        assert!(!a.grow(11), "one byte over, grown");
+        assert_eq!(spend.spent(), HELPER_BUDGET - 10, "a refusal charges nothing");
+        assert!(a.grow(10), "exactly to the budget");
+        assert_eq!(spend.spent(), HELPER_BUDGET);
+        assert!(spend.charge(1).is_none());
+        drop(a);
+        assert_eq!(spend.spent(), 0, "all of it given back, grown bytes too");
+        let b = spend.charge(usize::MAX);
+        assert!(b.is_none(), "an overflow is refused, not wrapped");
+        let c = spend.charge(HELPER_BUDGET).expect("the whole budget");
+        let clone = spend.clone();
+        assert!(clone.charge(1).is_none(), "workers share one spend");
+        drop(c);
+        assert_eq!(clone.spent(), 0);
+    }
+
+    #[test]
+    fn a_24_mp_photos_two_neighbours_fit_but_not_a_50_mp_ones() {
+        let need = |w, h, file: usize| {
+            super::HELPER_BASE + file + super::helper_bytes(Size::new(w, h).unwrap())
+        };
+        let spend = Spend::default();
+        let next = spend.charge(need(6000, 4000, 30 << 20)).expect("24 MP next");
+        let previous = spend.charge(need(6000, 4000, 30 << 20)).expect("24 MP previous");
+        drop((next, previous));
+        let big = spend.charge(need(8660, 5774, 30 << 20)).expect("one 50 MP");
+        assert!(spend.charge(need(8660, 5774, 30 << 20)).is_none(), "not a second");
+        drop(big);
+    }
+
+    #[test]
+    fn no_helper_is_started_when_its_file_would_pass_the_budget() {
+        let spend = Spend::default();
+        let full = spend.charge(HELPER_BUDGET - super::HELPER_BASE).expect("fits");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(super::render_ahead(&file, &look(64, 48), &spend).is_none());
+        assert_eq!(spend.spent(), HELPER_BUDGET - super::HELPER_BASE, "nothing left charged");
+        drop(full);
     }
 }

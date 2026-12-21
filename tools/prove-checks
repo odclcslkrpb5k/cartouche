@@ -409,6 +409,11 @@ plant_prefetch_over_budget() {
   sed -i 's/^            if self.slots.len().saturating_add(1).saturating_mul(each) > BUDGET {$/            if self.slots.len().saturating_add(1).saturating_mul(each) > BUDGET.saturating_mul(4) {/' crates/app/src/view/prefetch.rs
 }
 
+# The helpers drawing neighbours allowed four times their budget.
+plant_helpers_over_budget() {
+  sed -i 's/^                spent.checked_add(bytes).filter(|\&total| total <= HELPER_BUDGET)$/                spent.checked_add(bytes).filter(|\&total| total <= HELPER_BUDGET.saturating_mul(4))/' crates/app/src/view/prefetch.rs
+}
+
 # M6a: GIF disposal "previous" never undoes its frame.
 plant_gif_previous_kept() {
   sed -i 's/^                    self.image = saved;$/                    drop(saved);/' crates/format-gif/src/lib.rs
@@ -769,6 +774,7 @@ plants=(
   "prefetch_never_used|display (Xvfb flicker gate)|the next image was not drawn ahead"
   "prefetch_ignores_height|tests|a_neighbour_is_taken_only_for_its_path_and_window"
   "prefetch_over_budget|tests|neighbours_past_the_budget_are_not_drawn"
+  "helpers_over_budget|tests|helpers_are_charged_within_their_budget_until_dropped"
   "gif_previous_kept|tests|animations_compose_every_frame_like_the_reference"
   "gif_background_white|tests|animations_compose_every_frame_like_the_reference"
   "delay_clamp_short|tests|delays_of_ten_ms_or_less_are_a_tenth_of_a_second|animations_compose_every_frame_like_the_reference"

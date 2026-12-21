@@ -1015,7 +1015,14 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   64 MiB (two 4K frames), or are not started. xtest requires the next image to have been drawn
   ahead (the viewer reports each navigation on its timeline output). **Not yet:** a miss still
   decodes on the main thread (an asynchronous miss needs the event loop to wait on workers as
-  well as X); the budget counts the viewer's frames, not the helpers' memory.
+  well as X).
+  **The helpers' memory (2026-12-21):** the helpers drawing neighbours are charged, within 512
+  MiB (§11), from before each starts until it has gone, including those the viewer has moved
+  past (Engineer). Each is charged its file and 4 MiB (3.5 MiB measured) before it starts, and
+  9 bytes an image pixel once probed (the largest ceiling `peak.rs` holds a decoder to; measured
+  peaks 1.7-5.9 bytes a pixel besides the file). One that does not fit is not drawn ahead. An
+  overestimate, deliberately: a JPEG decoded smaller and an SVG drawn at the window are charged
+  as if decoded whole.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
   **M6a (2026-12-14): the animation interface and GIF.** `Format::animation` gives an
   `Animation` (none for a still, the default): frames composed in full on the canvas, each with
@@ -1263,7 +1270,13 @@ Added 2026-12-12 (requirements for later milestones):
   slower in all (about 0.7 ms a frame). The owner accepted the 12 MP cost: "at some point we
   need to stop chasing milliseconds and move on". Identical pixels on every image. A frame cut short is
   refused rather than shown part transparent. PNG waits: at `cb6067c` it is within 20 ms on 1080p
-  and 4K screenshots but 2-2.5× slower on 12 MP photos (+190 ms).
+  and 4K screenshots but 2-2.5× slower on 12 MP photos (+190 ms). At `a1c8257` (2026-12-21,
+  idle, owner's laptop) screenshots and 1080p are within 10 ms, 12 MP photos still +49 to +116 ms
+  (1.4-1.9×; 1.45-1.65× the crate's instructions at lower IPC): PNG still waits.
+
+- **The helpers drawing neighbours ahead: 512 MiB (2026-12-21)**, the owner's choice of 256 MiB,
+  512 MiB or 1 GiB. Both neighbours of a 24 MP photo are drawn ahead; an image of 50 MP or more
+  is decoded when it is reached.
 Open: none.
 
 ## 12. Known risks
