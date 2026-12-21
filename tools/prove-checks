@@ -224,6 +224,11 @@ plant_gif_canvas_not_grown() {
     crates/format-gif/src/lib.rs
 }
 
+# GIF: a frame cut short is shown, its missing pixels transparent.
+plant_gif_partial_shown() {
+  sed -i 's/    if frame.complete() { Ok(frame) }/    if frame.complete() || frame.decoded > 0 { Ok(frame) }/' crates/format-gif/src/lib.rs
+}
+
 # WebP claimed on RIFF alone: WAV and AVI files would be sent to the WebP decoder.
 plant_webp_riff_only() {
   sed -i 's/head.starts_with(b"RIFF") \&\& head.get(8..12) == Some(b"WEBP".as_slice())/head.starts_with(b"RIFF") || head.get(8..12) == Some(b"WEBP".as_slice())/' \
@@ -659,6 +664,7 @@ plant_probe_rule_disabled() {
 plants=(
   "unsafe_call|structure|unsafe outside the allowed files"
   "script_unwrapped|structure|tools/wait-for: the body does not start with \\{ \\(SH-14\\)"
+  "gif_partial_shown|tests|cut short"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"

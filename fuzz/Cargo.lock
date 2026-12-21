@@ -86,7 +86,7 @@ name = "cartouche-format-gif"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
- "gif",
+ "paranoid-gif",
 ]
 
 [[package]]
@@ -371,15 +371,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gif"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
-dependencies = [
- "weezl",
-]
-
-[[package]]
 name = "half"
 version = "2.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -513,17 +504,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "paranoid-gif"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
+dependencies = [
+ "paranoid-lzw",
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-jpeg"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2936b40a0f3c7231f51bbb024fa85d96ea83c0e1#2936b40a0f3c7231f51bbb024fa85d96ea83c0e1"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
 dependencies = [
  "paranoid-pixels",
 ]
 
 [[package]]
+name = "paranoid-lzw"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
+
+[[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=2936b40a0f3c7231f51bbb024fa85d96ea83c0e1#2936b40a0f3c7231f51bbb024fa85d96ea83c0e1"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=cb6067c4a1e1ac08ea14c43d3111bab824af9328#cb6067c4a1e1ac08ea14c43d3111bab824af9328"
 
 [[package]]
 name = "pico-args"

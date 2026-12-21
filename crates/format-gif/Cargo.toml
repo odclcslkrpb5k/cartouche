@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-gif"
-description = "GIF for Cartouche, through the `gif` crate (docs/plan.md §5)."
+description = "GIF for Cartouche, through paranoid-gif (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
-gif.workspace = true
+paranoid-gif.workspace = true
 
 [lints]
 workspace = true

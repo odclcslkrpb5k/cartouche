@@ -342,6 +342,40 @@ fn a_truncated_jpeg_is_refused_not_shown_part_grey() {
 }
 
 #[test]
+fn a_truncated_gif_is_refused_not_shown_part_transparent() {
+    // paranoid-gif returns what it decoded, the rest transparent; Cartouche shows only whole
+    // frames (goal 2), still or animated.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gif");
+    for name in ["palette.gif", "interlaced.gif"] {
+        let whole = std::fs::read(dir.join(name)).unwrap();
+        let data = &whole[..whole.len() / 2];
+        let format = sniff(data).unwrap();
+        let info = format.probe(data, Limits::default()).unwrap();
+        assert_eq!(
+            format.decode(data, &info, info.stored, Limits::default()).err(),
+            Some(FormatError::Truncated),
+            "{name} cut short"
+        );
+    }
+    // An animation cut inside its last frame plays to the cut, then fails there.
+    let whole = std::fs::read(dir.join("animated.gif")).unwrap();
+    let data: std::sync::Arc<[u8]> = whole[..whole.len() - 8].into();
+    let format = sniff(&data).unwrap();
+    let info = format.probe(&data, Limits::default()).unwrap();
+    let mut animation =
+        format.animation(std::sync::Arc::clone(&data), &info, Limits::default()).unwrap().unwrap();
+    let mut shown = 0;
+    let end = loop {
+        match animation.next_frame() {
+            Ok(Some(_)) => shown += 1,
+            other => break other.err(),
+        }
+    };
+    assert!(shown > 0, "frames before the cut are shown");
+    assert_eq!(end, Some(FormatError::Truncated), "animated.gif cut short");
+}
+
+#[test]
 fn one_pixel_thin_jpegs_decode_at_least_every_hint() {
     // A one-pixel axis meets any request, so a scale chosen by either axis is too small (M3
     // fuzzing, against jpeg-decoder): the scale must cover both.

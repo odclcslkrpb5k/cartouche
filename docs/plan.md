@@ -90,7 +90,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | Shared-memory segment | `rustix` (`memfd`, `mmap`) | the one `unsafe` exception (§7) |
 | JPEG (baseline and progressive) | `paranoid-jpeg` with DCT scaling, four threads (from 2026-12-20; §11) | No `unsafe`, output equal to libjpeg-turbo's, work metered. It replaced `jpeg-decoder`, which M0b had chosen over zune by instruction count |
 | PNG and APNG | `png` | |
-| GIF | `gif` | |
+| GIF | `paranoid-gif` (from 2026-12-20; §11) | No `unsafe`, indices equal to giflib's, work metered. It replaced `gif` |
 | WebP | `image-webp` | |
 | TIFF | `tiff` (`deflate`, `lzw`) | M3: uncompressed, PackBits, LZW, Deflate; strips and tiles; 8 and 16 bits; the full-resolution page. Refused by name: JPEG compression (it would add zune-jpeg, a second JPEG decoder), palette (tiff 0.11 refuses it), YCbCr, Lab, floating point. `half` is pinned to 2.4.1 to keep zerocopy out |
 | BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
@@ -1236,6 +1236,13 @@ Added 2026-12-12 (requirements for later milestones):
   exactly (tolerance 0, was 4; the 1/2 fixture against libjpeg-turbo's own scaled decode). A
   truncated JPEG is refused rather than shown part grey.
 
+- **paranoid-gif adopted (2026-12-20):** under the owner's order and bar above, all of
+  paranoid-codecs pinned at `cb6067c` (JPEG's code unchanged since `2936b40`). Measured against
+  `gif` 0.14.2 as Cartouche called it, medians of interleaved runs, first frame: +1 ms (4K
+  screenshot, 800×600 animation), +26 ms (18%) on a 12 MP photo GIF; a 60-frame animation 13%
+  slower in all (about 0.7 ms a frame). Identical pixels on every image. A frame cut short is
+  refused rather than shown part transparent. PNG waits: at `cb6067c` it is within 20 ms on 1080p
+  and 4K screenshots but 2-2.5× slower on 12 MP photos (+190 ms).
 Open: none.
 
 ## 12. Known risks
