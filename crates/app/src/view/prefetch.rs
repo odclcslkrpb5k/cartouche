@@ -32,6 +32,8 @@ const HELPER_PIXEL_BYTES: usize = 9;
 /// A helper's own memory before it reads the file: 3.5 MiB measured (maximum resident size of
 /// `cartouche --decode-helper pattern 10x10`, 2026-12-21).
 const HELPER_BASE: usize = 4 << 20;
+// Never below the measurement.
+const _: () = assert!(HELPER_BASE >= 3584 << 10);
 
 /// What the helpers drawing neighbours take, in bytes, shared by every worker, past or present.
 #[derive(Clone, Debug, Default)]
@@ -183,11 +185,21 @@ impl Prefetch {
 /// lives: its file and base before it starts, its pixels once probed; a neighbour that does
 /// not fit is not drawn (it is decoded when it is reached).
 pub(super) fn render_ahead(path: &Path, look: &Look, spend: &Spend) -> Option<Ready> {
+    draw_ahead(path, look, spend, Decoder::spawn)
+}
+
+/// [`render_ahead`] through the decoder `start` gives (a thread of this process in tests).
+fn draw_ahead(
+    path: &Path,
+    look: &Look,
+    spend: &Spend,
+    start: fn(Source) -> Decoder,
+) -> Option<Ready> {
     let file = usize::try_from(std::fs::metadata(path).ok()?.len()).unwrap_or(usize::MAX);
     // Declared before the decoder, so dropped after it: the helper is gone before its bytes are
     // given back.
     let mut charge = spend.charge(HELPER_BASE.saturating_add(file))?;
-    let mut decoder = Decoder::spawn(Source::File(path.to_path_buf()));
+    let mut decoder = start(Source::File(path.to_path_buf()));
     let Probed::Image { shown, animated } = decoder.probed() else { return None };
     if !charge.grow(helper_bytes(shown)) {
         return None;
@@ -311,5 +323,23 @@ mod tests {
         assert!(super::render_ahead(&file, &look(64, 48), &spend).is_none());
         assert_eq!(spend.spent(), HELPER_BUDGET - super::HELPER_BASE, "nothing left charged");
         drop(full);
+    }
+
+    #[test]
+    fn a_neighbour_is_drawn_only_if_its_pixels_fit_too() {
+        let file =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/grey16.png");
+        let len = usize::try_from(std::fs::metadata(&file).unwrap().len()).unwrap();
+        let need = super::HELPER_BASE + len + super::helper_bytes(Size::new(64, 48).unwrap());
+        let thread = super::Decoder::thread;
+        let spend = Spend::default();
+        let others = spend.charge(HELPER_BUDGET - need + 1).expect("fits");
+        assert!(super::draw_ahead(&file, &look(64, 48), &spend, thread).is_none(), "a byte short");
+        assert_eq!(spend.spent(), HELPER_BUDGET - need + 1, "its file and base given back");
+        drop(others);
+        let others = spend.charge(HELPER_BUDGET - need).expect("fits");
+        assert!(super::draw_ahead(&file, &look(64, 48), &spend, thread).is_some(), "exactly fits");
+        assert_eq!(spend.spent(), HELPER_BUDGET - need, "all given back when drawn");
+        drop(others);
     }
 }

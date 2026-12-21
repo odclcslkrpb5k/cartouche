@@ -81,9 +81,14 @@ struct Done {
 
 impl Decoder {
     fn spawn(source: Source) -> Self {
-        if let Ok(helper) = Helper::spawn(&source) {
-            return Self::Helper(helper);
+        match Helper::spawn(&source) {
+            Ok(helper) => Self::Helper(helper),
+            Err(_) => Self::thread(source),
         }
+    }
+
+    /// Decodes in a worker thread of this process: the fallback, and a decoder for tests.
+    fn thread(source: Source) -> Self {
         let (probed_tx, probed) = mpsc::channel::<Probed>();
         let (job, job_rx) = mpsc::channel::<Job>();
         let (done_tx, done) = mpsc::channel::<Done>();
