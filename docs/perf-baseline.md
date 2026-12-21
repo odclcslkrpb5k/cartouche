@@ -399,3 +399,23 @@ closed, load average 0.6 at the start. **Zero flicker captures and zero title-ba
 Slow mode is a timeline `main` of 2.5 ms or more (see "M2 re-measure"); most runs were in it.
 On screen the safer decoders cost nothing a person could notice: +11 ms at 24 MP baseline, the
 size where the decode benchmark found +16 to +23 ms, and faster on progressive files.
+
+## paranoid-png on the desktop (2026-12-21), n=15
+
+`probe screen`, `4d83d07` (png crate) against `73f4ccf` (paranoid-png at `692964e`), 10
+configurations interleaved, 150 runs in 2 min 40 s. Firefox closed, load average 1.4 at the
+start. **Zero flicker captures and zero title-bar lead in all 150 runs.** Medians in ms; decode
+is the helper's own `decode_us`:
+
+| Case | Visible, old → new | Slow mode, old → new (runs) | Decode, old → new |
+|---|---|---|---|
+| 1080p PNG | 214.1 → 191.3 | 218.3 (9) → 191.3 (11) | 35.9 → 35.4 |
+| 4K screenshot PNG | 209.4 → 201.4 | 212.5 (11) → 201.4 (11) | 34.3 → 35.9 |
+| The owner's 16.8 MP photo, PNG | 275.9 → 313.7 | 276.1 (12) → 321.0 (11) | 193.9 → 205.9 |
+| 12 MP synthetic noise, PNG | 223.1 → 284.7 | 233.2 (10) → 304.0 (10) | 136.9 → 177.5 |
+| 12 MP JPEG (control, unchanged) | 161.2 → 182.1 | 161.4 (11) → 191.1 (10) | 87.6 → 93.1 |
+
+The control's code is the same in both builds, yet its visible median moved 21-30 ms: at n=15
+the visible times cannot resolve a gap below about 30 ms here. The decode column can, and
+agrees with the in-process benchmark: +12 ms on the real photo, +41 ms on synthetic noise,
+nothing on 1080p and screenshots.
