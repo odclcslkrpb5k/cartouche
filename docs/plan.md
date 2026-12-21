@@ -635,14 +635,17 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
   - Peak memory per process (TS-6): `peak.rs` refuses to run outside nextest's process per test.
   - CD-9 (a non-obvious constant says what it is and why, PROPOSED): the constants that lacked a
     comment have one.
+  - AD-2's panic inventory (met 2026-12-20): `tools/panic-sites` builds each crate under the
+    no-panic block to LLVM IR and lists the calls from its own functions to a panic entry point;
+    the gate compares them with the reviewed `docs/panic-sites.txt` (plant `new_panic_site`).
+    Adapted from paranoid-codecs'. It found one to remove: the SVG font scan's `thread::spawn`,
+    which panics when no thread can be had (the helper's address-space cap); now
+    `thread::Builder::spawn`, its error ignored.
 - Not yet met, each an Engineer control:
-  - **BD-10 (metered work, PROPOSED).** JPEG's work is metered. The other decoders are bounded
+  - **BD-10 (metered work, PROPOSED).** JPEG and GIF work is metered. The other decoders are bounded
     only by the helper's deadline and address-space cap, and most size their buffers by the
     file's claim, not by the target. Due as each format moves to paranoid-codecs (PNG, GIF next)
     or is tightened here (BMP, TGA, PNM, QOI, ICO; §11).
-  - **AD-2's panic inventory.** No tool lists the standard library's panic calls in the
-    decoders' LLVM IR against a reviewed file. The helper contains such a panic, so this is
-    about knowing them, not surviving them.
   - **CD-6, a decoder reaches nothing outside its bytes.** No `disallowed_types` or
     `disallowed_methods` list for the format crates. Our `clippy.toml` is shared with the app,
     which needs files and clocks, so this needs a per-crate list.

@@ -1,0 +1,71 @@
+# The panic sites the release build leaves in the crates that read outside data (AD-2): every
+# call from one of their own functions (with what the compiler inlined into it) to a panic entry
+# point. Written by `./dev tools/panic-sites --record`; the gate fails on any difference.
+#
+# Reviewed 2026-12-20. All are std's checks under the no-panic lints, none reachable by design:
+# - add/sub/mul/shl overflow: overflow-checks in the release profile (ER-7); iterator counters
+#   (`enumerate()` over an iterator of unknown length, `n..`) and the inlined arithmetic of the
+#   png, tiff, image-webp and usvg crates.
+# - slice_index_fail, panic_bounds_check, panic_fmt: copy_from_slice's length check, and bounds
+#   checks the optimizer kept.
+# - unwrap_failed, panic: dependency code inlined into ours (png's reader, tiff's decoder).
+# The decode helper contains any of them (plan §4); a new line is a new way to panic, to be
+# removed or recorded with a reason.
+format-bmp: cartouche_format_bmp::pixels -> core::panicking::panic_const::panic_const_shl_overflow
+format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow
+format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
+format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
+format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
+format-png: <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u8, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<[u8; 2: usize]>, [u8; 4: usize], <cartouche_format_png::Png as cartouche_format::image::Format>::decode::{closure#2}>>>::from_iter -> core::panicking::panic_fmt
+format-png: <alloc::vec::Vec<u8> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<u8, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<u8>, [u8; 3: usize], <cartouche_format_png::Png as cartouche_format::image::Format>::decode::{closure#1}>>>::from_iter -> core::panicking::panic_fmt
+format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::option::unwrap_failed
+format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_mul_overflow
+format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_fmt
+format-png: <cartouche_format_png::ApngAnimation>::begin -> core::option::unwrap_failed
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::animation -> core::option::unwrap_failed
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::option::unwrap_failed
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_div_by_zero
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_mul_overflow
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
+format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::probe -> core::option::unwrap_failed
+format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<&[u8]>> -> core::option::unwrap_failed
+format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic
+format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_add_overflow
+format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::option::unwrap_failed
+format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic
+format-png: cartouche_format_png::reader::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_add_overflow
+format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> core::panicking::panic_const::panic_const_add_overflow
+format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> core::panicking::panic_const::panic_const_sub_overflow
+format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_fmt
+format-svg: <std::thread::lifecycle::spawn_unchecked<<cartouche_format_svg::Svg as cartouche_format::image::Format>::probe::{closure#0}, &alloc::sync::Arc<fontdb::Database>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_add_overflow
+format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_sub_overflow
+format-tga: <cartouche_format_tga::Tga as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow
+format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::probe -> core::option::unwrap_failed
+format-tiff: <core::iter::adapters::flatten::FlatMap<core::slice::iter::Chunks<u8>, core::iter::adapters::take::Take<core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<u8>, core::iter::adapters::map::Map<core::slice::iter::Iter<u32>, cartouche_format_tiff::from_palette::{closure#2}::{closure#0}::{closure#0}>, cartouche_format_tiff::from_palette::{closure#2}::{closure#0}>>, cartouche_format_tiff::from_palette::{closure#2}> as core::iter::traits::iterator::Iterator>::size_hint -> core::panicking::panic_const::panic_const_div_by_zero
+format-tiff: cartouche_format_tiff::decoder -> core::slice::index::slice_index_fail
+format-tiff: cartouche_format_tiff::from_palette -> core::panicking::panic_const::panic_const_div_by_zero
+format-tiff: cartouche_format_tiff::from_palette -> core::panicking::panic_fmt
+format-tiff: cartouche_format_tiff::full_resolution -> core::option::unwrap_failed
+format-tiff: cartouche_format_tiff::to_rgb -> core::panicking::panic_fmt
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::option::unwrap_failed
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::assert_failed::<core::option::Option<usize>, core::option::Option<usize>>
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_bounds_check
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_add_overflow
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_mul_overflow
+format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::slice::index::slice_index_fail
+format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::option::unwrap_failed
+format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_add_overflow
+format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_sub_overflow
+format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::option::unwrap_failed
+format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_add_overflow
+format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_sub_overflow
+metadata: cartouche_metadata::xmp_orientation -> core::panicking::panic_bounds_check
+metadata: cartouche_metadata::xmp_orientation -> core::str::slice_error_fail
+pipeline: cartouche_pipeline::pattern::render_error -> core::panicking::panic_const::panic_const_add_overflow
+pipeline: cartouche_pipeline::pattern::render_pattern -> core::panicking::panic_const::panic_const_add_overflow
+pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_add_overflow
+pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_mul_overflow
+pipeline: cartouche_pipeline::render::render_view -> core::result::unwrap_failed

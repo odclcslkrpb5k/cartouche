@@ -242,8 +242,10 @@ impl Format for Svg {
         let svg = text(data, MAX_INFLATED)?;
         let tree = parse(&svg, false)?;
         if has_text(&svg) {
-            // Detached: the scan's result is a static, and decode waits for it if needed.
-            drop(std::thread::spawn(|| std::sync::LazyLock::force(&FONTS)));
+            // Detached: the scan's result is a static, and decode waits for it if needed. A thread
+            // that cannot be had (the helper's address-space cap) is not an error: decode scans
+            // the fonts itself. `thread::spawn` would panic there (docs/panic-sites.txt).
+            drop(std::thread::Builder::new().spawn(|| std::sync::LazyLock::force(&FONTS)));
         }
         let stored = intrinsic(&tree, limits)?;
         limits.check(stored)?;
