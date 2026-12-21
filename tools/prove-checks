@@ -670,7 +670,7 @@ plants=(
   "unsafe_call|structure|unsafe outside the allowed files"
   "script_unwrapped|structure|tools/wait-for: the body does not start with \\{ \\(SH-14\\)"
   "gif_partial_shown|tests|cut short"
-  "new_panic_site|panic sites \\(reviewed inventory\\)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already"
+  "new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"
