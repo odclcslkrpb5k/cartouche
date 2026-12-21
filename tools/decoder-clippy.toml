@@ -1,5 +1,6 @@
 # clippy.toml for the crates that read outside data: a decoder reaches nothing outside its bytes
-# (CD-6, SV-1). Each such crate's clippy.toml is a link to this file (tools/check-structure §9);
+# (CD-6, SV-1). Each such crate's clippy.toml is a link to this file (tools/check-structure §9),
+# as is the lint canary's, which proves disallowed_types fires;
 # clippy reads the one in the crate's own folder, not the root's. Ambient authority here is a
 # build error; an exception is an #[expect] with a reason, at its use.
 

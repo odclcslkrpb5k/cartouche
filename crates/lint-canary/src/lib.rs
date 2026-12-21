@@ -140,6 +140,11 @@ pub fn raw_stdout() -> std::io::Stdout {
     std::io::stdout()
 }
 
+// canary: clippy:disallowed_types -> clippy::disallowed_types
+pub fn clock() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
 // canary: clippy:print_stderr -> clippy::print_stderr
 pub fn stderr() {
     eprintln!("canary");
