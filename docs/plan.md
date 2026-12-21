@@ -809,7 +809,8 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
 - **Conformance, gated, for every registered format:**
   - fixtures match reference pixels **from an independent decoder** (libjpeg-turbo, ImageMagick,
     rsvg-convert), within a tolerance;
-  - truncation at every 1/16 of the file errors and never panics;
+  - truncation at every 1/16 of the file never panics: it errors, or gives the readable part
+    marked incomplete (JPEG, GIF, PNG; owner, 2026-12-21, §11);
   - zero and huge dimensions are refused at `probe`;
   - `probe` agrees with `decode`;
   - sniffing behaves as §5 says;
@@ -1300,6 +1301,22 @@ Added 2026-12-12 (requirements for later milestones):
 - **The helpers drawing neighbours ahead: 512 MiB (2026-12-21)**, the owner's choice of 256 MiB,
   512 MiB or 1 GiB. Both neighbours of a 24 MP photo are drawn ahead; an image of 50 MP or more
   is decoded when it is reached.
+
+- **Damaged files are shown as far as they go (2026-12-21):** "A damaged file that can be 50%
+  rendered is still 50% better than nothing." This reverses the refusals recorded above for
+  JPEG, GIF and PNG, which were ours, not the owner's. The readable part is shown at the image's
+  own size, the rest as the decoder leaves it (JPEG grey; PNG black, or transparent with alpha;
+  GIF transparent), and the title says "damaged, shown in part". A file of which nothing can be
+  read (every pixel the same) still gives the reason. An animation plays its whole frames and
+  stops at the damaged one; a damaged first frame is shown in part. Goal 2 stands: a frame is
+  still presented once, whole and at the right size. **Not yet:** a JPEG with corrupt data in the
+  middle, and a PNG whose first data block is corrupt, are refused inside paranoid-codecs (asked
+  of its session); BMP, TGA, PNM, QOI, ICO's own bitmaps, TIFF and WebP still refuse a file cut short.
+
+- **Every format moves to paranoid-codecs over time (2026-12-21):** the decoders Cartouche wrote
+  (BMP, TGA, PNM, QOI, ICO) first, then those it takes from other crates; Cartouche switches to
+  each once it is measured and gated here. This replaces "BMP, TGA, PNM, QOI and ICO stay in
+  Cartouche" (2026-12-20). TIFF is on the list; fax TIFFs are wanted, at low priority.
 Open: none.
 
 ## 12. Known risks

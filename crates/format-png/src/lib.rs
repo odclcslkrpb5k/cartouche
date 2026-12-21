@@ -2,8 +2,9 @@
 //! 2026-12-21), no `unsafe`, its samples equal to libpng's, its work metered. `decode` gives
 //! the image a viewer without APNG support shows; `animation` composes the APNG frames (M6).
 //!
-//! Image data that ends early, fails its CRC or holds a bad filter type is refused rather than
-//! shown part black, as for JPEG and GIF.
+//! Image data that ends early, fails its CRC or holds a bad filter type is shown as far as it
+//! decoded, the rest black (transparent in an image with alpha), and marked incomplete. In an
+//! animation that holds for the first frame; a later one that is damaged ends the playback.
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
@@ -52,7 +53,7 @@ fn error(e: paranoid_png::Error) -> FormatError {
     }
 }
 
-/// An image decoded in full, or refused: damaged data is not shown part black.
+/// An animation frame after the first, decoded in full, or refused: playback ends before it.
 fn whole(image: paranoid_png::Image) -> Result<paranoid_png::Raster, FormatError> {
     if image.complete { Ok(image.raster) } else { Err(FormatError::Truncated) }
 }
@@ -108,7 +109,9 @@ pub fn decode_metered(
     let mut spent = 0;
     let decoded = paranoid_png::decode_metered(data, lent(limits, meter), &mut spent);
     meter.charge(spent)?;
-    ours(whole(decoded.map_err(error)?)?)
+    let image = decoded.map_err(error)?;
+    let raster = ours(image.raster)?;
+    if image.complete { Ok(raster) } else { raster.cut_short() }
 }
 
 impl Format for Png {
@@ -212,6 +215,8 @@ struct ApngAnimation {
     canvas: Size,
     /// The frames of this pass; its work allowance covers the pass.
     frames: paranoid_png::Frames<Arc<[u8]>>,
+    /// The first frame of the pass is still to come.
+    first: bool,
     /// The canvas, RGBA, transparent black at the start of each pass (APNG).
     image: Vec<u8>,
     /// The canvas before a frame that will be undone (dispose "previous").
@@ -240,6 +245,7 @@ impl ApngAnimation {
             limits,
             canvas,
             frames,
+            first: true,
             image: vec![0; len],
             saved: None,
             after: None,
@@ -285,7 +291,10 @@ impl Animation for ApngAnimation {
             return Ok(None);
         };
         let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
-        let pixels = whole(frame.image)?;
+        // The first frame is shown as far as it goes, as a still is.
+        let first = std::mem::replace(&mut self.first, false);
+        let complete = frame.image.complete;
+        let pixels = if first { frame.image.raster } else { whole(frame.image)? };
         let size = pixels.size();
         let rect = Rect {
             left: to(frame.x),
@@ -315,12 +324,14 @@ impl Animation for ApngAnimation {
         let den = if frame.delay_den == 0 { 100 } else { u32::from(frame.delay_den) };
         let ms = u32::from(frame.delay_num).saturating_mul(1000).checked_div(den).unwrap_or(0);
         let raster = Raster::new(self.canvas, Channels::Rgba, self.image.clone())?;
+        let raster = if complete { raster } else { raster.cut_short()? };
         Ok(Some(Frame { raster, delay_ms: clamp_delay(ms) }))
     }
 
     fn restart(&mut self) -> Result<(), FormatError> {
         self.frames = paranoid_png::Frames::new(Arc::clone(&self.data), their_limits(self.limits))
             .map_err(error)?;
+        self.first = true;
         self.image.fill(0);
         self.saved = None;
         self.after = None;
@@ -389,16 +400,17 @@ mod tests {
     }
 
     #[test]
-    fn a_png_cut_short_is_refused_not_shown_part_black() {
+    fn a_png_cut_short_is_shown_as_far_as_it_goes() {
         let whole = RGB8;
         let info = Png.probe(whole, Limits::default()).unwrap();
-        assert!(Png.decode(whole, &info, info.stored, Limits::default()).is_ok());
+        let all = Png.decode(whole, &info, info.stored, Limits::default()).unwrap();
+        assert!(all.complete);
         // The last image data and IEND gone: paranoid-png decodes what is there, as incomplete.
         let cut = whole.get(..whole.len() - 40).unwrap();
-        assert_eq!(
-            Png.decode(cut, &info, info.stored, Limits::default()),
-            Err(FormatError::Truncated)
-        );
+        let part = Png.decode(cut, &info, info.stored, Limits::default()).unwrap();
+        assert!(!part.complete);
+        assert_eq!(part.pixels[..64 * 3], all.pixels[..64 * 3], "the first row is there");
+        assert_ne!(part.pixels, all.pixels);
     }
 
     #[test]

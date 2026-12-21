@@ -183,9 +183,9 @@ plant_jpeg_one_axis_scale() {
     crates/format-jpeg/src/lib.rs
 }
 
-# A truncated JPEG shown with its missing part mid-grey (paranoid-jpeg returns it, flagged).
-plant_jpeg_partial_shown() {
-  sed -i 's/^        if !image.complete {$/        if !image.complete \&\& data.is_empty() {/' crates/format-jpeg/src/lib.rs
+# A damaged JPEG shown with its missing part mid-grey, and nothing saying so.
+plant_jpeg_partial_unmarked() {
+  sed -i 's/^        if complete { Ok(raster) } else { raster.cut_short() }$/        if complete || raster.size.pixels() > 0 { Ok(raster) } else { raster.cut_short() }/' crates/format-jpeg/src/lib.rs
 }
 
 # The image centred by its stored size, not its shown size: right for half the orientations.
@@ -259,9 +259,9 @@ plant_bmp_buffer_before_rows() {
   sed -i 's/is_none_or(|need| need > raster.len())/is_none_or(|need| need > raster.len().saturating_mul(1 << 30))/' crates/format-bmp/src/lib.rs
 }
 
-# GIF: a frame cut short is shown, its missing pixels transparent.
-plant_gif_partial_shown() {
-  sed -i 's/    if frame.complete() { Ok(frame) }/    if frame.complete() || frame.decoded > 0 { Ok(frame) }/' crates/format-gif/src/lib.rs
+# GIF: a frame cut short is refused, though part of it can be read.
+plant_gif_partial_refused() {
+  sed -i 's/^        let frame = if first { frame } else { whole(frame)? };$/        let frame = if first { whole(frame)? } else { frame };/' crates/format-gif/src/lib.rs
 }
 
 # WebP claimed on RIFF alone: WAV and AVI files would be sent to the WebP decoder.
@@ -444,9 +444,14 @@ plant_apng_over_as_source() {
   sed -i 's/^                    paranoid_png::Blend::Over => over(\*s, \*d),$/                    paranoid_png::Blend::Over => over(*d, *s),/' crates/format-png/src/lib.rs
 }
 
-# PNG: image data cut short shown part black instead of refused.
-plant_png_partial_shown() {
-  sed -i 's/^    if image.complete { Ok(image.raster) } else { Err(FormatError::Truncated) }$/    if image.raster.size().pixels() > 0 { Ok(image.raster) } else { Err(FormatError::Truncated) }/' crates/format-png/src/lib.rs
+# PNG: a damaged image shown part black, and nothing saying so.
+plant_png_partial_unmarked() {
+  sed -i 's/^    if image.complete { Ok(raster) } else { raster.cut_short() }$/    if raster.size.pixels() > 0 { Ok(raster) } else { raster.cut_short() }/' crates/format-png/src/lib.rs
+}
+
+# The title does not say that an image is shown in part.
+plant_damage_not_said() {
+  sed -i 's/^            note = notes(pyramid.base().complete, why);$/            note = notes(pyramid.base().size.pixels() > 0, why);/' crates/app/src/decode.rs
 }
 
 # PNG: paranoid-png's work not charged to the caller's meter (an ICO's PNG entry runs free).
@@ -709,7 +714,7 @@ plant_probe_rule_disabled() {
 plants=(
   "unsafe_call|structure|unsafe outside the allowed files"
   "script_unwrapped|structure|tools/wait-for: the body does not start with \\{ \\(SH-14\\)"
-  "gif_partial_shown|tests|cut short"
+  "gif_partial_refused|tests|an_animation_cut_short_plays_its_whole_frames"
   "new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already"
   "decoder_reads_env|clippy|use of a disallowed method .std::env::var."
   "decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml"
@@ -758,7 +763,7 @@ plants=(
   "gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas"
   "webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff"
   "tiff_reduced_page_shown|tests|reduced-page-first.tif"
-  "jpeg_partial_shown|tests|cut short"
+  "jpeg_partial_unmarked|tests|cut short"
   "svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype"
   "svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused"
   "error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits"
@@ -792,7 +797,8 @@ plants=(
   "apng_over_as_source|tests|animations_compose_every_frame_like_the_reference"
   "webp_never_animated|tests|animations_compose_every_frame_like_the_reference"
   "apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says"
-  "png_partial_shown|tests|a_png_cut_short_is_refused_not_shown_part_black"
+  "png_partial_unmarked|tests|a_png_cut_short_is_shown_as_far_as_it_goes"
+  "damage_not_said|tests|a_damaged_file_is_shown_in_part_and_the_title_says_so"
   "ico_dib_size_claimed|tests|entries_are_chosen_by_their_own_size_not_the_directorys"
   "png_work_uncharged|tests|its_work_reaches_our_meter_exactly"
   "animation_never_plays|display (Xvfb flicker gate)|VIOLATION: the reference image was never shown"

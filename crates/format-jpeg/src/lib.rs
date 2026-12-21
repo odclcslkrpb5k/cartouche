@@ -127,10 +127,7 @@ impl Format for Jpeg {
             threads(),
         )
         .map_err(|e| error(e, Some(stored)))?;
-        // What is missing would be mid-grey: shown only whole (goal 2).
-        if !image.complete {
-            return Err(FormatError::Truncated);
-        }
+        let complete = image.complete;
         let out = image.raster.size();
         let size = Size::new(out.width(), out.height())
             .ok_or(FormatError::Corrupt("zero-sized JPEG output"))?;
@@ -139,7 +136,9 @@ impl Format for Jpeg {
             1 => image.raster.samples().iter().flat_map(|&l| [l, l, l]).collect(),
             _ => return Err(FormatError::Unsupported("a JPEG of this colour space")),
         };
-        Raster::new(size, Channels::Rgb, rgb)
+        let raster = Raster::new(size, Channels::Rgb, rgb)?;
+        // A damaged file: the part that decoded, the rest mid-grey, as libjpeg leaves it.
+        if complete { Ok(raster) } else { raster.cut_short() }
     }
 }
 

@@ -5,7 +5,8 @@
 //! The first frame is placed on the logical screen at its offset, transparent elsewhere, as
 //! browsers show it. A first frame that reaches past the logical screen grows the canvas to
 //! hold it, rather than being cut (plan §5, "GIF frames larger than the logical screen"). A
-//! frame whose data ends early is refused rather than shown part transparent, as for JPEG.
+//! first frame whose data ends early is shown as far as it goes, the rest transparent, and
+//! marked incomplete; a later one in an animation ends the playback.
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
@@ -57,7 +58,7 @@ fn canvas(screen: (u16, u16), first: paranoid_gif::Rect) -> Option<Size> {
     Size::new(u32::from(screen.0).max(right), u32::from(screen.1).max(bottom))
 }
 
-/// A frame decoded in full, or refused: data that ends early is not shown part transparent.
+/// An animation frame after the first, decoded in full, or refused: playback ends before it.
 fn whole(frame: paranoid_gif::Frame) -> Result<paranoid_gif::Frame, FormatError> {
     if frame.complete() { Ok(frame) } else { Err(FormatError::Truncated) }
 }
@@ -102,12 +103,10 @@ impl Format for Gif {
         limits.check(info.stored)?;
         let mut frames = paranoid_gif::Frames::new(data, their_limits(limits)).map_err(error)?;
         let screen = (frames.info().width, frames.info().height);
-        let frame = whole(
-            frames
-                .next_frame()
-                .map_err(error)?
-                .ok_or(FormatError::Corrupt("a GIF with no image"))?,
-        )?;
+        let frame = frames
+            .next_frame()
+            .map_err(error)?
+            .ok_or(FormatError::Corrupt("a GIF with no image"))?;
         let size = canvas(screen, frame.rect).ok_or(FormatError::Corrupt("zero-sized GIF"))?;
         if size != info.stored {
             return Err(FormatError::Corrupt("the GIF changed between probe and decode"));
@@ -155,7 +154,9 @@ impl Format for Gif {
             out.truncate(pixels.saturating_mul(3));
             return Raster::new(size, Channels::Rgb, out);
         }
-        Raster::new(size, Channels::Rgba, out)
+        // Data that ended early leaves its missing pixels transparent, so it is always here.
+        let raster = Raster::new(size, Channels::Rgba, out)?;
+        if frame.complete() { Ok(raster) } else { raster.cut_short() }
     }
 
     fn animation(
@@ -185,6 +186,8 @@ struct GifAnimation {
     canvas: Size,
     /// The frames of this pass; its work allowance covers the pass.
     frames: paranoid_gif::Frames<Arc<[u8]>>,
+    /// The first frame of the pass is still to come.
+    first: bool,
     /// The canvas, RGBA, transparent where nothing has been drawn (as browsers show it).
     image: Vec<u8>,
     /// The canvas before a frame that will be undone (disposal "previous").
@@ -208,6 +211,7 @@ impl GifAnimation {
             limits,
             canvas,
             frames,
+            first: true,
             image: vec![0; len],
             saved: None,
             after: None,
@@ -262,7 +266,9 @@ impl Animation for GifAnimation {
         let Some(frame) = self.frames.next_frame().map_err(error)? else {
             return Ok(None);
         };
-        let frame = whole(frame)?;
+        // The first frame is shown as far as it goes, as a still is.
+        let first = std::mem::replace(&mut self.first, false);
+        let frame = if first { frame } else { whole(frame)? };
         let rect = Rect {
             left: usize::from(frame.rect.left),
             top: usize::from(frame.rect.top),
@@ -291,12 +297,14 @@ impl Animation for GifAnimation {
         }
         self.after = Some((rect, frame.dispose));
         let raster = Raster::new(self.canvas, Channels::Rgba, self.image.clone())?;
+        let raster = if frame.complete() { raster } else { raster.cut_short()? };
         Ok(Some(Frame { raster, delay_ms: clamp_delay(u32::from(frame.delay).saturating_mul(10)) }))
     }
 
     fn restart(&mut self) -> Result<(), FormatError> {
         self.frames = paranoid_gif::Frames::new(Arc::clone(&self.data), their_limits(self.limits))
             .map_err(error)?;
+        self.first = true;
         self.image.fill(0);
         self.saved = None;
         self.after = None;
@@ -425,7 +433,7 @@ mod tests {
         let (_, channels, px) = decode(&gif((1, 1), 0, 0, 1, 1, 0, true)).unwrap();
         assert_eq!((channels, px[3]), (Channels::Rgba, 0));
         let full = gif((4, 4), 0, 0, 4, 4, 1, false);
-        assert!(decode(&full[..full.len() - 12]).is_err());
+        assert!(decode(&full[..full.len() - 12]).is_err(), "no pixel of it can be read");
         assert!(decode(b"GIF89a").is_err());
     }
 }

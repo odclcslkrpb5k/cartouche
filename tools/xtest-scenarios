@@ -348,16 +348,25 @@ def error_frame(w, h, path):
   out.save(path)
 error_frame(640, 480, sys.argv[1])
 error_frame(640, 400, sys.argv[2])
-# Probes as 640x400, then fails to decode: noise (so the image data is long), cut short.
+# Noise (so the image data is long), 640x400, cut short: at 3/5 it is shown as far as it goes
+# (owner, 2026-12-21), judged against what Pillow recovers from the same bytes; cut ten bytes
+# into its image data it still probes, but nothing of it decodes.
 import io, random; random.seed(3)
+from PIL import ImageFile
 img = Image.frombytes(\"RGB\", (640, 400), bytes(random.getrandbits(8) for _ in range(640 * 400 * 3)))
 buf = io.BytesIO(); img.save(buf, \"PNG\"); data = buf.getvalue()
-open(sys.argv[3], \"wb\").write(data[: len(data) * 3 // 5])
-" "$out/error-ref.ppm" "$out/truncated-ref.ppm" "$out/truncated.png" crates/app/assets/logo-256.rgba
+open(sys.argv[3], \"wb\").write(data[: data.index(b\"IDAT\") + 14])
+damaged = data[: len(data) * 3 // 5]
+open(sys.argv[5], \"wb\").write(damaged)
+ImageFile.LOAD_TRUNCATED_IMAGES = True
+Image.open(io.BytesIO(damaged)).convert(\"RGB\").save(sys.argv[6])
+" "$out/error-ref.ppm" "$out/truncated-ref.ppm" "$out/truncated.png" crates/app/assets/logo-256.rgba \
+  "$out/damaged.png" "$out/damaged-ref.ppm"
 both not-an-image "$out/error-ref.ppm" "$app" "$out/not-an-image.jpg"
 # No file at all (owner, M7): the same logo window, "nothing to show" in the title.
 both nothing "$out/error-ref.ppm" "$app"
 both decode-fails "$out/truncated-ref.ppm" "$app" "$out/truncated.png"
+both damaged "$out/damaged-ref.ppm" "$app" "$out/damaged.png"
 # A transparency image that cannot be loaded: the checker instead, and a note in the title.
 mkdir -p "$out/config/cartouche"
 printf "transparency = /nonexistent/tile.png\n" >"$out/config/cartouche/config"

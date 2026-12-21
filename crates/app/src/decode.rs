@@ -277,6 +277,18 @@ impl FrameSlot for FrameMemory {
     }
 }
 
+// The title's note for a damaged file whose readable part is showing (owner, 2026-12-21).
+const DAMAGED: &str = "damaged, shown in part";
+
+/// The title's notes for a raster: that it is only part of the image, then `note`.
+fn notes(raster_complete: bool, note: Option<String>) -> Option<String> {
+    match (raster_complete, note) {
+        (true, note) => note,
+        (false, None) => Some(DAMAGED.to_owned()),
+        (false, Some(note)) => Some(format!("{DAMAGED} — {note}")),
+    }
+}
+
 // The error when the shared frame (a memfd) cannot be mapped into this process.
 const NO_FRAME: &str = "the frame could not be mapped";
 
@@ -387,7 +399,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let icc = info.icc.as_deref();
             let target = slot.frame().ok_or(NO_FRAME)?;
             let (drawn, why) = finish(&composed.raster, icc, orientation, params, under, target);
-            note = why;
+            note = notes(composed.raster.complete, why);
             micros[1..].copy_from_slice(&drawn?);
             Ok(())
         }
@@ -430,7 +442,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let icc = info.icc.as_deref();
             let target = slot.frame().ok_or(NO_FRAME)?;
             let (drawn, why) = finish(raster, icc, orientation, params, under, target);
-            note = why;
+            note = notes(pyramid.base().complete, why);
             let drawn = drawn.map(|m| micros[1..].copy_from_slice(&m));
             *cache = Some(pyramid);
             drawn
@@ -682,6 +694,52 @@ mod tests {
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
         let outcome = render(&mut loaded, &params, &mut frame);
         assert_eq!(outcome, super::Outcome { micros: outcome.micros, ..super::Outcome::default() });
+    }
+
+    #[test]
+    fn a_damaged_file_is_shown_in_part_and_the_title_says_so() {
+        use super::{JobParams, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::PixelLayout;
+        use cartouche_pipeline::Plan;
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures");
+        // A still, and a GIF (which is drawn as an animation of one frame).
+        for name in ["png/rgb8.png", "jpeg/baseline-420.jpg", "gif/palette.gif"] {
+            let whole = std::fs::read(fixtures.join(name)).unwrap();
+            let file = name.replace('/', "-");
+            let cut = std::env::temp_dir().join(format!("cartouche-{}-{file}", std::process::id()));
+            for (data, note) in [
+                (&whole[..], None),
+                (&whole[..whole.len() * 7 / 8], Some("damaged, shown in part")),
+            ] {
+                std::fs::write(&cut, data).unwrap();
+                let (mut loaded, probed) = load(&Source::File(cut.clone()));
+                let super::Probed::Image { shown, animated } = probed else { panic!("{name}") };
+                let params = JobParams {
+                    plan: Plan { window: shown, image: shown },
+                    layout: PixelLayout::Bgrx,
+                    margin: [0, 0, 0],
+                    transparency: Transparency::Checker,
+                    view: Orientation::Identity,
+                    fast: false,
+                    viewport: None,
+                    tiled: false,
+                    frame: animated.then_some(0),
+                };
+                let (mut frame, _fd) =
+                    FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
+                // Twice: the second is drawn from the raster kept from the first.
+                for _ in 0..2 {
+                    let outcome = render(&mut loaded, &params, &mut frame);
+                    assert_eq!(outcome.failed, None, "{name}");
+                    assert_eq!(outcome.note.as_deref(), note, "{name}");
+                }
+            }
+            std::fs::remove_file(&cut).unwrap();
+        }
+        let both = super::notes(false, Some("no such file".into()));
+        assert_eq!(both.as_deref(), Some("damaged, shown in part — no such file"));
     }
 
     #[test]

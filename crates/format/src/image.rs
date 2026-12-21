@@ -131,6 +131,9 @@ pub struct Raster {
     pub size: Size,
     pub channels: Channels,
     pub pixels: Vec<u8>,
+    /// False for a damaged file shown in part: what could not be read is whatever the format's
+    /// decoder leaves there (grey, black or transparent). See [`Raster::cut_short`].
+    pub complete: bool,
 }
 
 impl Raster {
@@ -142,7 +145,23 @@ impl Raster {
         if want != Some(pixels.len()) {
             return Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"));
         }
-        Ok(Self { size, channels, pixels })
+        Ok(Self { size, channels, pixels, complete: true })
+    }
+
+    /// This raster as the readable part of a damaged file (owner, 2026-12-21: half a picture is
+    /// better than none). One with nothing in it, every pixel the same, is still an error: a
+    /// blank window would say less than the reason does.
+    ///
+    /// # Errors
+    /// [`FormatError::Truncated`] if every pixel is the same.
+    pub fn cut_short(mut self) -> Result<Self, FormatError> {
+        let mut pixels = self.pixels.chunks_exact(self.channels.count());
+        let first = pixels.next();
+        if pixels.all(|p| Some(p) == first) {
+            return Err(FormatError::Truncated);
+        }
+        self.complete = false;
+        Ok(self)
     }
 }
 
@@ -219,6 +238,19 @@ pub trait Format: Send + Sync + fmt::Debug {
 mod tests {
     use super::{Channels, FormatError, Limits, Magic, Raster};
     use crate::Size;
+
+    #[test]
+    fn a_raster_cut_short_is_kept_unless_it_shows_nothing() {
+        let size = Size::new(3, 1).unwrap();
+        let of = |px: &[u8]| Raster::new(size, Channels::Rgb, px.to_vec()).unwrap();
+        let part = of(&[1, 2, 3, 0, 0, 0, 0, 0, 0]);
+        assert!(part.complete, "whole unless said otherwise");
+        let shown = part.clone().cut_short().unwrap();
+        assert_eq!((shown.complete, &shown.pixels), (false, &part.pixels));
+        assert_eq!(of(&[128; 9]).cut_short(), Err(FormatError::Truncated), "all grey");
+        let same = of(&[1, 2, 3, 1, 2, 3, 1, 2, 3]);
+        assert_eq!(same.cut_short(), Err(FormatError::Truncated), "one colour, not one value");
+    }
 
     #[test]
     fn limits_accept_exactly_their_caps_and_refuse_one_more() {

@@ -365,58 +365,83 @@ proptest::proptest! {
     }
 }
 
-#[test]
-fn a_truncated_jpeg_is_refused_not_shown_part_grey() {
-    // paranoid-jpeg returns what it decoded, the rest mid-grey, as libjpeg does; Cartouche shows
-    // only whole images (goal 2).
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jpeg");
-    for name in ["baseline-420.jpg", "progressive.jpg"] {
-        let whole = std::fs::read(dir.join(name)).unwrap();
-        let sos = whole.windows(2).position(|w| w == [0xff, 0xda]).expect("a SOS marker");
-        // Cut halfway through the entropy-coded data.
-        let data = &whole[..sos + (whole.len() - sos) / 2];
+/// The same file whole and cut, decoded: the cut one is marked and starts as the whole does.
+fn shown_in_part(whole: &[u8], cut: &[u8], name: &str) {
+    let decode = |data: &[u8]| {
         let format = sniff(data).unwrap();
         let info = format.probe(data, Limits::default()).unwrap();
-        assert_eq!(
-            format.decode(data, &info, info.stored, Limits::default()).err(),
-            Some(FormatError::Truncated),
-            "{name} cut short"
-        );
+        format.decode(data, &info, info.stored, Limits::default()).unwrap()
+    };
+    let rgb = |r: &Raster, pixels: usize| -> Vec<u8> {
+        r.pixels.chunks(r.channels.count()).take(pixels).flat_map(|p| [p[0], p[1], p[2]]).collect()
+    };
+    let (all, part) = (decode(whole), decode(cut));
+    assert!(all.complete, "{name}: whole");
+    assert!(!part.complete, "{name}: cut short");
+    assert_eq!(part.size, all.size, "{name}: the image's own size");
+    let row = all.size.width() as usize;
+    assert_eq!(rgb(&part, row), rgb(&all, row), "{name}: the first row is there");
+}
+
+#[test]
+fn a_file_cut_short_is_shown_as_far_as_it_goes() {
+    // Half a picture is better than none (owner, 2026-12-21): JPEG, GIF and PNG give what
+    // decoded, marked incomplete. Cut halfway through the image data.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (name, start) in [
+        ("jpeg/baseline-420.jpg", &[0xff, 0xda][..]),
+        ("png/rgb8.png", b"IDAT"),
+        ("gif/palette.gif", b"GIF8"),
+    ] {
+        let whole = std::fs::read(dir.join(name)).unwrap();
+        let at = whole.windows(start.len()).position(|w| w == start).expect("image data");
+        shown_in_part(&whole, &whole[..at + (whole.len() - at) * 3 / 4], name);
+    }
+    // A progressive JPEG missing its last scans is all there, only less sharp; an interlaced GIF
+    // has rows from the whole height.
+    for name in ["jpeg/progressive.jpg", "gif/interlaced.gif"] {
+        let whole = std::fs::read(dir.join(name)).unwrap();
+        let data = &whole[..whole.len() * 3 / 4];
+        let format = sniff(data).unwrap();
+        let info = format.probe(data, Limits::default()).unwrap();
+        let part = format.decode(data, &info, info.stored, Limits::default()).unwrap();
+        assert!(!part.complete, "{name}");
     }
 }
 
 #[test]
-fn a_truncated_gif_is_refused_not_shown_part_transparent() {
-    // paranoid-gif returns what it decoded, the rest transparent; Cartouche shows only whole
-    // frames (goal 2), still or animated.
+fn an_animation_cut_short_plays_its_whole_frames_and_a_first_frame_in_part() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gif");
-    for name in ["palette.gif", "interlaced.gif"] {
-        let whole = std::fs::read(dir.join(name)).unwrap();
-        let data = &whole[..whole.len() / 2];
-        let format = sniff(data).unwrap();
-        let info = format.probe(data, Limits::default()).unwrap();
-        assert_eq!(
-            format.decode(data, &info, info.stored, Limits::default()).err(),
-            Some(FormatError::Truncated),
-            "{name} cut short"
-        );
-    }
-    // An animation cut inside its last frame plays to the cut, then fails there.
     let whole = std::fs::read(dir.join("animated.gif")).unwrap();
-    let data: std::sync::Arc<[u8]> = whole[..whole.len() - 8].into();
-    let format = sniff(&data).unwrap();
-    let info = format.probe(&data, Limits::default()).unwrap();
-    let mut animation =
-        format.animation(std::sync::Arc::clone(&data), &info, Limits::default()).unwrap().unwrap();
-    let mut shown = 0;
-    let end = loop {
-        match animation.next_frame() {
-            Ok(Some(_)) => shown += 1,
-            other => break other.err(),
+    let play = |data: &[u8]| {
+        let data: std::sync::Arc<[u8]> = data.into();
+        let format = sniff(&data).unwrap();
+        let info = format.probe(&data, Limits::default()).unwrap();
+        let mut animation =
+            format.animation(data, &info, Limits::default()).unwrap().expect("animated");
+        let mut passes = Vec::new();
+        for _ in 0..2 {
+            let mut frames = Vec::new();
+            let end = loop {
+                match animation.next_frame() {
+                    Ok(Some(f)) => frames.push(f.raster.complete),
+                    other => break other.err(),
+                }
+            };
+            passes.push((frames, end));
+            animation.restart().unwrap();
         }
+        assert_eq!(passes[0], passes[1], "a second pass plays as the first");
+        passes.remove(0)
     };
-    assert!(shown > 0, "frames before the cut are shown");
-    assert_eq!(end, Some(FormatError::Truncated), "animated.gif cut short");
+    // Inside the last frame: the frames before it, then an end that says why.
+    let (frames, end) = play(&whole[..whole.len() - 8]);
+    assert!(!frames.is_empty() && frames.iter().all(|&c| c), "whole frames only: {frames:?}");
+    assert_eq!(end, Some(FormatError::Truncated));
+    // A still GIF plays as an animation of one frame: that frame is shown as far as it goes.
+    let still = std::fs::read(dir.join("palette.gif")).unwrap();
+    let (frames, end) = play(&still[..still.len() * 3 / 4]);
+    assert_eq!((frames, end), (vec![false], None));
 }
 
 #[test]
