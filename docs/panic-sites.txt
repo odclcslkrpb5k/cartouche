@@ -41,7 +41,7 @@ format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::prob
 format-svg: <std::thread::lifecycle::spawn_unchecked<<cartouche_format_svg::Svg as cartouche_format::image::Format>::probe::{closure#0}, &alloc::sync::Arc<fontdb::Database>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_add_overflow
 format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_sub_overflow
-format-tga: <cartouche_format_tga::Tga as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow
+format-tga: cartouche_format_tga::decode_metered -> core::panicking::panic_const::panic_const_add_overflow
 format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::probe -> core::option::unwrap_failed
 format-tiff: <core::iter::adapters::flatten::FlatMap<core::slice::iter::Chunks<u8>, core::iter::adapters::take::Take<core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<u8>, core::iter::adapters::map::Map<core::slice::iter::Iter<u32>, cartouche_format_tiff::from_palette::{closure#2}::{closure#0}::{closure#0}>, cartouche_format_tiff::from_palette::{closure#2}::{closure#0}>>, cartouche_format_tiff::from_palette::{closure#2}> as core::iter::traits::iterator::Iterator>::size_hint -> core::panicking::panic_const::panic_const_div_by_zero
 format-tiff: cartouche_format_tiff::decoder -> core::slice::index::slice_index_fail
