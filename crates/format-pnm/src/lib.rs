@@ -191,6 +191,11 @@ fn finish(
     Ok(Header { size, kind, alpha, maxval, ascii, data_at })
 }
 
+/// Bytes per binary sample: one up to a maxval of 255, two (big-endian) above (Netpbm).
+fn wide(maxval: u32) -> usize {
+    if maxval < 256 { 1 } else { 2 }
+}
+
 /// `v` of `maxval` as 8 bits, rounded to nearest.
 fn scale(v: u32, maxval: u32) -> u8 {
     let scaled = v
@@ -249,7 +254,7 @@ fn samples(
                 out(u32::from((byte >> 7usize.saturating_sub(x % 8)) & 1));
             }
         }
-    } else if h.maxval < 256 {
+    } else if wide(h.maxval) == 1 {
         raster.iter().take(count).for_each(|&b| out(u32::from(b)));
     } else {
         let pairs = raster.as_chunks::<2>().0.iter().take(count);
@@ -288,7 +293,7 @@ pub fn decode_metered(
             .map(|w| w.div_ceil(8))
             .and_then(|row| row.checked_mul(usize::try_from(h.size.height()).ok()?))
     } else {
-        count.checked_mul(if h.maxval < 256 { 1 } else { 2 })
+        count.checked_mul(wide(h.maxval))
     };
     if need.is_none_or(|n| n > rest.len()) {
         return Err(FormatError::Truncated);
@@ -372,6 +377,14 @@ mod tests {
     fn decode(data: &[u8]) -> Result<(Channels, Vec<u8>), FormatError> {
         let info = Pnm.probe(data, Limits::default())?;
         Pnm.decode(data, &info, info.stored, Limits::default()).map(|r| (r.channels, r.pixels))
+    }
+
+    #[test]
+    fn a_maxval_of_256_takes_two_bytes_a_sample() {
+        // 256 of 256 is white; read as one byte a sample it would be 1 of 256, then 0.
+        let (_, px) = decode(b"P5\n2 1\n256\n\x01\x00\x00\x80").unwrap();
+        assert_eq!(px, [255, 255, 255, 128, 128, 128]);
+        assert_eq!(decode(b"P5\n2 1\n256\n\x01\x00"), Err(FormatError::Truncated));
     }
 
     #[test]

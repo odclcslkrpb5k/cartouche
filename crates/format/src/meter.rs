@@ -88,7 +88,7 @@ pub fn fits(data: &[u8], size: Size, pixels_per_byte: u64) -> Result<(), FormatE
 
 #[cfg(test)]
 mod tests {
-    use super::{Meter, TOO_MUCH_WORK, fits, units, zeroed};
+    use super::{Meter, TOO_MUCH_WORK, fits, reserved, units, zeroed};
     use crate::{FormatError, Limits, Size};
 
     #[test]
@@ -110,6 +110,12 @@ mod tests {
         assert_eq!(fits(&[0; 25], size, 4), Ok(()));
         assert_eq!(fits(&[0; 24], size, 4), Err(FormatError::Truncated));
         assert_eq!(zeroed(3, size).unwrap(), [0, 0, 0]);
+        let room = reserved(1000, size).unwrap();
+        assert!(room.is_empty() && room.capacity() >= 1000);
+        assert_eq!(
+            reserved(usize::MAX, size),
+            Err(FormatError::TooLarge { width: 10, height: 10 })
+        );
         assert_eq!(zeroed(usize::MAX, size), Err(FormatError::TooLarge { width: 10, height: 10 }));
     }
 }
