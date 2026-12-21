@@ -858,8 +858,17 @@ sync_copy() {
   git -C "$copy" clean -fdq
   while IFS= read -r -d '' f; do
     tracked[$f]=1
-    if ! cmp -s -- "$f" "$copy/$f"; then
+    # A link stays a link (each decoder's clippy.toml, tools/check-structure §9): cp and cmp
+    # would follow it.
+    if [[ -L "$f" ]]; then
+      if [[ "$(readlink -- "$f")" != "$(readlink -- "$copy/$f" 2>/dev/null || true)" ]]; then
+        mkdir -p -- "$copy/$(dirname -- "$f")"
+        rm -f -- "$copy/$f"
+        ln -s -- "$(readlink -- "$f")" "$copy/$f"
+      fi
+    elif [[ -L "$copy/$f" ]] || ! cmp -s -- "$f" "$copy/$f"; then
       mkdir -p -- "$copy/$(dirname -- "$f")"
+      rm -f -- "$copy/$f"
       cp -- "$f" "$copy/$f"
     fi
   done < <(git ls-files -z)
