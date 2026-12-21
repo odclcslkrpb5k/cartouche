@@ -326,6 +326,21 @@ fn pixels(dib: &Dib, raster: &[u8], alpha32: bool) -> Result<(Channels, Vec<u8>)
     Ok((channels, out))
 }
 
+/// The size of the DIB that starts at `dib[0]` as an ICO or CUR entry (its height counts the
+/// AND mask), from the first bytes of its header alone: no palette is read, so a directory of
+/// many entries costs little. `decode_dib` gives a raster of this size or an error.
+#[must_use]
+pub fn dib_size(dib: &[u8]) -> Option<Size> {
+    let mut r = ByteReader::new(dib);
+    let (width, height) = match r.u32_le().ok()? {
+        12 => (i32::from(r.u16_le().ok()?), i32::from(r.u16_le().ok()?)),
+        40 | 52 | 56 | 64 | 108 | 124 => (r.i32_le().ok()?, r.i32_le().ok()?),
+        _ => return None,
+    };
+    // A negative width is no DIB.
+    Size::new(u32::try_from(width).ok()?, height.unsigned_abs() / 2)
+}
+
 /// Decodes a DIB that starts at `dib[0]` with its pixels right after its header and palette,
 /// as in an ICO or CUR entry: the height counts an AND mask after the colours, which makes
 /// pixels transparent unless the 32-bit colours carry alpha of their own.
@@ -453,8 +468,8 @@ impl Format for Bmp {
     reason = "test helpers build small files from known values"
 )]
 mod tests {
-    use super::{Bmp, decode_dib};
-    use cartouche_format::{Channels, Format, FormatError, Limits, Meter};
+    use super::{Bmp, decode_dib, dib_size};
+    use cartouche_format::{Channels, Format, FormatError, Limits, Meter, Size};
 
     /// A BMP file: a 40-byte info header for `w`×`h` at `bits`, `compression`, then `palette`
     /// (BGRA entries) and `raster`.
@@ -633,5 +648,40 @@ mod tests {
         assert!(decode(&bmp(0, 1, 24, 0, &[], &[0; 4])).is_err());
         assert!(Bmp.magic().matches(&bmp(1, 1, 24, 0, &[], &[0; 4])));
         assert!(!Bmp.magic().matches(b"BMxxxxxxxxxxxxxxxxxxxxxx"));
+    }
+
+    #[test]
+    fn a_dibs_size_is_read_from_its_header_alone_as_decode_dib_gives_it() {
+        let size = |w, h| Size::new(w, h);
+        // A 40-byte header, 3 wide and 2 tall (4 rows with the mask), 32-bit: what decode_dib
+        // gives, from the header alone.
+        let mut dib = Vec::new();
+        for n in [40u32, 3, 4] {
+            dib.extend_from_slice(&n.to_le_bytes());
+        }
+        dib.extend_from_slice(&[1, 0, 32, 0]);
+        dib.extend_from_slice(&[0; 24]);
+        assert_eq!(dib_size(&dib), size(3, 2));
+        dib.extend(std::iter::repeat_n(255, 3 * 2 * 4));
+        dib.extend(std::iter::repeat_n(0, 4 * 2));
+        let decoded = decode_dib(&dib, Limits::default(), &mut Meter::new(Limits::default()));
+        assert_eq!(Some(decoded.unwrap().size), dib_size(&dib));
+        // Top-down (negative height) is the same size; a negative width is no DIB.
+        let mut top_down = dib.clone();
+        top_down[8..12].copy_from_slice(&(-4i32).to_le_bytes());
+        assert_eq!(dib_size(&top_down), size(3, 2));
+        let mut backwards = dib.clone();
+        backwards[4..8].copy_from_slice(&(-3i32).to_le_bytes());
+        assert_eq!(dib_size(&backwards), None);
+        // Every header length that has a 32-bit size, and the 12-byte core header's 16-bit one.
+        for len in [52u32, 56, 64, 108, 124] {
+            let mut other = dib.clone();
+            other[..4].copy_from_slice(&len.to_le_bytes());
+            assert_eq!(dib_size(&other), size(3, 2), "header of {len}");
+        }
+        let core = [12, 0, 0, 0, 5, 0, 6, 0];
+        assert_eq!(dib_size(&core), size(5, 3));
+        assert_eq!(dib_size(&[13, 0, 0, 0, 5, 0, 6, 0, 0, 0, 0, 0]), None, "an unknown header");
+        assert_eq!(dib_size(&dib[..6]), None, "cut short");
     }
 }

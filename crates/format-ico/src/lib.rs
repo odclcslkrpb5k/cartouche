@@ -36,7 +36,8 @@ const ENTRY_WORK: u64 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
-    /// From the directory: 0 there means 256.
+    /// The image's own size, from its header; the directory's (where 0 means 256) only when
+    /// the header cannot be read, in which case decoding it fails anyway.
     size: Size,
     bits: u16,
     offset: usize,
@@ -61,10 +62,27 @@ fn directory(data: &[u8], meter: &mut Meter) -> Result<Vec<Entry>, FormatError> 
         let bits = r.u16_le()?;
         let len = usize::try_from(r.u32_le()?).map_err(|_e| BAD)?;
         let offset = usize::try_from(r.u32_le()?).map_err(|_e| BAD)?;
-        let size = Size::new(w, h).ok_or(BAD)?;
+        // The directory's size is a claim: an entry can decode larger than the largest it lists
+        // (found by fuzzing), and the window is planned for the largest.
+        let image = offset.checked_add(len).and_then(|end| data.get(offset..end));
+        let size = image.and_then(own_size).or_else(|| Size::new(w, h)).ok_or(BAD)?;
         entries.push(Entry { size, bits, offset, len });
     }
     Ok(entries)
+}
+
+/// An entry's size from its own header: a PNG's IHDR (the first chunk, PNG specification 5.6),
+/// or a DIB's.
+fn own_size(image: &[u8]) -> Option<Size> {
+    if image.starts_with(PNG) {
+        let ihdr = image.get(12..24)?;
+        let word = |at: usize| ihdr.get(at..at.saturating_add(4))?.try_into().ok();
+        if ihdr.get(..4) != Some(b"IHDR") {
+            return None;
+        }
+        return Size::new(u32::from_be_bytes(word(4)?), u32::from_be_bytes(word(8)?));
+    }
+    cartouche_format_bmp::dib_size(image)
 }
 
 /// The head of an icon or cursor: the header, and a first entry that points past the directory.
@@ -160,9 +178,65 @@ impl Format for Ico {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "test helpers build small files from known values"
+)]
 mod tests {
-    use super::{Entry, choose};
-    use cartouche_format::Size;
+    use super::{Entry, Ico, choose};
+    use cartouche_format::{Format, Limits, Size};
+
+    /// An icon whose directory lists each `(claimed side, real side)`: a 32-bit DIB of the real
+    /// side, its AND mask clear.
+    fn icon(entries: &[(u8, u32)]) -> Vec<u8> {
+        let mut v = vec![0, 0, 1, 0, entries.len() as u8, 0];
+        let mut images = Vec::new();
+        let mut offset = 6 + 16 * entries.len();
+        for &(claimed, side) in entries {
+            let mut dib = Vec::new();
+            for n in [40, side, side * 2] {
+                dib.extend_from_slice(&n.to_le_bytes());
+            }
+            dib.extend_from_slice(&[1, 0, 32, 0]);
+            dib.extend_from_slice(&[0; 24]);
+            dib.extend(std::iter::repeat_n(255, (side * side * 4) as usize));
+            dib.extend(std::iter::repeat_n(0, (side.div_ceil(32) * 4 * side) as usize));
+            v.extend_from_slice(&[claimed, claimed, 0, 0, 1, 0, 32, 0]);
+            v.extend_from_slice(&(dib.len() as u32).to_le_bytes());
+            v.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += dib.len();
+            images.extend(dib);
+        }
+        v.extend(images);
+        v
+    }
+
+    #[test]
+    fn a_png_entrys_size_is_its_ihdrs() {
+        let png = include_bytes!("../../formats/tests/fixtures/png/rgb8.png");
+        assert_eq!(super::own_size(png), Size::new(64, 48));
+        let mut renamed = png.to_vec();
+        renamed[12..16].copy_from_slice(b"IHDX");
+        assert_eq!(super::own_size(&renamed), None, "no IHDR first: no size of its own");
+        assert_eq!(super::own_size(&png[..20]), None, "cut short");
+    }
+
+    #[test]
+    fn entries_are_chosen_by_their_own_size_not_the_directorys() {
+        // The directory says 32 and 48; the images are 4 and 2. Chosen by the claims, the probe
+        // would plan for 2x2 and a decode for 2x2 would give 4x4 (found by fuzzing).
+        let data = icon(&[(32, 4), (48, 2)]);
+        let info = Ico.probe(&data, Limits::default()).unwrap();
+        assert_eq!(info.stored, Size::new(4, 4).unwrap());
+        let at = |side| {
+            let hint = Size::new(side, side).unwrap();
+            Ico.decode(&data, &info, hint, Limits::default()).unwrap().size
+        };
+        assert_eq!(at(2), Size::new(2, 2).unwrap());
+        assert_eq!(at(3), Size::new(4, 4).unwrap());
+    }
 
     fn e(side: u32, bits: u16) -> Entry {
         Entry { size: Size::new(side, side).unwrap(), bits, offset: 0, len: 0 }

@@ -212,6 +212,11 @@ plant_pnm_16bit_as_bytes() {
   sed -i 's/^    if maxval < 256 { 1 } else { 2 }$/    if maxval <= 65_535 { 1 } else { 2 }/' crates/format-pnm/src/lib.rs
 }
 
+# ICO trusts its directory's sizes for DIB entries (an entry decodes larger than the window planned).
+plant_ico_dib_size_claimed() {
+  sed -i 's/^    cartouche_format_bmp::dib_size(image)$/    cartouche_format_bmp::dib_size(image).filter(|_s| image.is_empty())/' crates/format-ico/src/lib.rs
+}
+
 # ICO ignores the size hint and decodes the largest entry.
 plant_ico_ignores_hint() {
   sed -i 's/^    let Some(hint) = hint else { return largest };$/    let Some(hint) = hint.filter(|_h| largest.is_none()) else { return largest };/' \
@@ -788,6 +793,7 @@ plants=(
   "webp_never_animated|tests|animations_compose_every_frame_like_the_reference"
   "apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says"
   "png_partial_shown|tests|a_png_cut_short_is_refused_not_shown_part_black"
+  "ico_dib_size_claimed|tests|entries_are_chosen_by_their_own_size_not_the_directorys"
   "png_work_uncharged|tests|its_work_reaches_our_meter_exactly"
   "animation_never_plays|display (Xvfb flicker gate)|VIOLATION: the reference image was never shown"
   "deadline_without_delay|tests|deadlines_are_absolute_and_a_stall_resyncs"
