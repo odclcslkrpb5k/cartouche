@@ -17,7 +17,8 @@
 )]
 
 use cartouche_format::{
-    ByteReader, Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    ByteReader, Channels, Format, FormatError, ImageInfo, Limits, Magic, Meter, Orientation,
+    Raster, Size, fits, reserved, units,
 };
 
 #[derive(Debug)]
@@ -27,6 +28,12 @@ pub struct Qoi;
 // colour space (1 byte each), 14 bytes in all.
 const MAGIC: &[u8] = b"qoif";
 const HEADER_LEN: usize = 14;
+// The most pixels one byte of QOI data gives: QOI_OP_RUN, one byte, repeats a pixel up to 62
+// times (the specification's run lengths 1 to 62).
+const PIXELS_PER_BYTE: u64 = 62;
+// Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
+const PIXEL_WORK: u64 = 4;
+const BYTE_WORK: u64 = 2;
 
 /// The header's size and channel count.
 fn header(data: &[u8]) -> Result<(Size, Channels), FormatError> {
@@ -69,7 +76,7 @@ fn decode_pixels(data: &[u8], size: Size, channels: Channels) -> Result<Vec<u8>,
     let len = total
         .checked_mul(n)
         .ok_or(FormatError::TooLarge { width: size.width(), height: size.height() })?;
-    let mut out = Vec::with_capacity(len);
+    let mut out = reserved(len, size)?;
     let mut r = ByteReader::at(data, HEADER_LEN)?;
     let mut index = [[0u8; 4]; 64];
     let mut px: [u8; 4] = [0, 0, 0, 255];
@@ -121,6 +128,23 @@ fn decode_pixels(data: &[u8], size: Size, channels: Channels) -> Result<Vec<u8>,
     Ok(out)
 }
 
+/// Decodes a QOI file, its work charged to `meter` before it is done.
+///
+/// # Errors
+/// [`FormatError`] for a malformed, truncated or too costly file.
+pub fn decode_metered(
+    data: &[u8],
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
+    let (size, channels) = header(data)?;
+    limits.check(size)?;
+    fits(data.get(HEADER_LEN..).unwrap_or_default(), size, PIXELS_PER_BYTE)?;
+    let pixels = usize::try_from(size.pixels()).unwrap_or(usize::MAX);
+    meter.charge(units(pixels, PIXEL_WORK).saturating_add(units(data.len(), BYTE_WORK)))?;
+    Raster::new(size, channels, decode_pixels(data, size, channels)?)
+}
+
 impl Format for Qoi {
     fn name(&self) -> &'static str {
         "qoi"
@@ -147,12 +171,11 @@ impl Format for Qoi {
         _hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError> {
-        let (size, channels) = header(data)?;
-        limits.check(size)?;
-        if size != info.stored {
+        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        if raster.size != info.stored {
             return Err(FormatError::Corrupt("the QOI header changed between probe and decode"));
         }
-        Raster::new(size, channels, decode_pixels(data, size, channels)?)
+        Ok(raster)
     }
 }
 

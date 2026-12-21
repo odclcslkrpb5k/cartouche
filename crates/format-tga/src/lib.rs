@@ -18,13 +18,20 @@
 )]
 
 use cartouche_format::{
-    ByteReader, Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    ByteReader, Channels, Format, FormatError, ImageInfo, Limits, Magic, Meter, Orientation,
+    Raster, Size, fits, units, zeroed,
 };
 
 #[derive(Debug)]
 pub struct Tga;
 
 const BAD: FormatError = FormatError::Corrupt("not a valid TGA");
+// The most pixels one byte of run-length data gives: a packet of a count byte and one pixel of
+// at least one byte repeats it up to 128 times (TGA 2.0 specification, image types 9 to 11).
+const RLE_PIXELS_PER_BYTE: u64 = 64;
+// Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
+const PIXEL_WORK: u64 = 6;
+const BYTE_WORK: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -125,7 +132,7 @@ fn bytes_per(bits: u8) -> usize {
 }
 
 impl Tga {
-    fn decode_header(data: &[u8], head: &Header) -> Result<Raster, FormatError> {
+    fn decode_header(data: &[u8], head: &Header, meter: &mut Meter) -> Result<Raster, FormatError> {
         let (width, rows) = (
             usize::try_from(head.size.width()).map_err(|_e| BAD)?,
             usize::try_from(head.size.height()).map_err(|_e| BAD)?,
@@ -145,7 +152,15 @@ impl Tga {
         };
         let channels = if alpha { Channels::Rgba } else { Channels::Rgb };
         let per_pixel = channels.count();
-        let mut out = vec![0u8; total.checked_mul(per_pixel).ok_or(BAD)?];
+        // The data left must hold every pixel before a buffer is made for them.
+        let rest = data.get(reader.position()..).unwrap_or_default();
+        if head.rle {
+            fits(rest, head.size, RLE_PIXELS_PER_BYTE)?;
+        } else if total.checked_mul(per).is_none_or(|need| need > rest.len()) {
+            return Err(FormatError::Truncated);
+        }
+        meter.charge(units(total, PIXEL_WORK).saturating_add(units(data.len(), BYTE_WORK)))?;
+        let mut out = zeroed(total.checked_mul(per_pixel).ok_or(BAD)?, head.size)?;
         // Writes stored pixel number `i` (its raw bytes) to its place: straight from the file or
         // the run-length packets, with no expanded copy (M3 measurement: the copy cost 3 bytes
         // a pixel).
@@ -209,6 +224,20 @@ impl Tga {
     }
 }
 
+/// Decodes a TGA file, its work charged to `meter` before it is done.
+///
+/// # Errors
+/// [`FormatError`] for a malformed, truncated or too costly file.
+pub fn decode_metered(
+    data: &[u8],
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
+    let h = header(data)?;
+    limits.check(h.size)?;
+    Tga::decode_header(data, &h, meter)
+}
+
 impl Format for Tga {
     fn name(&self) -> &'static str {
         "tga"
@@ -235,12 +264,11 @@ impl Format for Tga {
         _hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError> {
-        let h = header(data)?;
-        limits.check(h.size)?;
-        if h.size != info.stored {
+        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        if raster.size != info.stored {
             return Err(FormatError::Corrupt("the TGA header changed between probe and decode"));
         }
-        Self::decode_header(data, &h)
+        Ok(raster)
     }
 }
 

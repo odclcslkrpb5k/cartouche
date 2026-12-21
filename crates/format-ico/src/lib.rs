@@ -19,7 +19,8 @@
 )]
 
 use cartouche_format::{
-    ByteReader, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    ByteReader, Format, FormatError, ImageInfo, Limits, Magic, Meter, Orientation, Raster, Size,
+    units,
 };
 
 #[derive(Debug)]
@@ -29,6 +30,10 @@ const BAD: FormatError = FormatError::Corrupt("not a valid ICO or CUR");
 // PNG's 8-byte signature (PNG specification 5.2): an icon entry that starts with it is a PNG, not a
 // BMP without its file header.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+// Work per directory entry read, and per pixel of an embedded PNG (the png crate meters nothing
+// itself), in Meter units (crates/formats/tests/meter.rs).
+const ENTRY_WORK: u64 = 32;
+const PNG_PIXEL_WORK: u64 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
@@ -40,12 +45,13 @@ struct Entry {
 }
 
 /// The directory: `count` 16-byte entries after a 6-byte header of type 1 (icon) or 2 (cursor).
-fn directory(data: &[u8]) -> Result<Vec<Entry>, FormatError> {
+fn directory(data: &[u8], meter: &mut Meter) -> Result<Vec<Entry>, FormatError> {
     let mut r = ByteReader::new(data);
     let (reserved, kind, count) = (r.u16_le()?, r.u16_le()?, r.u16_le()?);
     if reserved != 0 || !matches!(kind, 1 | 2) || count == 0 {
         return Err(BAD);
     }
+    meter.charge(units(usize::from(count), ENTRY_WORK))?;
     let mut entries = Vec::with_capacity(usize::from(count));
     for _ in 0..count {
         let edge = |b: u8| if b == 0 { 256 } else { u32::from(b) };
@@ -91,16 +97,40 @@ fn choose(entries: &[Entry], hint: Option<Size>) -> Option<Entry> {
         .or(largest)
 }
 
-fn decode_entry(data: &[u8], entry: Entry, limits: Limits) -> Result<Raster, FormatError> {
+fn decode_entry(
+    data: &[u8],
+    entry: Entry,
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
     let end = entry.offset.checked_add(entry.len).ok_or(BAD)?;
     let image = data.get(entry.offset..end).ok_or(FormatError::Truncated)?;
     if image.starts_with(PNG) {
         let png = cartouche_format_png::Png;
         let info = png.probe(image, limits)?;
+        let pixels = usize::try_from(info.stored.pixels()).unwrap_or(usize::MAX);
+        meter.charge(units(pixels, PNG_PIXEL_WORK))?;
         png.decode(image, &info, info.stored, limits)
     } else {
-        cartouche_format_bmp::decode_dib(image, limits)
+        cartouche_format_bmp::decode_dib(image, limits, meter)
     }
+}
+
+/// Decodes the entry of an icon or cursor that suits `hint` (the largest without one), its
+/// work charged to `meter` before it is done.
+///
+/// # Errors
+/// [`FormatError`] for a malformed, truncated or too costly file.
+pub fn decode_metered(
+    data: &[u8],
+    hint: Option<Size>,
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
+    let entries = directory(data, meter)?;
+    let entry = choose(&entries, hint).ok_or(BAD)?;
+    limits.check(entry.size)?;
+    decode_entry(data, entry, limits, meter)
 }
 
 impl Format for Ico {
@@ -117,12 +147,9 @@ impl Format for Ico {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let entries = directory(data)?;
-        let largest = choose(&entries, None).ok_or(BAD)?;
-        limits.check(largest.size)?;
         // The directory's sizes are claims: the largest entry is decoded once here, so the size
         // the window is planned for is the image's own (icons are small; this costs little).
-        let raster = decode_entry(data, largest, limits)?;
+        let raster = decode_metered(data, None, limits, &mut Meter::new(limits))?;
         Ok(ImageInfo { stored: raster.size, orientation: Orientation::Identity, icc: None })
     }
 
@@ -133,10 +160,7 @@ impl Format for Ico {
         hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError> {
-        let entries = directory(data)?;
-        let entry = choose(&entries, Some(hint)).ok_or(BAD)?;
-        limits.check(entry.size)?;
-        decode_entry(data, entry, limits)
+        decode_metered(data, Some(hint), limits, &mut Meter::new(limits))
     }
 }
 

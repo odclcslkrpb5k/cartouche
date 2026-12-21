@@ -28,13 +28,12 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct Gif;
 
-/// Our limits, in paranoid-gif's terms. Its work cap stays at its default (about 17 seconds a
-/// pass), as for JPEG: the helper's deadline is the outer bound.
+/// Our limits, in paranoid-gif's terms, work included (its allowance covers one pass).
 fn their_limits(limits: Limits) -> paranoid_gif::Limits {
     paranoid_gif::Limits {
         max_side: limits.max_side,
         max_pixels: limits.max_pixels,
-        ..paranoid_gif::Limits::default()
+        max_work: limits.max_work,
     }
 }
 
@@ -379,10 +378,10 @@ mod tests {
 
     #[test]
     fn our_limits_reach_the_decoder() {
-        let ours = Limits { max_side: 100, max_pixels: 5000, ..Limits::default() };
+        let ours = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 12_345 };
         let theirs = super::their_limits(ours);
         assert_eq!((theirs.max_side, theirs.max_pixels), (100, 5000));
-        assert_eq!(theirs.max_work, paranoid_gif::Limits::default().max_work);
+        assert_eq!(theirs.max_work, 12_345);
     }
 
     #[test]

@@ -359,7 +359,8 @@ mod tests {
     #[test]
     fn the_side_limit_alone_scales_a_large_declaration() {
         let wide = b"<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='500'/>";
-        let side_bound = Limits { max_side: 100, max_pixels: 1 << 40, max_bytes: 1 << 20 };
+        let side_bound =
+            Limits { max_side: 100, max_pixels: 1 << 40, max_bytes: 1 << 20, max_work: 1 << 34 };
         assert_eq!(Svg.probe(wide, side_bound).unwrap().stored, Size::new(100, 50).unwrap());
         let tall = b"<svg xmlns='http://www.w3.org/2000/svg' width='500' height='1000'/>";
         assert_eq!(Svg.probe(tall, side_bound).unwrap().stored, Size::new(50, 100).unwrap());

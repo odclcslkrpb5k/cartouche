@@ -16,7 +16,8 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    Channels, Format, FormatError, ImageInfo, Limits, Magic, Meter, Orientation, Raster, Size,
+    reserved, units,
 };
 
 #[derive(Debug)]
@@ -45,6 +46,9 @@ struct Header {
 }
 
 const BAD: FormatError = FormatError::Corrupt("not a valid PNM header");
+// Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
+const PIXEL_WORK: u64 = 4;
+const BYTE_WORK: u64 = 2;
 
 fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
@@ -257,6 +261,69 @@ fn samples(
     Ok(())
 }
 
+/// Decodes a PNM or PAM file, its work charged to `meter` before it is done.
+///
+/// # Errors
+/// [`FormatError`] for a malformed, truncated or too costly file.
+pub fn decode_metered(
+    data: &[u8],
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
+    let h = header(data)?;
+    limits.check(h.size)?;
+    let colours: usize = if h.kind == Kind::Rgb { 3 } else { 1 };
+    let depth = colours.saturating_add(usize::from(h.alpha));
+    let pixels = usize::try_from(h.size.pixels()).map_err(|_e| BAD)?;
+    let count = pixels.checked_mul(depth).ok_or(BAD)?;
+    let channels = if h.alpha { Channels::Rgba } else { Channels::Rgb };
+    // The data must hold every sample before a buffer is made for them: a byte a sample at
+    // least in ASCII, packed bits in P4, one or two bytes in binary.
+    let rest = data.get(h.data_at..).unwrap_or_default();
+    let need = if h.ascii {
+        Some(count)
+    } else if matches!(h.kind, Kind::Bits { .. }) {
+        usize::try_from(h.size.width())
+            .ok()
+            .map(|w| w.div_ceil(8))
+            .and_then(|row| row.checked_mul(usize::try_from(h.size.height()).ok()?))
+    } else {
+        count.checked_mul(if h.maxval < 256 { 1 } else { 2 })
+    };
+    if need.is_none_or(|n| n > rest.len()) {
+        return Err(FormatError::Truncated);
+    }
+    meter.charge(units(pixels, PIXEL_WORK).saturating_add(units(data.len(), BYTE_WORK)))?;
+    let mut out = reserved(pixels.saturating_mul(channels.count()), h.size)?;
+    let (mut px, mut filled) = ([0u32; 4], 0usize);
+    samples(data, &h, count, &mut |v| {
+        if let Some(slot) = px.get_mut(filled) {
+            *slot = v;
+        }
+        filled = filled.saturating_add(1);
+        if filled < depth {
+            return;
+        }
+        filled = 0;
+        let [r, g, b] = match h.kind {
+            Kind::Bits { one_is_black: true } => {
+                let v = if px[0] == 1 { 0 } else { 255 };
+                [v, v, v]
+            }
+            Kind::Bits { one_is_black: false } | Kind::Grey => {
+                let v = scale(px[0], h.maxval);
+                [v, v, v]
+            }
+            Kind::Rgb => [scale(px[0], h.maxval), scale(px[1], h.maxval), scale(px[2], h.maxval)],
+        };
+        out.extend_from_slice(&[r, g, b]);
+        if h.alpha {
+            out.push(scale(px.get(colours).copied().unwrap_or(0), h.maxval));
+        }
+    })?;
+    Raster::new(h.size, channels, out)
+}
+
 impl Format for Pnm {
     fn name(&self) -> &'static str {
         "pnm"
@@ -289,46 +356,11 @@ impl Format for Pnm {
         _hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError> {
-        let h = header(data)?;
-        limits.check(h.size)?;
-        if h.size != info.stored {
+        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        if raster.size != info.stored {
             return Err(FormatError::Corrupt("the PNM header changed between probe and decode"));
         }
-        let colours: usize = if h.kind == Kind::Rgb { 3 } else { 1 };
-        let depth = colours.saturating_add(usize::from(h.alpha));
-        let pixels = usize::try_from(h.size.pixels()).map_err(|_e| BAD)?;
-        let count = pixels.checked_mul(depth).ok_or(BAD)?;
-        let channels = if h.alpha { Channels::Rgba } else { Channels::Rgb };
-        let mut out = Vec::with_capacity(pixels.saturating_mul(channels.count()));
-        let (mut px, mut filled) = ([0u32; 4], 0usize);
-        samples(data, &h, count, &mut |v| {
-            if let Some(slot) = px.get_mut(filled) {
-                *slot = v;
-            }
-            filled = filled.saturating_add(1);
-            if filled < depth {
-                return;
-            }
-            filled = 0;
-            let [r, g, b] = match h.kind {
-                Kind::Bits { one_is_black: true } => {
-                    let v = if px[0] == 1 { 0 } else { 255 };
-                    [v, v, v]
-                }
-                Kind::Bits { one_is_black: false } | Kind::Grey => {
-                    let v = scale(px[0], h.maxval);
-                    [v, v, v]
-                }
-                Kind::Rgb => {
-                    [scale(px[0], h.maxval), scale(px[1], h.maxval), scale(px[2], h.maxval)]
-                }
-            };
-            out.extend_from_slice(&[r, g, b]);
-            if h.alpha {
-                out.push(scale(px.get(colours).copied().unwrap_or(0), h.maxval));
-            }
-        })?;
-        Raster::new(h.size, channels, out)
+        Ok(raster)
     }
 }
 

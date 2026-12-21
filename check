@@ -83,6 +83,13 @@ tests() {
   tools/check-test-floor
 }
 
+# BD-10: each decoder's classes of input against the clock, which only an optimised build can
+# time. One test at a time, so they do not share the cores they are timed on.
+work_meters() {
+  cargo nextest run --release --locked --no-fail-fast --test-threads 1 --no-capture \
+    -p cartouche-formats --test meter
+}
+
 # The probe lives outside the workspace (its own lockfile and features); held to the same checks.
 probe_checks() {
   local m=probe/Cargo.toml t=.cache/probe-target log=.cache/probe-clippy.log
@@ -131,6 +138,7 @@ step "lint canary" tools/lint-canary
 step "dependencies (cargo-deny, whole graph)" tools/deny
 step "third-party notices" tools/third-party --check
 step "tests" tests
+step "work meters (release)" work_meters
 step "release build" release_build
 step "panic sites (reviewed inventory)" tools/panic-sites --check
 step "install (into a throwaway prefix, and out)" tools/test-install

@@ -174,3 +174,48 @@ fn svg_render_peak_stays_within_its_ceiling() {
     let per = peak_of("large.svg", svg);
     assert!(per <= 5, "{per} bytes a pixel");
 }
+
+#[test]
+fn a_short_file_claiming_a_large_image_is_refused_before_a_buffer_is_made() {
+    // BD-10: a few bytes claiming 8000 by 8000 pixels (64 MP, within the limits) are refused as
+    // truncated before any of its 192 MB or more is filled.
+    let side: u32 = 8000;
+    let mut bmp = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    bmp.extend_from_slice(&side.to_le_bytes());
+    bmp.extend_from_slice(&side.to_le_bytes());
+    bmp.extend_from_slice(&[1, 0, 24, 0]);
+    bmp.extend_from_slice(&[0; 24]);
+    bmp.extend_from_slice(&[9; 64]);
+    let tga = |image_type: u8| {
+        let mut v = vec![0, 0, image_type, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        v.extend_from_slice(&u16::try_from(side).unwrap().to_le_bytes());
+        v.extend_from_slice(&u16::try_from(side).unwrap().to_le_bytes());
+        v.extend_from_slice(&[24, 0]);
+        v.extend_from_slice(&[0xff, 1, 2, 3, 0xff, 1, 2, 3]);
+        v
+    };
+    let mut pnm = format!("P6\n{side} {side}\n255\n").into_bytes();
+    pnm.extend_from_slice(&[9; 64]);
+    let mut qoi = b"qoif".to_vec();
+    qoi.extend_from_slice(&side.to_be_bytes());
+    qoi.extend_from_slice(&side.to_be_bytes());
+    qoi.extend_from_slice(&[3, 0]);
+    qoi.extend_from_slice(&[0xfd; 64]);
+    for (name, data) in [
+        ("short.bmp", bmp),
+        ("short-raw.tga", tga(2)),
+        ("short-rle.tga", tga(10)),
+        ("short.pnm", pnm),
+        ("short.qoi", qoi),
+    ] {
+        let extension = name.rsplit_once('.').map(|(_, x)| x);
+        let format = cartouche_formats::sniff_named(&data, extension).unwrap();
+        let info = format.probe(&data, Limits::default()).unwrap();
+        reset_peak();
+        let before = peak_resident_bytes();
+        let result = format.decode(&data, &info, info.stored, Limits::default());
+        let used = peak_resident_bytes().saturating_sub(before);
+        assert_eq!(result.err(), Some(cartouche_format::FormatError::Truncated), "{name}");
+        assert!(used < SLACK, "{name}: {used} bytes before it was refused");
+    }
+}

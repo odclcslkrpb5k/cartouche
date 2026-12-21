@@ -67,7 +67,7 @@ fn their_limits(limits: Limits) -> paranoid_jpeg::Limits {
     paranoid_jpeg::Limits {
         max_side: limits.max_side,
         max_pixels: limits.max_pixels,
-        ..paranoid_jpeg::Limits::default()
+        max_work: limits.max_work,
     }
 }
 
@@ -169,10 +169,10 @@ mod tests {
 
     #[test]
     fn our_limits_reach_the_decoder_and_at_most_four_threads_are_used() {
-        let ours = Limits { max_side: 100, max_pixels: 5000, ..Limits::default() };
+        let ours = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 12_345 };
         let theirs = super::their_limits(ours);
         assert_eq!((theirs.max_side, theirs.max_pixels), (100, 5000));
-        assert_eq!(theirs.max_work, paranoid_jpeg::Limits::default().max_work);
+        assert_eq!(theirs.max_work, 12_345);
         #[expect(clippy::disallowed_methods, reason = "the test checks threads() against it")]
         let cores = std::thread::available_parallelism().unwrap().get();
         assert_eq!(super::threads().get(), cores.min(4));

@@ -244,6 +244,16 @@ plant_constant_unexplained() {
   sed -i 's/^#\[cfg(test)\]$/pub const PLANTED: u32 = 12_345;\n\n#[cfg(test)]/' crates/format-qoi/src/lib.rs
 }
 
+# QOI's pixels go unpaid: the meter's unit stops meaning time (BD-10).
+plant_qoi_pixels_unpaid() {
+  sed -i 's/^const PIXEL_WORK: u64 = 4;$/const PIXEL_WORK: u64 = 4 >> 3;/' crates/format-qoi/src/lib.rs
+}
+
+# BMP fills a buffer for every claimed pixel before finding the rows are not there.
+plant_bmp_buffer_before_rows() {
+  sed -i 's/        \&\& stride.checked_mul(height).is_none_or(|need| need > raster.len())/        \&\& stride.checked_mul(height).is_none()/' crates/format-bmp/src/lib.rs
+}
+
 # GIF: a frame cut short is shown, its missing pixels transparent.
 plant_gif_partial_shown() {
   sed -i 's/    if frame.complete() { Ok(frame) }/    if frame.complete() || frame.decoded > 0 { Ok(frame) }/' crates/format-gif/src/lib.rs
@@ -689,6 +699,8 @@ plants=(
   "decoder_reads_env|clippy|use of a disallowed method .std::env::var."
   "decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml"
   "constant_unexplained|structure|crates/format-qoi/src/lib.rs:[0-9]+: pub const PLANTED"
+  "qoi_pixels_unpaid|work meters (release)|qoi .*ns/unit"
+  "bmp_buffer_before_rows|tests|short.bmp: [0-9]+ bytes before it was refused"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"

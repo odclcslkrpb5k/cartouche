@@ -20,13 +20,17 @@
 )]
 
 use cartouche_format::{
-    ByteReader, Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    ByteReader, Channels, Format, FormatError, ImageInfo, Limits, Magic, Meter, Orientation,
+    Raster, Size, reserved, units, zeroed,
 };
 
 #[derive(Debug)]
 pub struct Bmp;
 
 const BAD: FormatError = FormatError::Corrupt("not a valid BMP");
+// Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
+const PIXEL_WORK: u64 = 8;
+const BYTE_WORK: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Compression {
@@ -155,7 +159,7 @@ fn rle(stream: &[u8], size: Size, four: bool) -> Result<Vec<u8>, FormatError> {
         usize::try_from(size.width()).map_err(|_e| BAD)?,
         usize::try_from(size.height()).map_err(|_e| BAD)?,
     );
-    let mut out = vec![0u8; width.checked_mul(height).ok_or(BAD)?];
+    let mut out = zeroed(width.checked_mul(height).ok_or(BAD)?, size)?;
     let (mut x, mut y) = (0usize, 0usize);
     let mut r = ByteReader::new(stream);
     let mut put = |x: &mut usize, y: usize, index: u8| {
@@ -206,6 +210,24 @@ fn rle(stream: &[u8], size: Size, four: bool) -> Result<Vec<u8>, FormatError> {
     Ok(out)
 }
 
+/// Bytes per stored row, each padded to four. Uncompressed rows must all be in `raster` before a
+/// buffer is made for them; run-length data has no such bound, since an end-of-bitmap code may
+/// leave the rest of a large image blank.
+fn stride(dib: &Dib, raster: &[u8], width: usize, height: usize) -> Result<usize, FormatError> {
+    let stride = usize::from(dib.bits)
+        .checked_mul(width)
+        .ok_or(BAD)?
+        .div_ceil(32)
+        .checked_mul(4)
+        .ok_or(BAD)?;
+    if matches!(dib.compression, Compression::Rgb | Compression::BitFields)
+        && stride.checked_mul(height).is_none_or(|need| need > raster.len())
+    {
+        return Err(FormatError::Truncated);
+    }
+    Ok(stride)
+}
+
 /// The pixels of `dib`, whose raster is `raster`, top-down, as RGB or RGBA. `alpha32`: whether
 /// a 32-bit pixel without bit fields has alpha (icons) or padding (files).
 fn pixels(dib: &Dib, raster: &[u8], alpha32: bool) -> Result<(Channels, Vec<u8>), FormatError> {
@@ -217,20 +239,17 @@ fn pixels(dib: &Dib, raster: &[u8], alpha32: bool) -> Result<(Channels, Vec<u8>)
         dib.masks[3] != 0 || (dib.bits == 32 && dib.compression == Compression::Rgb && alpha32);
     let channels = if has_alpha { Channels::Rgba } else { Channels::Rgb };
     let per_pixel = channels.count();
-    let mut out =
-        vec![0u8; width.checked_mul(height).and_then(|p| p.checked_mul(per_pixel)).ok_or(BAD)?];
     let colour = |index: u8| dib.palette.get(usize::from(index)).copied().unwrap_or([0, 0, 0]);
+    let stride = stride(dib, raster, width, height)?;
     let indices = match dib.compression {
         Compression::Rle8 => Some(rle(raster, dib.size, false)?),
         Compression::Rle4 => Some(rle(raster, dib.size, true)?),
         Compression::Rgb | Compression::BitFields => None,
     };
-    let stride = usize::from(dib.bits)
-        .checked_mul(width)
-        .ok_or(BAD)?
-        .div_ceil(32)
-        .checked_mul(4)
-        .ok_or(BAD)?;
+    let mut out = zeroed(
+        width.checked_mul(height).and_then(|p| p.checked_mul(per_pixel)).ok_or(BAD)?,
+        dib.size,
+    )?;
     for y in 0..height {
         // Rows are stored bottom-up unless the height was negative.
         let stored_row = if dib.top_down { y } else { height.saturating_sub(1).saturating_sub(y) };
@@ -313,9 +332,12 @@ fn pixels(dib: &Dib, raster: &[u8], alpha32: bool) -> Result<(Channels, Vec<u8>)
 ///
 /// # Errors
 /// [`FormatError`] for a malformed or truncated DIB.
-pub fn decode_dib(dib: &[u8], limits: Limits) -> Result<Raster, FormatError> {
+pub fn decode_dib(dib: &[u8], limits: Limits, meter: &mut Meter) -> Result<Raster, FormatError> {
     let d = parse_dib(dib, true)?;
     limits.check(d.size)?;
+    // Two passes over the pixels: the colours, then the AND mask.
+    charge(meter, d.size, dib.len())?;
+    charge(meter, d.size, 0)?;
     let raster = dib.get(d.end..).ok_or(FormatError::Truncated)?;
     let (channels, mut px) = pixels(&d, raster, true)?;
     let (w, h) = (
@@ -332,7 +354,7 @@ pub fn decode_dib(dib: &[u8], limits: Limits) -> Result<Raster, FormatError> {
     }
     // The AND mask: 1 is transparent. A missing mask leaves the icon opaque.
     let mask = raster.get(mask_at..).unwrap_or_default();
-    let mut out = Vec::with_capacity(w.saturating_mul(h).saturating_mul(4));
+    let mut out = reserved(w.saturating_mul(h).saturating_mul(4), d.size)?;
     let n = channels.count();
     for y in 0..h {
         let stored_row = if d.top_down { y } else { h.saturating_sub(1).saturating_sub(y) };
@@ -353,6 +375,29 @@ pub fn decode_dib(dib: &[u8], limits: Limits) -> Result<Raster, FormatError> {
     }
     px.clear();
     Raster::new(d.size, Channels::Rgba, out)
+}
+
+/// Pays for decoding `size` from `bytes` of data, before any of it is done.
+fn charge(meter: &mut Meter, size: Size, bytes: usize) -> Result<(), FormatError> {
+    let pixels = usize::try_from(size.pixels()).unwrap_or(usize::MAX);
+    meter.charge(units(pixels, PIXEL_WORK).saturating_add(units(bytes, BYTE_WORK)))
+}
+
+/// Decodes a BMP file, its work charged to `meter` before it is done.
+///
+/// # Errors
+/// [`FormatError`] for a malformed, truncated or too costly file.
+pub fn decode_metered(
+    data: &[u8],
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Raster, FormatError> {
+    let (dib, offset) = file_dib(data)?;
+    limits.check(dib.size)?;
+    charge(meter, dib.size, data.len())?;
+    let raster = data.get(offset..).ok_or(FormatError::Truncated)?;
+    let (channels, px) = pixels(&dib, raster, false)?;
+    Raster::new(dib.size, channels, px)
 }
 
 /// The DIB in a BMP file and where its pixels start.
@@ -392,14 +437,11 @@ impl Format for Bmp {
         _hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError> {
-        let (dib, offset) = file_dib(data)?;
-        limits.check(dib.size)?;
-        if dib.size != info.stored {
+        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        if raster.size != info.stored {
             return Err(FormatError::Corrupt("the BMP header changed between probe and decode"));
         }
-        let raster = data.get(offset..).ok_or(FormatError::Truncated)?;
-        let (channels, px) = pixels(&dib, raster, false)?;
-        Raster::new(dib.size, channels, px)
+        Ok(raster)
     }
 }
 
@@ -412,7 +454,7 @@ impl Format for Bmp {
 )]
 mod tests {
     use super::{Bmp, decode_dib};
-    use cartouche_format::{Channels, Format, FormatError, Limits};
+    use cartouche_format::{Channels, Format, FormatError, Limits, Meter};
 
     /// A BMP file: a 40-byte info header for `w`×`h` at `bits`, `compression`, then `palette`
     /// (BGRA entries) and `raster`.
@@ -563,7 +605,7 @@ mod tests {
         dib.extend_from_slice(&[0; 24]);
         dib.extend_from_slice(&[1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
         dib.extend_from_slice(&[0b0100_0000, 0, 0, 0]);
-        let r = decode_dib(&dib, Limits::default()).unwrap();
+        let r = decode_dib(&dib, Limits::default(), &mut Meter::new(Limits::default())).unwrap();
         assert_eq!(r.pixels, [3, 2, 1, 255, 6, 5, 4, 0, 9, 8, 7, 255]);
     }
 
@@ -579,7 +621,7 @@ mod tests {
         dib.extend_from_slice(&[0; 24]);
         dib.extend_from_slice(&[10, 20, 30, 0]); // the colour row
         dib.extend_from_slice(&[0x80, 0, 0, 0]); // the mask row: transparent
-        let r = decode_dib(&dib, Limits::default()).unwrap();
+        let r = decode_dib(&dib, Limits::default(), &mut Meter::new(Limits::default())).unwrap();
         assert_eq!((r.channels, r.pixels), (Channels::Rgba, vec![30, 20, 10, 0]));
     }
 

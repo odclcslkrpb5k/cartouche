@@ -8,7 +8,9 @@
     reason = "test helpers fail loudly; clippy's test allowances reach only #[test] functions"
 )]
 
-use cartouche_format::{Channels, Format, FormatError, Limits, Orientation, Raster, Size};
+use cartouche_format::{
+    Channels, Format, FormatError, Limits, Meter, Orientation, Raster, Size, TOO_MUCH_WORK,
+};
 use cartouche_formats::{ALL, sniff};
 use std::path::{Path, PathBuf};
 
@@ -226,6 +228,48 @@ fn truncated_files_never_panic() {
 }
 
 #[test]
+fn our_decoders_charge_all_their_work_before_they_succeed() {
+    // BD-10: a decode that succeeded had paid for it, so one unit less is refused, through the
+    // Format interface too. The decoders Cartouche wrote; the paranoid-codecs ones test their own.
+    type Decode = fn(&[u8], Limits, &mut Meter) -> Result<Raster, FormatError>;
+    fn ico(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Raster, FormatError> {
+        cartouche_format_ico::decode_metered(data, None, limits, meter)
+    }
+    let ours: [(&str, Decode); 5] = [
+        ("bmp", cartouche_format_bmp::decode_metered),
+        ("tga", cartouche_format_tga::decode_metered),
+        ("pnm", cartouche_format_pnm::decode_metered),
+        ("qoi", cartouche_format_qoi::decode_metered),
+        ("ico", ico),
+    ];
+    for (name, decode) in ours {
+        let format = *ALL.iter().find(|f| f.name() == name).unwrap();
+        let (dir, expects) = fixtures(format);
+        for e in expects {
+            let data = std::fs::read(dir.join(&e.name)).unwrap();
+            let mut meter = Meter::new(Limits::default());
+            let raster = decode(&data, Limits::default(), &mut meter).unwrap();
+            let spent = meter.spent();
+            assert!(spent > 0, "{} charged nothing", e.name);
+            let short = Limits { max_work: spent - 1, ..Limits::default() };
+            assert_eq!(
+                decode(&data, short, &mut Meter::new(short)).err(),
+                Some(TOO_MUCH_WORK),
+                "{}: unit short",
+                e.name
+            );
+            let info = format.probe(&data, Limits::default()).unwrap();
+            assert_eq!(
+                format.decode(&data, &info, raster.size, short).err(),
+                Some(TOO_MUCH_WORK),
+                "{} through Format",
+                e.name
+            );
+        }
+    }
+}
+
+#[test]
 fn rasters_are_rgb_or_rgba_of_the_stated_size() {
     for format in ALL {
         let (dir, expects) = fixtures(*format);
@@ -241,7 +285,7 @@ fn rasters_are_rgb_or_rgba_of_the_stated_size() {
 
 #[test]
 fn oversized_dimensions_are_refused_at_probe() {
-    let tiny = Limits { max_side: 32, max_pixels: 1000, max_bytes: 1 << 20 };
+    let tiny = Limits { max_side: 32, max_pixels: 1000, max_bytes: 1 << 20, max_work: 1 << 34 };
     for format in ALL {
         let (dir, expects) = fixtures(*format);
         let data = std::fs::read(dir.join(&expects[0].name)).unwrap();
@@ -312,7 +356,7 @@ proptest::proptest! {
             let i = at.index(data.len());
             data[i] = byte;
         }
-        let small = Limits { max_side: 1024, max_pixels: 1 << 20, max_bytes: 1 << 20 };
+        let small = Limits { max_side: 1024, max_pixels: 1 << 20, max_bytes: 1 << 20, max_work: 1 << 34 };
         if let Some(format) = sniff(&data)
             && let Ok(info) = format.probe(&data, small)
         {

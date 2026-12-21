@@ -9,7 +9,7 @@ use cartouche_format::{Limits, Size};
 use libfuzzer_sys::fuzz_target;
 
 /// Tight enough that the fuzzer explores logic, not allocation (the default allows 200 MP).
-const LIMITS: Limits = Limits { max_side: 4096, max_pixels: 4_000_000, max_bytes: 1 << 20 };
+const LIMITS: Limits = Limits { max_side: 4096, max_pixels: 4_000_000, max_bytes: 1 << 20, max_work: 1 << 30 };
 
 fuzz_target!(|data: &[u8]| {
     // By content; failing that, as a TGA (the one format known only by extension), so the

@@ -60,13 +60,17 @@ pub struct Limits {
     pub max_pixels: u64,
     /// The largest file read at all (docs/plan.md §5): checked against its size before reading.
     pub max_bytes: u64,
+    /// The most work one decode may do, in [`crate::Meter`] units (about a nanosecond each),
+    /// charged before it is done (BD-10).
+    pub max_work: u64,
 }
 
 impl Default for Limits {
-    /// 65 535 per side (JPEG's own limit), 200 MP (an RGBA raster of 800 MB at worst), and files
-    /// of up to 512 MiB.
+    /// 65 535 per side (JPEG's own limit), 200 MP (an RGBA raster of 800 MB at worst), files of
+    /// up to 512 MiB, and 2^34 units of work (about 17 seconds, inside the helper's deadline; the
+    /// paranoid-codecs decoders' own default).
     fn default() -> Self {
-        Self { max_side: 65_535, max_pixels: 200_000_000, max_bytes: 512 << 20 }
+        Self { max_side: 65_535, max_pixels: 200_000_000, max_bytes: 512 << 20, max_work: 1 << 34 }
     }
 }
 
@@ -218,7 +222,7 @@ mod tests {
 
     #[test]
     fn limits_accept_exactly_their_caps_and_refuse_one_more() {
-        let l = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0 };
+        let l = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 0 };
         let s = |w, h| Size::new(w, h).unwrap();
         assert_eq!(l.check(s(100, 50)), Ok(()), "side and pixels exactly at the caps");
         assert_eq!(l.check(s(50, 100)), Ok(()));

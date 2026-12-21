@@ -156,7 +156,7 @@ pub(crate) enum Loaded {
 
 /// The largest underlay image Cartouche tiles (it is decoded whole, at its own size).
 const UNDERLAY_LIMITS: Limits =
-    Limits { max_side: 4096, max_pixels: 16_000_000, max_bytes: 64 << 20 };
+    Limits { max_side: 4096, max_pixels: 16_000_000, max_bytes: 64 << 20, max_work: 1 << 34 };
 
 /// A kind, never the path the system quoted (DP-3).
 pub(crate) fn io_reason(e: &std::io::Error) -> String {
