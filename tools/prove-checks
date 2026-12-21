@@ -681,7 +681,7 @@ plants=(
   "script_unwrapped|structure|tools/wait-for: the body does not start with \\{ \\(SH-14\\)"
   "gif_partial_shown|tests|cut short"
   "new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already"
-  "decoder_reads_env|clippy|use of a disallowed method `std::env::var`"
+  "decoder_reads_env|clippy|use of a disallowed method .std::env::var."
   "decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
