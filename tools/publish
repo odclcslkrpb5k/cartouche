@@ -9,6 +9,7 @@
 # binary says it is HEAD's build, HEAD is on origin/main, and no release of it exists. The
 # release holds the binary, the desktop file template, the icon, LICENSE, THIRD-PARTY-NOTICES.md
 # and SHA256SUMS of them all.
+{
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=odclcslkrpb5k/cartouche
@@ -41,3 +42,5 @@ Install or update: \`curl -fsSL https://raw.githubusercontent.com/$repo/main/ins
   "$dist/cartouche" "$dist/cartouche.desktop.in" "$dist/cartouche.svg" "$dist/LICENSE" \
   "$dist/THIRD-PARTY-NOTICES.md" "$dist/SHA256SUMS"
 printf 'publish: released %s\n' "$hash"
+exit
+}

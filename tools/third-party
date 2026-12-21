@@ -11,6 +11,7 @@
 # them. A crate comes from crates.io or from a git repository deny.toml allows; its files are
 # where cargo metadata says. A crate from git whose own folder has no licence file takes its
 # repository's, the nearest one above it in the checkout. Adapted from Jackstay's tools/third-party.
+{
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -120,3 +121,5 @@ if ((check)); then
 fi
 printf '%s\n' "$generated" >"$out"
 printf 'wrote %s (%s crates, %s KiB)\n' "$out" "$(grep -c . <<<"$crates" || true)" "$(( $(wc -c <"$out") / 1024 ))"
+exit
+}

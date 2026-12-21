@@ -2,6 +2,7 @@
 # CP-3 (docs/plan.md §7): runs crates/cp3's fixtures from the release build and asserts each exit
 # status. Tests cannot show the panic strategy or overflow checks: `cargo test --release` builds
 # tests to unwind whatever the profile says, and a member's [profile] is silently ignored.
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -26,3 +27,4 @@ expect 0 contained            # a decoder panic is caught at the worker boundary
 expect 101 overflow 200 100   # overflow panics in release (overflow-checks)
 expect 134 double-panic       # a panic while unwinding aborts: residual, recorded in plan §7
 exit "$fail"
+}

@@ -2,6 +2,7 @@
 # Fails if any test binary has fewer (non-ignored) tests than its committed floor, or a test binary has no
 # floor (docs/plan.md §8). Raise a floor when tests are added; lowering one is a decision to
 # record in the commit message. Runs inside the build container.
+{
 set -euo pipefail
 cd "$(dirname "$0")/.."
 floor=tools/test-floor.txt
@@ -37,3 +38,5 @@ while read -r binary _min; do
 done < <(grep -vE '^(#|[[:space:]]*$)' "$floor")
 if ((fail)); then exit 1; fi
 echo "test floor: ok ($(awk '{ n += $2 } END { print n }' <<<"$counts") tests)"
+exit
+}

@@ -3,6 +3,7 @@
 # Its fonts (Noto Serif Display Bold, Noto Sans) are not in the build container: copy them into
 # .cache/banner-fonts first (from a host with Noto installed), then:   ./dev tools/gen-banner
 # Upload the PNG in the repository's Settings, "Social preview" (GitHub has no API for it).
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -14,3 +15,5 @@ printf '<?xml version="1.0"?>\n<fontconfig><dir>%s</dir><include ignore_missing=
   "$fonts" "$fonts" >"$conf"
 FONTCONFIG_FILE=$conf rsvg-convert assets/banner.svg -o assets/banner.png
 printf 'gen-banner: assets/banner.png (%s bytes)\n' "$(stat -c %s assets/banner.png)"
+exit
+}

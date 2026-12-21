@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command in the pinned build container (TC-9), as the host user, with the tree at /work.
 #   ./dev cargo test -p cartouche-format
+{
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -41,3 +42,5 @@ exec docker run --rm --init "${tty[@]}" \
   -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
   -e CARTOUCHE_VERSION="${CARTOUCHE_VERSION:-}" \
   "$image" "$@"
+exit
+}

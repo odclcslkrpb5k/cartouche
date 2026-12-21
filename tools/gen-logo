@@ -8,6 +8,7 @@
 #   crates/app/assets/window-icon.argb             the window's _NET_WM_ICON, compiled in: for
 #                                                 16, 32, 48 and 64 pixels, width, height, then
 #                                                 ARGB pixels, each a little-endian u32
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -40,3 +41,5 @@ sys.stdout.buffer.write(struct.pack(f"<{len(out)}I", *out))
 '
 done >crates/app/assets/window-icon.argb
 printf 'gen-logo: icons under assets/icons, error-state rasters and the window icon under crates/app/assets\n'
+exit
+}

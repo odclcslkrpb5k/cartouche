@@ -610,8 +610,15 @@ app's own first frame as "correct", or that copies xfwm4's damage rule, proves n
 
 ## 7. Paranoid Rust rules
 
-The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/9810935e810391f24acb3d7edb6599f683bfd1ff/appendices/rust.md)
+The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/b663537fa1c0db0751bf241ec0ad9105863eef89/appendices/rust.md)
 applies in full.
+
+### The standard at b663537 (2026-12-20)
+
+SH-14, from this project's proposal: every shell script is one compound command, read whole
+before it runs. Met: all 23 under `tools/`, `.githooks/`, `check`, `dev` and `install.sh`,
+checked by tools/check-structure §8 (plant `script_unwrapped`). Claude's hooks under `.claude/`
+run for milliseconds and are left as they are.
 
 ### The standard at 9810935 (re-read 2026-12-20)
 

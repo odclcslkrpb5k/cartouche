@@ -2,6 +2,7 @@
 # Benchmark images for tools/bench (docs/plan.md §6): photo-like (plasma and noise), JPEGs 4:2:0
 # as cameras write them (M0's first fixtures were 4:4:4 by accident; this refuses that), written
 # to .cache/bench. Run in the build container: ./dev tools/gen-bench-fixtures
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -19,3 +20,5 @@ for f in "$out"/*.jpg; do
   [[ "$sf" == "2x2,1x1,1x1" ]] || { printf '%s is %s, not 4:2:0\n' "$f" "$sf" >&2; exit 1; }
 done
 ls -la "$out"
+exit
+}

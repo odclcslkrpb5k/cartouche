@@ -5,6 +5,7 @@
 # can never become true (it once waited for "no Docker container at all" on a machine that
 # always has some, for three hours) ends at its deadline. .claude/hooks/guard-wait refuses
 # polling loops that are not bounded like this.
+{
 set -euo pipefail
 if (($# < 2)) || ! [[ "$1" =~ ^[0-9]+$ ]] || (($1 == 0)); then
   echo "usage: tools/wait-for SECONDS COMMAND..." >&2
@@ -19,3 +20,5 @@ until "$@"; do
   fi
   sleep 5
 done
+exit
+}

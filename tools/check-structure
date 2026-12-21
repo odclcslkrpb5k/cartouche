@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Structural rules no compiler checks (docs/plan.md §3, §7, §8). Runs inside the build container.
 # Each rule names what it enforces; tools/prove-checks plants a breach of each.
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -151,7 +152,21 @@ twice=$(jq -r '[.packages[] | select(.source // "" | startswith("git+"))] | grou
   | map(select(length > 1) | "\(.[0].name): \(map(.source) | join(", "))") | .[]' <<<"$meta")
 [[ -z "$twice" ]] || bad "a git crate at more than one commit: $twice"
 compare reviewed-unsafe "${has_unsafe[@]}"
+
+# 8. Every shell script is read whole before it runs: its body one compound command, `{` first and
+#    `exit` then `}` last (SH-14; 2026-12-20: an edit made during a plant run broke it, as bash
+#    reads a script as it goes). Claude's own hooks under .claude/ run for milliseconds, and are
+#    left as they are.
+for script in check dev install.sh .githooks/* tools/*; do
+  head -n1 -- "$script" | grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh' || continue
+  body=$(grep -vE '^[[:space:]]*(#|$)' "$script")
+  [[ "$(sed -n 1p <<<"$body")" == "{" ]] || bad "$script: the body does not start with { (SH-14)"
+  [[ "$(tail -n 2 <<<"$body" | head -n 1)" == exit* && "$(tail -n 1 <<<"$body")" == "}" ]] ||
+    bad "$script: the body does not end with exit then } (SH-14)"
+done
 compare reviewed-build "${runs_at_build[@]}"
 
 if ((fail)); then exit 1; fi
 printf 'structure: ok (%s shipped dependencies)\n' "$(grep -c . <<<"$shipped" || true)"
+exit
+}

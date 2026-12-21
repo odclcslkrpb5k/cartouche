@@ -6,6 +6,7 @@
 #   layer 1, the protocol oracle (X RECORD): the startup requests obey the rules;
 #   layer 2, the pixel probe: every visible capture equals the independent reference.
 #   tools/xtest [RUNS]      (pixel runs per scenario and path; default 3)
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -24,6 +25,7 @@ display=:93
 Xvfb "$display" -screen 0 1920x1080x24 -nolisten tcp +extension RECORD >"$out/xvfb.log" 2>&1 &
 xvfb=$!
 export DISPLAY=$display
+# shellcheck disable=SC2329 # called by the trap below
 cleanup() { kill "$xvfb" 2>/dev/null || true; }
 trap cleanup EXIT
 tools/wait-for 10 xdpyinfo >/dev/null 2>&1 || { printf 'xtest: Xvfb did not start\n'; exit 1; }
@@ -35,3 +37,5 @@ xset r off
 # The window manager needs Xfconf, which needs a session bus: a private one for this run.
 dbus-run-session -- tools/xtest-scenarios "$out" "$runs" "$app" "$probe"
 printf 'xtest: every scenario passed\n'
+exit
+}

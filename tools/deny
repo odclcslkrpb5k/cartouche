@@ -4,6 +4,7 @@
 # reports "licenses ok" for one under a licence deny.toml does not allow. So it runs on a mirror
 # of the manifests in which dev-dependencies are ordinary dependencies, and fails unless that
 # graph is cargo's whole build graph. Adapted from Jackstay's ./check.
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -27,3 +28,5 @@ if [[ "$seen" != "$expected" ]]; then
 fi
 printf 'cargo-deny graph covers all %s packages of the build graph\n' "$(wc -l <<<"$expected")"
 cargo deny --manifest-path "$mirror/Cargo.toml" --config deny.toml --locked check
+exit
+}

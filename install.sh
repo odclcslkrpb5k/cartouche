@@ -11,6 +11,7 @@
 #
 # Everything is inside main(), called on the last line: if the download of this script is
 # cut short, bash has nothing complete to run.
+{
 set -euo pipefail
 
 main() {
@@ -108,3 +109,5 @@ Or build from source: see https://github.com/$repo#building"
 }
 
 main "$@"
+exit
+}

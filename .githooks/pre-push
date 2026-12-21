@@ -6,6 +6,7 @@
 # reaches main and gets built is the tip.
 #
 # git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
+{
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
@@ -21,3 +22,4 @@ while read -r _local_ref local_sha _remote_ref _remote_sha; do
   fi
 done
 exit "$refused"
+}

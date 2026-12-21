@@ -27,6 +27,7 @@
 #
 # Results: .cache/mutants/<crate>/mutants.out/ per crate, and .cache/mutants/{missed,timeout}.txt
 # for all of them.
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -131,3 +132,4 @@ touch .cache/mutants/missed.txt .cache/mutants/timeout.txt
 printf "mutants: %d missed, %d timeouts (.cache/mutants/missed.txt, timeout.txt)\n" \
   "$(wc -l <.cache/mutants/missed.txt)" "$(wc -l <.cache/mutants/timeout.txt)"
 exit "$status"
+}

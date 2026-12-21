@@ -3,6 +3,7 @@
 # commands. Formatting first removes "the gate failed at format" as a recurring step: it was
 # hit twice in M1 by hand-written code. ./check still runs the read-only `--check`.
 #   ./dev tools/quick
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -16,3 +17,5 @@ cargo update --workspace --quiet
 (cd probe && cargo update --workspace --offline --quiet)
 cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --locked -- -D warnings
 cargo nextest run --locked --no-fail-fast
+exit
+}

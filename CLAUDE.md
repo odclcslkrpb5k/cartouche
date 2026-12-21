@@ -13,8 +13,8 @@ The plan is [`docs/plan.md`](docs/plan.md). Durable agent context goes in `docs/
 ## House standard
 
 [Paranoid TypeScript](https://github.com/odclcslkrpb5k/paranoid-typescript), core plus the
-[Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/9810935e810391f24acb3d7edb6599f683bfd1ff/appendices/rust.md).
-Last read at `9810935e810391f24acb3d7edb6599f683bfd1ff`. The standard is maintained elsewhere;
+[Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/b663537fa1c0db0751bf241ec0ad9105863eef89/appendices/rust.md).
+Last read at `b663537fa1c0db0751bf241ec0ad9105863eef89`. The standard is maintained elsewhere;
 send it proposals, never edit it.
 
 Every fix, control and action item names its rung on the Hierarchy of Defect Controls

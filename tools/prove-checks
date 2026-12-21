@@ -30,6 +30,9 @@ plant_unsafe_call() {
   printf '\n/// # Safety\n/// None.\npub unsafe fn raw() {}\npub fn planted() {\n    // SAFETY: none needed.\n    unsafe { raw() }\n}\n' \
     >> crates/pipeline/src/plan.rs
 }
+plant_script_unwrapped() {
+  sed -i '/^{$/d; /^}$/d' tools/wait-for
+}
 plant_unsafe_exception() {
   printf '\n#[expect(unsafe_code, reason = "planted")]\npub fn planted() {}\n' >> crates/app/src/args.rs
 }
@@ -655,6 +658,7 @@ plant_probe_rule_disabled() {
 # fails for another reason (no network, an unrelated advisory) is not counted as proof
 plants=(
   "unsafe_call|structure|unsafe outside the allowed files"
+  "script_unwrapped|structure|tools/wait-for: the body does not start with \\{ \\(SH-14\\)"
   "unsafe_exception|structure|expected [0-9]+ unsafe_code exception\\(s\\), found [0-9]+: crates/app/src/args.rs"
   "git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels"
   "no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block"

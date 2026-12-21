@@ -6,6 +6,7 @@
 #   tools/install [--prefix DIR] --uninstall   remove the three files it installed
 #
 # The binary is the gate's (.cache/target/release/cartouche, or CARTOUCHE_PREBUILT).
+{
 set -euo pipefail
 cd "$(dirname "$0")/.."
 prefix=$HOME/.local
@@ -34,3 +35,5 @@ cp "$bin" "$files/cartouche"
 cp data/cartouche.desktop.in "$files/"
 cp assets/icons/hicolor/scalable/apps/cartouche.svg "$files/"
 CARTOUCHE_FROM=$files CARTOUCHE_PREFIX=$prefix bash install.sh
+exit
+}

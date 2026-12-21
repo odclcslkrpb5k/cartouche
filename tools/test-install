@@ -3,6 +3,7 @@
 # (tools/install): the desktop file is valid, names the installed binary by its full path and
 # the icon, lists the registry's MIME types (checked by the conformance suite), and the binary
 # runs. Gate step, after the release build.
+{
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
@@ -36,3 +37,5 @@ for f in bin/cartouche share/applications/cartouche.desktop share/icons/hicolor/
   [[ ! -e "$prefix/$f" ]] || fail "uninstall left $f"
 done
 printf 'test-install: installed, checked and removed\n'
+exit
+}

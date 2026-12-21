@@ -4,6 +4,7 @@
 # 1. The canary markers in crates/lint-canary/src/lib.rs must name exactly the configured lints.
 # 2. Clippy on the canary crate must emit every marker's diagnostic code.
 # Runs inside the build container.
+{
 set -euo pipefail
 cd "$(dirname "$0")/.."
 src=crates/lint-canary/src/lib.rs
@@ -50,3 +51,5 @@ while read -r key _arrow code; do
 done <<<"$markers"
 if ((missing)); then exit 1; fi
 echo "lint canary: $(wc -l <<<"$markers") lints fire"
+exit
+}

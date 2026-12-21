@@ -3,6 +3,7 @@
 # A file of its own (not a quoted string inside tools/xtest): an apostrophe in a comment here is
 # just an apostrophe (M4: three times one closed the quoted script).
 #   tools/xtest-scenarios OUT RUNS APP PROBE
+{
 set -euo pipefail
 out=$1 runs=$2 app=$3 probe=$4
 # Set before any check: one placed above a later `fail=0` was silently forgotten (M7).
@@ -609,3 +610,4 @@ for path in "--compositor" ""; do
   fi
 done
 exit "$fail"
+}

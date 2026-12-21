@@ -3,6 +3,7 @@
 #   ./dev tools/fuzz SECONDS
 # New inputs go to .cache/fuzz-corpus; the committed corpus (fuzz/corpus/decode) is the read-only
 # seed, so a run never dirties the tree. Crashes land in .cache/fuzz-artifacts.
+{
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -24,3 +25,5 @@ cargo fetch --locked --quiet
 cargo "+${FUZZ_NIGHTLY:?}" fuzz run decode ../.cache/fuzz-corpus corpus/decode -- \
   -max_total_time="$seconds" -max_len=262144 -timeout=10 -rss_limit_mb=2048 \
   -artifact_prefix=../.cache/fuzz-artifacts/
+exit
+}
