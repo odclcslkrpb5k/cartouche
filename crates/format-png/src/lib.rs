@@ -36,6 +36,11 @@ fn their_limits(limits: Limits) -> paranoid_png::Limits {
     }
 }
 
+/// Our limits, with only what is left of `meter`'s allowance to spend.
+fn lent(limits: Limits, meter: &Meter) -> paranoid_png::Limits {
+    paranoid_png::Limits { max_work: meter.left(), ..their_limits(limits) }
+}
+
 fn error(e: paranoid_png::Error) -> FormatError {
     match e {
         paranoid_png::Error::Truncated => FormatError::Truncated,
@@ -100,9 +105,8 @@ pub fn decode_metered(
     limits: Limits,
     meter: &mut Meter,
 ) -> Result<Raster, FormatError> {
-    let lent = paranoid_png::Limits { max_work: meter.left(), ..their_limits(limits) };
     let mut spent = 0;
-    let decoded = paranoid_png::decode_metered(data, lent, &mut spent);
+    let decoded = paranoid_png::decode_metered(data, lent(limits, meter), &mut spent);
     meter.charge(spent)?;
     ours(whole(decoded.map_err(error)?)?)
 }
@@ -208,8 +212,6 @@ struct ApngAnimation {
     canvas: Size,
     /// The frames of this pass; its work allowance covers the pass.
     frames: paranoid_png::Frames<Arc<[u8]>>,
-    /// The first frame of the pass is still to come ("previous" on it is "background").
-    first: bool,
     /// The canvas, RGBA, transparent black at the start of each pass (APNG).
     image: Vec<u8>,
     /// The canvas before a frame that will be undone (dispose "previous").
@@ -238,7 +240,6 @@ impl ApngAnimation {
             limits,
             canvas,
             frames,
-            first: true,
             image: vec![0; len],
             saved: None,
             after: None,
@@ -292,14 +293,9 @@ impl Animation for ApngAnimation {
             width: to(size.width()),
             height: to(size.height()),
         };
-        // "Previous" on the first frame is "background" (APNG).
-        let dispose = match frame.dispose {
-            paranoid_png::Dispose::Previous if self.first => paranoid_png::Dispose::Background,
-            d @ (paranoid_png::Dispose::Previous
-            | paranoid_png::Dispose::Background
-            | paranoid_png::Dispose::None) => d,
-        };
-        self.first = false;
+        // APNG reads "previous" on the first frame as "background". Here the two are the same:
+        // the canvas before the first frame is transparent black, which is what either leaves.
+        let dispose = frame.dispose;
         if dispose == paranoid_png::Dispose::Previous {
             self.saved = Some(self.image.clone());
         }
@@ -325,7 +321,6 @@ impl Animation for ApngAnimation {
     fn restart(&mut self) -> Result<(), FormatError> {
         self.frames = paranoid_png::Frames::new(Arc::clone(&self.data), their_limits(self.limits))
             .map_err(error)?;
-        self.first = true;
         self.image.fill(0);
         self.saved = None;
         self.after = None;
@@ -420,5 +415,27 @@ mod tests {
         let mut meter = Meter::new(short);
         meter.charge(7).unwrap();
         assert_eq!(super::decode_metered(RGB8, short, &mut meter), Err(TOO_MUCH_WORK));
+    }
+
+    #[test]
+    fn a_meters_allowance_is_lent_and_the_rest_of_our_limits_kept() {
+        let limits = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 50 };
+        let mut meter = Meter::new(limits);
+        meter.charge(20).unwrap();
+        let lent = super::lent(limits, &meter);
+        assert_eq!((lent.max_side, lent.max_pixels, lent.max_work), (100, 5000, 30));
+    }
+
+    #[test]
+    fn every_sample_layout_becomes_rgba_for_a_frame() {
+        let size = paranoid_png::Size::new(1, 1).unwrap();
+        let frame = |count, alpha, samples: &[u8]| {
+            let channels = paranoid_png::Channels::new(count, alpha).unwrap();
+            super::rgba(paranoid_png::Raster::new(size, channels, samples.to_vec()).unwrap())
+        };
+        assert_eq!(frame(1, false, &[7]), Ok(vec![7, 7, 7, 255]));
+        assert_eq!(frame(2, true, &[7, 9]), Ok(vec![7, 7, 7, 9]));
+        assert_eq!(frame(3, false, &[1, 2, 3]), Ok(vec![1, 2, 3, 255]));
+        assert_eq!(frame(4, true, &[1, 2, 3, 4]), Ok(vec![1, 2, 3, 4]));
     }
 }
