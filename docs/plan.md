@@ -236,8 +236,23 @@ after first frame: startup-notification "remove"; advertise _NET_WM_SYNC_REQUEST
   `PresentIdleNotify`, and the `Frame` type owns the buffer state, so writing into a segment the
   server or compositor is still reading can't happen (Engineer). An abandoned decode (§7) owns
   its buffer for life.
-- **After the first frame,** later presents use `PresentPixmap` with a target MSC: animation is
-  scheduled on absolute deadlines, and the compositor never samples a half-written pixmap.
+- **After the first frame,** later presents are one `CopyArea` of a finished pixmap, animation
+  on absolute deadlines. `PresentPixmap` with a target MSC, planned here first, was assessed on
+  2026-12-21 and not adopted:
+  - *Tearing:* none to remove on the target host. The server runs a `CopyArea` whole, and the
+    window stays composited, fullscreen included.
+  - *Judder:* almost none to remove. What a target MSC takes away is the spread in when presents
+    land, not the rounding of a delay to 60 Hz, which it shares. Measured lateness (M6, below) spreads
+    over 0.4 ms at 50 fps and 1.2 ms at 300 ms frames. Resampled in a model of a 60.05 Hz
+    display, at delays from 16 to 100 ms, that shows at most 0.14% of frames (the 50 fps
+    lateness) or 1.3% (the slower) one refresh longer or shorter than ideal timing would. The
+    model leaves out the compositor's own timing, which was not measured.
+  - *Dragging:* motion events are already reduced to the latest before each render.
+  - *Cost:* a second present path with its own idle events and buffer lifetimes. Copying at a
+    vblank may also reach xfwm4 a refresh late; expected, not measured.
+
+  Reopen it if judder is seen on screen, or for a host with no compositor, where a `CopyArea`
+  can tear.
 - **Gravity.** `bit_gravity = Center` while resizing. During a resize the background is the
   background colour (§4.9), so newly exposed areas are that colour, never garbage.
 - **Resize.** Basic `_NET_WM_SYNC_REQUEST` (counter, 64-bit value from the ClientMessage, set
@@ -1056,8 +1071,8 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   3/17` (or `paused 3` before the count is known) and is never updated per frame. Prefetched
   neighbours start on frame 0. xtest plays the four-frame GIF in the floor: every capture must
   be one of its frames, whole, and three must show. **Not yet:** stepping back replays from
-  frame 0 (no checkpoints); presents are `CopyArea` at the deadline, not `PresentPixmap`
-  with a target MSC.
+  frame 0 (no checkpoints). Presents are `CopyArea` at the deadline, not `PresentPixmap`
+  with a target MSC (assessed and not adopted, §4.2).
   **Frame cache (2026-12-14).** During the first pass each frame shown is kept on the server
   (`Display::keep`: a pixmap copied from the presented one); once the pass is counted and every
   frame is held, the animation plays from them (`present_kept`, one `CopyArea`) and the helper
