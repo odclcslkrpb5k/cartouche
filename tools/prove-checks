@@ -251,7 +251,7 @@ plant_qoi_pixels_unpaid() {
 
 # BMP fills a buffer for every claimed pixel before finding the rows are not there.
 plant_bmp_buffer_before_rows() {
-  sed -i 's/        \&\& stride.checked_mul(height).is_none_or(|need| need > raster.len())/        \&\& stride.checked_mul(height).is_none()/' crates/format-bmp/src/lib.rs
+  sed -i 's/is_none_or(|need| need > raster.len())/is_none_or(|need| need > raster.len().saturating_mul(1 << 30))/' crates/format-bmp/src/lib.rs
 }
 
 # GIF: a frame cut short is shown, its missing pixels transparent.

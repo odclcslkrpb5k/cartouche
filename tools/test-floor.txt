@@ -19,6 +19,7 @@ cartouche-formats 4
 cartouche-formats::conformance 12
 cartouche-formats::corpus 1
 cartouche-formats::peak 12
+cartouche-formats::meter 5
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
 cartouche-pipeline 37
