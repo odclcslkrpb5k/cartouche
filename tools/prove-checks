@@ -209,7 +209,7 @@ plant_bmp_rows_never_flipped() {
 
 # 16-bit PNM samples read as bytes.
 plant_pnm_16bit_as_bytes() {
-  sed -i 's/^    } else if h.maxval < 256 {$/    } else if h.maxval <= 65_535 {/' crates/format-pnm/src/lib.rs
+  sed -i 's/^    if maxval < 256 { 1 } else { 2 }$/    if maxval <= 65_535 { 1 } else { 2 }/' crates/format-pnm/src/lib.rs
 }
 
 # ICO ignores the size hint and decodes the largest entry.
