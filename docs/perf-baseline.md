@@ -381,3 +381,21 @@ or deep asleep. It also explains why runs with Firefox open (busier cores) were 
 
 Targets are reports, not gates (docs/plan.md §1, §6). In fast mode the floor and PNG meet
 theirs; the decode-bound cases meet theirs in either mode.
+
+## paranoid-codecs on the desktop (2026-12-20), n=15
+
+`probe screen`, the released build `799a6a8` (jpeg-decoder, gif) against `f0924dc`
+(paranoid-jpeg, paranoid-gif), 8 configurations interleaved, 120 runs in 2 min 14 s. Firefox
+closed, load average 0.6 at the start. **Zero flicker captures and zero title-bar lead in all
+120 runs.** Visible, in ms:
+
+| Case | Old median / p90 | New median / p90 | Slow-mode medians, old → new (runs) |
+|---|---|---|---|
+| 12 MP baseline JPEG | 188.3 / 203.3 | 183.1 / 207.4 | 190.4 (13) → 188.2 (12) |
+| 24 MP baseline JPEG | 212.8 / 231.2 | 219.4 / 243.3 | 215.2 (14) → 226.0 (12) |
+| 24 MP progressive JPEG | 466.4 / 492.2 | 436.4 / 493.6 | 465.2 (14) → 451.5 (12) |
+| 4K screenshot GIF | 175.8 / 180.8 | 174.9 / 184.6 | 175.8 (13) → 175.1 (14) |
+
+Slow mode is a timeline `main` of 2.5 ms or more (see "M2 re-measure"); most runs were in it.
+On screen the safer decoders cost nothing a person could notice: +11 ms at 24 MP baseline, the
+size where the decode benchmark found +16 to +23 ms, and faster on progressive files.

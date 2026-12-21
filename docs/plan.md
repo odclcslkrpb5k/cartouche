@@ -1240,7 +1240,8 @@ Added 2026-12-12 (requirements for later milestones):
   paranoid-codecs pinned at `cb6067c` (JPEG's code unchanged since `2936b40`). Measured against
   `gif` 0.14.2 as Cartouche called it, medians of interleaved runs, first frame: +1 ms (4K
   screenshot, 800×600 animation), +26 ms (18%) on a 12 MP photo GIF; a 60-frame animation 13%
-  slower in all (about 0.7 ms a frame). Identical pixels on every image. A frame cut short is
+  slower in all (about 0.7 ms a frame). The owner accepted the 12 MP cost: "at some point we
+  need to stop chasing milliseconds and move on". Identical pixels on every image. A frame cut short is
   refused rather than shown part transparent. PNG waits: at `cb6067c` it is within 20 ms on 1080p
   and 4K screenshots but 2-2.5× slower on 12 MP photos (+190 ms).
 Open: none.
