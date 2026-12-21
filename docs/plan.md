@@ -655,11 +655,19 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     system fonts.
   - CD-9's check (met 2026-12-20): tools/check-structure §10 refuses a literal constant with no
     comment above it or its group (plant `constant_unexplained`).
+  - BD-10 for every decoder but PNG (2026-12-20). JPEG and GIF meter in paranoid-codecs, under
+    our `Limits::max_work` (2^34 units, about 17 s). BMP, TGA, PNM, QOI and ICO charge a
+    `Meter` before working; where a format bounds the pixels a byte can give (QOI 62, TGA runs
+    64, raw rows), a file whose data cannot hold its pixels is refused before a buffer is made,
+    and buffers come from `try_reserve`. Held by `crates/formats/tests/meter.rs` (every class
+    of input within 16x per unit, under 4 ns; a gate step in release), a conformance test (every
+    fixture refused one unit short), a peak test (a short file claiming 64 MP allocates nothing),
+    and a fuzz target per decoder (`tools/fuzz`). Deviation: buffers are sized by the image,
+    within the limits, not by the target, since these formats have no reduced decode; the
+    pipeline resamples after.
 - Not yet met, each an Engineer control:
-  - **BD-10 (metered work, PROPOSED).** JPEG and GIF work is metered. The other decoders are
-    bounded only by the helper's deadline and address-space cap, and most size their buffers by
-    the file's claim, not by the target. Due as PNG moves to paranoid-codecs and the others are
-    tightened here (BMP, TGA, PNM, QOI, ICO; §11).
+  - **BD-10 for PNG (PROPOSED).** PNG is decoded by the png crate, unmetered, until it moves
+    to paranoid-codecs (§11). Bounded by the helper's deadline and address-space cap.
 
 ### Lints (Galley's set, plus what this project needs)
 

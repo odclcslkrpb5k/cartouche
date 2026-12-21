@@ -188,6 +188,11 @@ name = "cartouche-fuzz"
 version = "0.0.0"
 dependencies = [
  "cartouche-format",
+ "cartouche-format-bmp",
+ "cartouche-format-ico",
+ "cartouche-format-pnm",
+ "cartouche-format-qoi",
+ "cartouche-format-tga",
  "cartouche-formats",
  "libfuzzer-sys",
 ]

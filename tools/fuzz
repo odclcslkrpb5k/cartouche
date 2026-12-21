@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Fuzzes every registered format (docs/plan.md §9, TS-16) for SECONDS, in the build container:
-#   ./dev tools/fuzz SECONDS
-# New inputs go to .cache/fuzz-corpus; the committed corpus (fuzz/corpus/decode) is the read-only
-# seed, so a run never dirties the tree. Crashes land in .cache/fuzz-artifacts.
+# Fuzzes Cartouche's decoders (docs/plan.md §9, TS-16) for SECONDS a target, in the build
+# container:
+#   ./dev tools/fuzz SECONDS [TARGET...]
+# Targets: decode (every registered format through the registry), and bmp, ico, pnm, qoi and tga
+# (the decoders Cartouche wrote, alone, their work metered). All of them unless some are named.
+# New inputs go to .cache/fuzz-corpus/TARGET; the committed corpus (fuzz/corpus/decode, every
+# format's fixtures) seeds every target read-only, so a run never dirties the tree. Crashes land
+# in .cache/fuzz-artifacts.
 {
 set -euo pipefail
 IFS=$'\n\t'
@@ -11,19 +15,32 @@ seconds=${1:-}
 # libFuzzer reads -max_total_time=0 as "no limit" (Rust appendix): refuse it, and anything else
 # that is not a positive number of seconds.
 if ! [[ "$seconds" =~ ^[1-9][0-9]*$ ]]; then
-  printf 'usage: tools/fuzz SECONDS (a positive number)\n' >&2
+  printf 'usage: tools/fuzz SECONDS [TARGET...] (SECONDS a positive number)\n' >&2
   exit 2
 fi
-mkdir -p .cache/fuzz-corpus .cache/fuzz-artifacts
+shift
+all=(decode bmp ico pnm qoi tga)
+targets=("$@")
+((${#targets[@]} > 0)) || targets=("${all[@]}")
+for t in "${targets[@]}"; do
+  known=0
+  for a in "${all[@]}"; do [[ "$t" == "$a" ]] && known=1; done
+  ((known)) || { printf 'tools/fuzz: no target %s\n' "$t" >&2; exit 2; }
+done
+mkdir -p .cache/fuzz-artifacts
 export CARGO_TARGET_DIR="$PWD/.cache/fuzz-target"
 cd fuzz
 # cargo fuzz resolves the lockfile again unless the dependencies are already fetched (Rust
 # appendix): fetch them from the lockfile first.
 cargo fetch --locked --quiet
-# -max_len above the largest file the target's limits allow it to explore usefully (256 KiB);
-# -timeout catches a decoder that hangs on an input; -rss_limit_mb an allocation bomb.
-cargo "+${FUZZ_NIGHTLY:?}" fuzz run decode ../.cache/fuzz-corpus corpus/decode -- \
-  -max_total_time="$seconds" -max_len=262144 -timeout=10 -rss_limit_mb=2048 \
-  -artifact_prefix=../.cache/fuzz-artifacts/
+for t in "${targets[@]}"; do
+  mkdir -p "../.cache/fuzz-corpus/$t"
+  printf '== fuzz %s, %s s\n' "$t" "$seconds"
+  # -max_len above the largest file the target's limits allow it to explore usefully (256
+  # KiB); -timeout catches a decoder that hangs on an input; -rss_limit_mb an allocation bomb.
+  cargo "+${FUZZ_NIGHTLY:?}" fuzz run "$t" "../.cache/fuzz-corpus/$t" corpus/decode -- \
+    -max_total_time="$seconds" -max_len=262144 -timeout=10 -rss_limit_mb=2048 \
+    -artifact_prefix="../.cache/fuzz-artifacts/$t-"
+done
 exit
 }
