@@ -17,19 +17,53 @@ use std::time::Instant;
 
 type Decode = fn(&[u8], Limits, &mut Meter) -> Result<Raster, cartouche_format::FormatError>;
 
-/// The best of five decodes, in nanoseconds per unit charged, and the units.
+/// What [`reference`] takes on the machine the units were measured on (the owner's i7-8650U) when
+/// nothing slows it: the least of many runs, 2026-12-21.
+const REFERENCE_NS: f64 = 1_620_000.0;
+
+/// A fixed piece of work like a decoder's: a mebibyte computed a byte at a time into new memory.
+/// Its time says how slow the machine is just now.
+fn reference() -> f64 {
+    let start = Instant::now();
+    let mut x = 1u32;
+    let mut out = Vec::with_capacity(1 << 20);
+    for _ in 0..1 << 20 {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        out.push(x as u8);
+    }
+    std::hint::black_box(out);
+    start.elapsed().as_nanos() as f64
+}
+
+/// The best of at least five decodes, in nanoseconds per unit charged, and the units. Each is timed
+/// between two runs of the reference and divided by how much slower than usual those were: a busy
+/// or throttled machine twice failed the gate on code that had not changed (2026-12-21). While
+/// the answer is above the ceiling it is measured again, up to 25 times: load only ever adds time,
+/// so the least is the nearest to the truth, and code that is slow stays slow.
 fn per_unit(decode: Decode, data: &[u8]) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
-    for _ in 0..5 {
+    for sample in 0..25 {
+        if sample >= 5 && best / units as f64 <= CEILING {
+            break;
+        }
         let mut meter = Meter::new(Limits::default());
+        let before = reference();
         let start = Instant::now();
         let raster = decode(data, Limits::default(), &mut meter).unwrap();
-        best = best.min(start.elapsed().as_nanos() as f64);
+        let took = start.elapsed().as_nanos() as f64;
         std::hint::black_box(raster);
+        // The lesser of the two, so that a hiccup during one of them excuses nothing.
+        let slowness = (before.min(reference()) / REFERENCE_NS).max(1.0);
+        best = best.min(took / slowness);
         units = meter.spent();
     }
     (best / units as f64, units)
 }
+
+/// The most a unit may cost, in nanoseconds: it is meant to be about one.
+const CEILING: f64 = 4.0;
 
 /// Times every class; fails if one is more than 16 times another per unit, or above 4 ns.
 fn hold(format: &str, decode: Decode, classes: &[(&str, Vec<u8>)]) {
@@ -42,7 +76,7 @@ fn hold(format: &str, decode: Decode, classes: &[(&str, Vec<u8>)]) {
     let cheapest = rates.iter().map(|r| r.0).fold(f64::MAX, f64::min);
     for (ns, name) in rates {
         assert!(ns <= cheapest * 16.0, "{format} {name}: {ns:.3} ns/unit, cheapest {cheapest:.3}");
-        assert!(ns <= 4.0, "{format} {name}: {ns:.3} ns/unit");
+        assert!(ns <= CEILING, "{format} {name}: {ns:.3} ns/unit");
     }
 }
 
