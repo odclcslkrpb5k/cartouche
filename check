@@ -125,6 +125,14 @@ committable_tree() {
 }
 tree=$(committable_tree || true)
 
+# cargo never removes what an older build left, so the debug builds only grow: 14 GB in nine days,
+# on a disk every project shares (2026-12-21). Past 8 GiB they go, and this run builds them afresh.
+debug=$CARGO_TARGET_DIR/debug
+if [[ -d "$debug" ]] && (($(du -sk -- "$debug" | cut -f1) > 8 * 1024 * 1024)); then
+  printf 'check: removing old debug builds (over 8 GiB)\n'
+  rm -rf -- "$debug"
+fi
+
 step "structure" tools/check-structure
 step "hidden characters" hidden_characters
 step "workspace lints" rust-checks workspace-lints
