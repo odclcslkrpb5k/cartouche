@@ -92,7 +92,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PNG and APNG | `paranoid-png` (from 2026-12-21; §11) | No `unsafe`, samples equal to libpng's, work metered. It replaced `png`, which stays for encoding only (copy) |
 | GIF | `paranoid-gif` (from 2026-12-20; §11) | No `unsafe`, indices equal to giflib's, work metered. It replaced `gif` |
 | WebP | `image-webp` | |
-| TIFF | `tiff` (`deflate`, `lzw`) | M3: uncompressed, PackBits, LZW, Deflate; strips and tiles; 8 and 16 bits; the full-resolution page. Refused by name: JPEG compression (it would add zune-jpeg, a second JPEG decoder), palette (tiff 0.11 refuses it), YCbCr, Lab, floating point. `half` is pinned to 2.4.1 to keep zerocopy out |
+| TIFF | `paranoid-tiff` (from 2026-12-22; §11) | No `unsafe`, samples equal to libtiff's, work metered. Uncompressed, PackBits, LZW, Deflate, fax (Group 3, Group 4, modified Huffman) and JPEG; strips and tiles; grey and palettes of 1 to 16 bits, RGB, CMYK, YCbCr; the full-resolution page. Refused by name: old-style JPEG, Lab, signed and floating-point samples. It replaced `tiff` |
 | BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
 | SVG and SVGZ | `resvg` / `usvg` (`text`, `system-fonts`, `memmap-fonts`) | rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). Embedded raster images are not drawn (they would bring second copies of every decoder) |
 | Colour | `moxcms` | at the target size only (§4.3) |
@@ -926,7 +926,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   renderers (most decode exactly; lossy WebP matches libwebp bit for bit; SVG against librsvg
   within measured anti-aliasing tolerances), fuzz seeds and fuzzing (a real JPEG bug found and
   fixed), a peak-memory ceiling, and plants. SVG text is drawn (owner, 2026-12-13).
-  **Palette TIFF (2026-12-16):** tiff 0.11 refuses it, so the adapter hands the crate a copy
+  **Palette TIFF (2026-12-16; paranoid-tiff does it all since 2026-12-22):** tiff 0.11 refuses it, so the adapter hands the crate a copy
   whose pages say grey (the `PhotometricInterpretation` entry rewritten in place, classic and
   BigTIFF, either byte order), reads the indices as grey samples (1, 2, 4, 8 or 16 bits) and
   looks them up in `ColorMap` as libtiff does (the high byte, or the entry itself when every
@@ -1327,7 +1327,7 @@ Added 2026-12-12 (requirements for later milestones):
   still presented once, whole and at the right size. Data corrupted in the middle is shown too
   since paranoid-codecs `6422739`, but a JPEG whose changed bytes happen to be valid codes
   decodes as whole, so the title does not always say so. **Not yet:** BMP, TGA, PNM, QOI, ICO's
-  own bitmaps, TIFF and WebP still refuse a file cut short.
+  own bitmaps and WebP still refuse a file cut short (TIFF joined on 2026-12-22, strip by strip).
 
 - **paranoid-codecs at `6422739` (2026-12-21):** fixes wrong pixels in three kinds of file
   (a JPEG quantisation table redefined after a component's first scan, JFIF with an Adobe
@@ -1340,6 +1340,13 @@ Added 2026-12-12 (requirements for later milestones):
   (BMP, TGA, PNM, QOI, ICO) first, then those it takes from other crates; Cartouche switches to
   each once it is measured and gated here. This replaces "BMP, TGA, PNM, QOI and ICO stay in
   Cartouche" (2026-12-20). TIFF is on the list; fax TIFFs are wanted, at low priority.
+
+- **paranoid-tiff adopted (2026-12-22):** the first of those moves, at `a8d3312`, which every
+  paranoid crate here moves to. Every fixture is exact, with fax, JPEG in TIFF and a damaged
+  strip added. Four crates go: `tiff`, `half`, `crunchy` and `weezl`. `805ff41` was refused on speed
+  (the owner's 16.8 MP photo 235 to 670 ms slower); `a8d3312` is faster than `tiff` on every
+  compressed photo and at most 9 ms slower on an uncompressed one. GIF gains as much from the same LZW: the 12 MP
+  photo 253 to 145 ms (docs/perf-baseline.md).
 Open: none.
 
 ## 12. Known risks

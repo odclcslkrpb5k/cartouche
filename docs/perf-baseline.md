@@ -438,3 +438,22 @@ Interleaved, four threads for JPEG, identical pixels on every file. **The machin
 
 The one likely cost is full-size progressive JPEG, a few per cent (paranoid-codecs measured 4-6%
 at `c7d4914` on its own machine). Not settled here: that takes an idle run.
+
+## paranoid-codecs `a8d3312`: TIFF against `tiff` 0.11.3, GIF against `6422739` (2026-12-22)
+
+In process, interleaved, n=9, median ms, identical pixels. **The machine was in use** (load about
+3). Instructions a decode, which load does not change, in millions.
+
+| File | Time, old → new | Instructions, old → new |
+|---|---|---|
+| Real 16.8 MP photo, uncompressed TIFF | 38.7 → 47.6 | 98 → 107 |
+| the same, LZW | 506.2 → 319.0 | 2532 → 2178 |
+| the same, Deflate | 411.9 → 289.8 | 1589 → 1299 |
+| the same, grey, LZW | 220.5 → 152.0 | 1336 → 1210 |
+| the same, RGBA, Deflate | 488.2 → 331.9 | 1985 → 1678 |
+| 4K screenshot, uncompressed TIFF | 3.2 → 4.1 | 35 → 40 |
+| the same, LZW | 66.3 → 48.4 | 328 → 258 |
+| the same, Deflate | 32.9 → 28.7 | 172 → 193 |
+| 12 MP photo GIF | 252.6 → 144.8 | 1554 → 831 |
+| 800×600 animation GIF, all 60 frames | 520.3 → 280.5 | |
+| 4K screenshot GIF | 38.5 → 19.7 | |

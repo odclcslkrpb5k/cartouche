@@ -249,9 +249,9 @@ plant_webp_riff_only() {
     crates/format-webp/src/lib.rs
 }
 
-# TIFF: the first page decoded even when it is a reduced-resolution copy.
-plant_tiff_reduced_page_shown() {
-  sed -i 's/^        if kind \& 1 == 0 || !d.more_images() {$/        if kind \& 1 == 0 || d.more_images() {/' crates/format-tiff/src/lib.rs
+# A damaged TIFF shown with a strip missing, and nothing saying so.
+plant_tiff_partial_unmarked() {
+  sed -i 's/^        if image.complete { Ok(raster) } else { raster.cut_short() }$/        if raster.size.pixels() > 0 { Ok(raster) } else { raster.cut_short() }/' crates/format-tiff/src/lib.rs
 }
 
 # SVG claimed when any element is first (an HTML page holding an <svg> would be drawn).
@@ -567,15 +567,9 @@ plant_copy_first_frame_only() {
   sed -i 's/^        (Some(n), Some(anim)) => anim.frame(n).map_err(|e| e.to_string())?.3.raster.clone(),$/        (Some(_n), Some(anim)) => anim.frame(0).map_err(|e| e.to_string())?.3.raster.clone(),/' crates/app/src/decode.rs
 }
 
-# Palette TIFF: indices below 8 bits read from the low bits first (FillOrder 1 is high first).
-plant_palette_low_bits_first() {
-  sed -i -e 's/^                1 => (&\[7, 6, 5, 4, 3, 2, 1, 0\], 1),$/                1 => (\&[0, 1, 2, 3, 4, 5, 6, 7], 1),/' \
-    -e 's/^                _ => (&\[4, 0\], 15),$/                _ => (\&[0, 4], 15),/' crates/format-tiff/src/lib.rs
-}
-
-# Palette TIFF: every 16-bit palette entry taken as an old 8-bit one (its low byte).
-plant_palette_low_byte() {
-  sed -i 's/^    let eight_bit = map.iter().all(|&v| v < 256);$/    let eight_bit = map.iter().all(|\&v| v < 65535);/' crates/format-tiff/src/lib.rs
+# CMYK TIFF: black ink ignored.
+plant_tiff_black_ignored() {
+  sed -i 's/^                        let v = u32::from(!ink).saturating_mul(u32::from(!k)) \/ 255;$/                        let v = u32::from(!ink).max(u32::from(k) \/ 256);/' crates/format-tiff/src/lib.rs
 }
 
 # Opening off the main thread: the worker starts the image's helper itself, which the kernel

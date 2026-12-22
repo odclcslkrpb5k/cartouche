@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-tiff"
-description = "TIFF for Cartouche, through the `tiff` crate (docs/plan.md §5)."
+description = "TIFF for Cartouche, through paranoid-tiff (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,7 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
-cartouche-metadata.workspace = true
-tiff.workspace = true
-half.workspace = true
+paranoid-tiff.workspace = true
 
 [lints]
 workspace = true

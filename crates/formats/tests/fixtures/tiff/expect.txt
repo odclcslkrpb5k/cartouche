@@ -15,3 +15,9 @@ reduced-page-first.tif 1 64 48 0 0
 full-page-first.tif 1 64 48 0 0
 grey-alpha.tif 1 64 48 0 0
 cmyk.tif 1 64 48 0 0
+fax-g3.tif 1 61 48 0 0
+fax-g4.tif 1 61 48 0 0
+fax-huffman.tif 1 61 48 0 0
+strips-deflate.tif 1 64 48 0 0
+jpeg.tif 1 64 48 0 0
+jpeg-grey.tif 1 64 48 0 0

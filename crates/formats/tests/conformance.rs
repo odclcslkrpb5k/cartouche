@@ -437,6 +437,26 @@ fn bytes_corrupted_in_the_middle_leave_a_picture() {
 }
 
 #[test]
+fn a_damaged_tiff_strip_costs_only_itself() {
+    // Each strip is coded alone: a wrong byte in the last of three leaves the others whole.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiff");
+    let whole = std::fs::read(dir.join("strips-deflate.tif")).unwrap();
+    let decode = |data: &[u8]| {
+        let format = sniff(data).unwrap();
+        let info = format.probe(data, Limits::default()).unwrap();
+        format.decode(data, &info, info.stored, Limits::default()).unwrap()
+    };
+    // A strip is a zlib stream: Pillow's start 78 9c. The last one's middle.
+    let last = whole.windows(2).rposition(|w| w == [0x78, 0x9c]).unwrap();
+    let mut data = whole.clone();
+    data[last + 12] ^= 0xff;
+    let (all, part) = (decode(&whole), decode(&data));
+    assert!(all.complete && !part.complete);
+    let two_strips = 64 * 32 * 3;
+    assert_eq!(part.pixels[..two_strips], all.pixels[..two_strips]);
+}
+
+#[test]
 fn an_animation_cut_short_plays_its_whole_frames_and_a_first_frame_in_part() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gif");
     let whole = std::fs::read(dir.join("animated.gif")).unwrap();

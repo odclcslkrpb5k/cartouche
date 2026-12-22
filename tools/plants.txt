@@ -60,7 +60,7 @@ pnm_16bit_as_bytes|tests|grey_and_colour_scale_to_eight_bits
 ico_ignores_hint|tests|the_smallest_entry_covering_the_hint_wins
 gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas
 webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff
-tiff_reduced_page_shown|tests|reduced-page-first.tif
+tiff_partial_unmarked|tests|a_damaged_tiff_strip_costs_only_itself
 jpeg_partial_unmarked|tests|cut short
 svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype
 svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused
@@ -122,8 +122,7 @@ step_shows_next_kept|display (Xvfb flicker gate)|xtest: FAILED: animation step
 tile_ignores_maximized|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone
 opening_never_shown|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown
 copy_first_frame_only|tests|a_copy_of_an_animation_is_the_frame_showing
-palette_low_bits_first|tests|palette(4|1)-be.tif: 
-palette_low_byte|tests|palette8(-lzw)?.tif: 
+tiff_black_ignored|tests|every_sample_layout_becomes_rgb_or_rgba
 opening_helper_on_worker|display (Xvfb flicker gate)|xtest: FAILED: t after (a paste|Home): title .*can't open: the decoder crashed
 paste_keeps_tiling|display (Xvfb flicker gate)|xtest: FAILED: a paste while tiled: title .*tiled
 window_places_itself|display (Xvfb flicker gate)|xtest: FAILED: the window's size hints ask for a position

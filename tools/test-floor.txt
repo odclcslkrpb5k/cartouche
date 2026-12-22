@@ -12,11 +12,11 @@ cartouche-format-pnm 6
 cartouche-format-qoi 3
 cartouche-format-svg 6
 cartouche-format-tga 7
-cartouche-format-tiff 5
+cartouche-format-tiff 3
 cartouche-format-webp 1
 cartouche-format::orientation_props 1
 cartouche-formats 4
-cartouche-formats::conformance 16
+cartouche-formats::conformance 17
 cartouche-formats::corpus 1
 cartouche-formats::meter 5
 cartouche-formats::peak 13

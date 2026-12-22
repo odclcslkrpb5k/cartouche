@@ -12,21 +12,19 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `x11rb` | `=0.14.0`, no default features, `shm` | the X protocol in pure Rust, with no Xlib and no `dlopen` (plan §2); only `crates/display` uses it |
 | `rustix` | `=1.1.6` (`std`, `fs`, `mm`, `event`, `time`) | the memfd, `mmap` and `poll` behind the shared frame and the extents wait (`crates/display`); the monotonic clock for the measurement timeline (`crates/app`) |
 | `png` | `=0.18.1`, no default features | PNG encoding only: the image "copy" puts on the clipboard (`crates/app`); `#![forbid(unsafe_code)]`. Decoding moved to paranoid-png (2026-12-21) |
-| `paranoid-jpeg` | git, `odclcslkrpb5k/paranoid-codecs` at `6422739`, `threads` | JPEG with DCT-scaled decoding (`crates/format-jpeg`), on up to four scoped threads. Our owner's own decoder, shared with Mainsheet (plan §11, 2026-12-20): no dependencies, no `unsafe`, output equal to libjpeg-turbo's, work metered and allocation fallible. Replaced `jpeg-decoder` 0.3.2, whose SIMD paths were `unsafe`; within 1-23 ms of it when opening, faster on progressive files |
+| `paranoid-jpeg` | git, `odclcslkrpb5k/paranoid-codecs` at `a8d3312`, `threads` | JPEG with DCT-scaled decoding (`crates/format-jpeg`), on up to four scoped threads. Our owner's own decoder, shared with Mainsheet (plan §11, 2026-12-20): no dependencies, no `unsafe`, output equal to libjpeg-turbo's, work metered and allocation fallible. Replaced `jpeg-decoder` 0.3.2, whose SIMD paths were `unsafe`; within 1-23 ms of it when opening, faster on progressive files |
 | `fast_image_resize` | `=6.2.0`, `std` only | Lanczos3 resampling with premultiplied alpha (`crates/pipeline`) |
 | `moxcms` | `=0.9.3`, default features | ICC profile to sRGB at the target size (`crates/pipeline`) |
-| `paranoid-gif` | git, `odclcslkrpb5k/paranoid-codecs` at `6422739` (the same commit as paranoid-jpeg) | GIF decoding (`crates/format-gif`). Our owner's own decoder (plan §11, 2026-12-20): no `unsafe`, indices equal to giflib 5.2.2's, work metered and allocation fallible, a frame cut short reported rather than hidden. Replaced `gif` 0.14.2: within 1-3 ms of it opening ordinary GIFs, 26 ms (18%) slower on a 12 MP one |
-| `paranoid-png` | git, `odclcslkrpb5k/paranoid-codecs` at `6422739` (the same commit) | PNG and APNG decoding (`crates/format-png`), and ICO's PNG entries. Our owner's own decoder (plan §11, 2026-12-21): no `unsafe`, samples equal to libpng 1.6.57's, work metered (lent the caller's allowance), allocation fallible, damaged data reported rather than hidden. Replaced `png` 0.18.1 for decoding: on the owner's real 16.8 MP photo 9-12 ms slower (5-14%), within 3 ms on screenshots, 8 ms on a 1080p photo; up to 75 ms (28%) on a synthetic 24 MP noise image |
+| `paranoid-gif` | git, `odclcslkrpb5k/paranoid-codecs` at `a8d3312` (the same commit as paranoid-jpeg) | GIF decoding (`crates/format-gif`). Our owner's own decoder (plan §11, 2026-12-20): no `unsafe`, indices equal to giflib 5.2.2's, work metered and allocation fallible, a frame cut short reported rather than hidden. Replaced `gif` 0.14.2: within 1-3 ms of it opening ordinary GIFs, 26 ms (18%) slower on a 12 MP one |
+| `paranoid-png` | git, `odclcslkrpb5k/paranoid-codecs` at `a8d3312` (the same commit) | PNG and APNG decoding (`crates/format-png`), and ICO's PNG entries. Our owner's own decoder (plan §11, 2026-12-21): no `unsafe`, samples equal to libpng 1.6.57's, work metered (lent the caller's allowance), allocation fallible, damaged data reported rather than hidden. Replaced `png` 0.18.1 for decoding: on the owner's real 16.8 MP photo 9-12 ms slower (5-14%), within 3 ms on screenshots, 8 ms on a 1080p photo; up to 75 ms (28%) on a synthetic 24 MP noise image |
 | `image-webp` | `=0.2.5`, no default features | WebP decoding, lossy, lossless and animated (`crates/format-webp`); `#![forbid(unsafe_code)]`; image-rs project. Measured: lossy output identical to libwebp 1.5's |
-| `tiff` | `=0.11.3`, `deflate` and `lzw` only | TIFF decoding (`crates/format-tiff`); image-rs project. JPEG compression (it would add zune-jpeg, a second JPEG decoder), fax, WebP and zstd are off |
-| `half` | `=2.4.1`, `std` | a dependency of `tiff`, pinned by us: from 2.5 it pulls in `zerocopy` and its proc macro, which tiff does not need |
+| `paranoid-tiff` | git, `odclcslkrpb5k/paranoid-codecs` at `a8d3312` (the same commit) | TIFF decoding (`crates/format-tiff`), fax and JPEG in TIFF included. Our owner's own decoder (plan §11, 2026-12-22): no `unsafe`, samples equal to libtiff 4.7.0's, work metered, a damaged strip costing only itself. Replaced `tiff` 0.11.3, which had `unsafe`: 0.6 to 0.9 times its time on compressed files, 9 ms slower on an uncompressed 16.8 MP photo |
 | `resvg` | `=0.51.0`, `text`, `system-fonts`, `memmap-fonts` | SVG: `usvg` parses, `tiny-skia` rasterises, harfrust shapes text with system fonts found by fontdb (`crates/format-svg`). Text added by the owner's decision, 2026-12-13 (about 25 crates). Off: raster images (zune-jpeg and second copies of our decoders), svgz (we inflate with a cap) |
 | `flate2` | `=1.1.11`, `rust_backend` | already shipped through png; used directly to inflate SVGZ with a size cap (usvg's own inflate has none) |
 
-They pull in `paranoid-pixels` (the paranoid crates' raster type), `paranoid-lzw` (paranoid-gif's LZW) and `paranoid-inflate` (paranoid-png's), same repository and commit; `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
+They pull in `paranoid-pixels` (the paranoid crates' raster type), `paranoid-lzw` (GIF's and TIFF's LZW), `paranoid-inflate` (PNG's and TIFF's) and `paranoid-ccitt` (TIFF's fax), same repository and commit; `x11rb-protocol`, `gethostname`, `bitflags`, `linux-raw-sys`; `fdeflate`, `flate2`,
 `miniz_oxide`, `crc32fast`, `adler2`, `simd-adler32` (the png crate's deflate, and flate2's); `usvg`, `roxmltree`, `svgtypes`, `kurbo`, `polycool`, `simplecss`, `data-url`,
-`imagesize`, `filtra` (resvg's tree, parsing, geometry and filters); `weezl` (TIFF's LZW,
-`forbid(unsafe_code)`); `byteorder-lite` and `quick-error` (image-webp's); `thiserror` and
+`imagesize`, `filtra` (resvg's tree, parsing, geometry and filters); `byteorder-lite` and `quick-error` (image-webp's); `thiserror` and
 `document-features` (fast_image_resize's errors and docs); `pxfm` and `num-traits` (moxcms's
 maths).
 
@@ -79,13 +77,16 @@ Reviewed 2026-12-12 (M1b):
   parsed profile and a buffer of known size.
 - `pxfm`: moxcms's maths functions; `unsafe` is runtime-dispatched FMA intrinsics (its
   `forbid(unsafe_code)` is commented out upstream).
-- `paranoid-jpeg`: no `unsafe` at `cb6067c`, nor at `6422739` (rechecked 2026-12-21); the one match is its crate comment saying so. Its
+- `paranoid-jpeg`: no `unsafe` at `cb6067c`, nor at `a8d3312` (rechecked 2026-12-22); the one match is its crate comment saying so. Its
   workspace denies `unsafe_code` and its gate refuses any exception, but lints do not travel with
   a dependency, so a new pin is checked again here (reviewed 2026-12-20).
-- `paranoid-gif`: no `unsafe` at `cb6067c`, nor at `6422739`; the one match is its crate comment
+- `paranoid-gif`: no `unsafe` at `cb6067c`, nor at `a8d3312`; the one match is its crate comment
   saying so (reviewed 2026-12-20), as for paranoid-jpeg. Its LZW, `paranoid-lzw`, has no match.
-- `paranoid-png`: no `unsafe` at `6422739`; the one match is its crate comment saying so
+- `paranoid-png`: no `unsafe` at `a8d3312`; the one match is its crate comment saying so
   (reviewed 2026-12-21). Its inflate, `paranoid-inflate`, and `paranoid-pixels` have no match.
+- `paranoid-tiff`: no `unsafe` at `a8d3312`; the one match is its crate comment saying so
+  (reviewed 2026-12-22). `paranoid-lzw`, rewritten there, has no match.
+- `paranoid-ccitt`: the same; TIFF's fax.
 - `crc32fast`: `#![deny(unsafe_code)]`, with exceptions for its SIMD (PCLMULQDQ) CRC. PNG's
   chunk CRCs.
 - `simd-adler32`: SIMD Adler-32 for zlib streams.
@@ -100,12 +101,6 @@ Reviewed 2026-12-12 (M1b):
 - `thiserror-impl`: compile-time only (thiserror's derive).
 - `byteorder-lite`: `#![forbid(unsafe_code)]`; the matches are in its documentation (reviewed
   2026-12-13, M3).
-- `tiff`: `bytecast.rs` views slices of plain numbers (`u16`, `f32`, ...) as bytes and back,
-  sound for types where every bit pattern is valid; the other match is in its encoder, which is
-  not used. Reviewed 2026-12-13 (M3).
-- `half`: casts between `[f16]` and `[u16]` (`repr(transparent)`), and F16C intrinsics behind
-  runtime detection. Reached only for 16-bit float TIFFs, which Cartouche refuses before
-  converting. Reviewed 2026-12-13 (M3).
 - `tiny-skia`: SIMD pipelines through its `wide` module (f32x4/x8/x16 and integer vectors)
   and pixel reinterpretation in `pixmap.rs` and `color.rs`, in 11 files. The rasteriser for
   every SVG; the inputs are a parsed tree and a pixmap whose size we check. Reviewed 2026-12-13

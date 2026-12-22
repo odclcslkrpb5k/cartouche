@@ -419,8 +419,7 @@ def tiff_fixtures():
     for name, size in [("thin-1792x1.jpg", (1792, 1)), ("tall-1x1792.jpg", (1, 1792))]:
         with open(os.path.join(edge, name), "wb") as f:
             f.write(encode(pattern(*size), "JPEG", quality=90))
-    # Palette (2026-12-16; tiff 0.11 refuses it, the adapter reads it as grey and looks the
-    # indices up): 8-bit from Pillow, raw and LZW; 4- and 1-bit from ImageMagick, big-endian, an
+    # Palette (2026-12-16): 8-bit from Pillow, raw and LZW; 4- and 1-bit from ImageMagick, big-endian, an
     # odd width so rows end inside a byte. The reference is Pillow's own reading.
     pal = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=200)
     w.add("palette8.tif", encode(pal, "TIFF"), pal.convert("RGB"))
@@ -439,6 +438,18 @@ def tiff_fixtures():
     # CMYK with no black: every naive conversion agrees there (255 - ink).
     cmy = Image.merge("CMYK", [*[ch.point(lambda v: 255 - v) for ch in rgb.split()], Image.new("L", rgb.size, 0)])
     w.add("cmyk.tif", encode(cmy, "TIFF"), rgb)
+    # What paranoid-tiff reads and the tiff crate did not (2026-12-22): fax, as libtiff writes and
+    # reads it, and JPEG in TIFF, against libtiff's own decode. A width that ends inside a byte.
+    fax = pattern(61, 48).convert("L").point(lambda v: 255 if v > 90 else 0).convert("1")
+    for name, compression in [("fax-g3.tif", "group3"), ("fax-g4.tif", "group4"), ("fax-huffman.tif", "tiff_ccitt")]:
+        data = encode(fax, "TIFF", compression=compression)
+        w.add(name, data, decoded(data, "RGB"))
+    # Three strips of 16 rows, for the damage test: each is coded alone.
+    w.add("strips-deflate.tif", encode(rgb, "TIFF", compression="tiff_adobe_deflate", tiffinfo={278: 16}), rgb)
+    data = encode(rgb, "TIFF", compression="jpeg", quality=92)
+    w.add("jpeg.tif", data, decoded(data, "RGB"))
+    data = encode(grey, "TIFF", compression="jpeg", quality=92)
+    w.add("jpeg-grey.tif", data, decoded(data, "RGB"))
     w.finish()
 
 
