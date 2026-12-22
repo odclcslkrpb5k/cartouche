@@ -27,7 +27,7 @@ fi
 grep -qxF "Icon=cartouche" "$installed" || fail "the desktop file does not name the icon"
 cmp -s assets/icons/hicolor/scalable/apps/cartouche.svg "$prefix/share/icons/hicolor/scalable/apps/cartouche.svg" ||
   fail "the icon was not installed"
-"$prefix/bin/cartouche" --version | grep -q '^cartouche ' || fail "the installed binary does not run"
+grep -q '^cartouche ' <<<"$("$prefix/bin/cartouche" --version)" || fail "the installed binary does not run"
 grep -q 'xdg-mime default cartouche.desktop image/' "$prefix/said" || fail "no default-viewer suggestion"
 [[ ! -e "$prefix/home/.config/mimeapps.list" && ! -e "$prefix/share/applications/mimeapps.list" ]] ||
   fail "the install changed the default applications (it may only suggest)"

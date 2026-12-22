@@ -157,13 +157,23 @@ compare reviewed-unsafe "${has_unsafe[@]}"
 #    reads a script as it goes). Claude's own hooks under .claude/ run for milliseconds, and are
 #    left as they are.
 for script in check dev install.sh .githooks/* tools/*; do
-  head -n1 -- "$script" | grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh' || continue
+  grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh' <<<"$(sed -n 1p -- "$script")" || continue
   body=$(grep -vE '^[[:space:]]*(#|$)' "$script")
   [[ "$(sed -n 1p <<<"$body")" == "{" ]] || bad "$script: the body does not start with { (SH-14)"
-  [[ "$(tail -n 2 <<<"$body" | head -n 1)" == exit* && "$(tail -n 1 <<<"$body")" == "}" ]] ||
+  [[ "$(tail -n 2 <<<"$body" | sed -n 1p)" == exit* && "$(tail -n 1 <<<"$body")" == "}" ]] ||
     bad "$script: the body does not end with exit then } (SH-14)"
 done
 compare reviewed-build "${runs_at_build[@]}"
+
+# 8b. No script pipes into something that stops reading early: `head`, or `grep -q`. The writer is
+#     then killed by SIGPIPE if it had more to say, and under pipefail and set -e that ends the
+#     script, at random and in silence (SH-11; 2026-12-22: the display gate, 1 run in 300 when quiet
+#     and 7 when loaded). `sed -n 1p` reads to the end, and `grep -q PATTERN <<<"$text"` has no
+#     writer. A `bash -c` of its own has no pipefail, and is left alone; so are the planted bugs.
+early=$(grep -nE '\|[[:space:]]*(head|grep[[:space:]]+(-[A-Za-z]+[[:space:]]+)*-[A-Za-z]*q)([[:space:]]|$)' \
+  check dev install.sh .githooks/* tools/* |
+  grep -vE '^tools/plants\.sh:|bash -c|:[0-9]+:[[:space:]]*#' || true)
+[[ -z "$early" ]] || bad "a pipe into a reader that stops early (SH-11): $early"
 
 # 9. A decoder reaches nothing outside its bytes (CD-6): every crate that reads outside data,
 #    except the pipeline (it times its phases), takes its clippy.toml from

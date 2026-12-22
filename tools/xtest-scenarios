@@ -8,6 +8,9 @@ set -euo pipefail
 out=$1 runs=$2 app=$3 probe=$4
 # Set before any check: one placed above a later `fail=0` was silently forgotten (M7).
 fail=0
+# A command that fails outside a test ends the script (set -e); say which, or the gate stops with
+# no word of why (2026-12-22).
+trap 'printf "xtest: stopped at line %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
 xfwm4 --compositor=off >"$out/xfwm4.log" 2>&1 &
 tools/wait-for 10 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window" ||
   { printf "xtest: xfwm4 did not start\n"; exit 1; }
@@ -29,10 +32,10 @@ done
 warm_id=$(xprop -root _NET_CLIENT_LIST | grep -o "0x[0-9a-f]*" | tail -1)
 tools/wait-for 10 bash -c "xprop -id $warm_id _NET_FRAME_EXTENTS | grep -q =" || true
 extents=$(xprop -id "$warm_id" _NET_FRAME_EXTENTS | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*")
-area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | head -1)
+area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | sed -n 1p)
 # The window carries its icon (M7: the title bar and Alt-Tab show _NET_WM_ICON, not the desktop
 # file's): 16x16 comes first, which xprop draws as a picture under "Icon (16 x 16):".
-icon=$(xprop -id "$warm_id" _NET_WM_ICON | head -1)
+icon=$(xprop -id "$warm_id" _NET_WM_ICON | sed -n 1p)
 if ! grep -q "Icon (16 x 16):" <<<"$icon"; then
   printf "xtest: FAILED: the window has no icon (xprop: %s)\n" "$icon"; fail=1
 fi
@@ -401,7 +404,7 @@ tools/wait-for 10 grep -q "^timeline" "$out/photo-plan.txt" || { printf "xtest: 
 # review: the reference size came only from the plan the viewer reported).
 wid=$(xprop -root _NET_CLIENT_LIST | grep -o "0x[0-9a-f]*" | tail -1)
 extents=$(xprop -id "$wid" _NET_FRAME_EXTENTS | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*")
-area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | head -1)
+area=$(xprop -root _NET_WORKAREA | grep -o "[0-9]*, [0-9]*, [0-9]*, [0-9]*" | sed -n 1p)
 kill "$planner"
 image=$(grep -o "image=[0-9]*x[0-9]*" "$out/photo-plan.txt" | cut -d= -f2)
 grep -q "extents=wm" "$out/photo-plan.txt" ||
@@ -450,7 +453,7 @@ copy_check() { # NAME FILE TURN(0|1) WANT_W WANT_H
   "$app" "$file" &
   local viewer=$!
   tools/wait-for 10 bash -c "xdotool search --onlyvisible --name \"^$name\" >/dev/null" || true
-  win=$(xdotool search --onlyvisible --name "^$name" | head -1)
+  win=$(xdotool search --onlyvisible --name "^$name" | sed -n 1p)
   if [[ -z $win ]]; then printf "xtest: FAILED: copy: %s never appeared\n" "$name"; fail=1; kill "$viewer"; return; fi
   if ((turn)); then xdotool key --window "$win" r; fi
   xdotool key --window "$win" ctrl+c
@@ -482,7 +485,7 @@ tools/wait-for 10 grep -q "manager: ready" "$out/manager.log" || true
 "$app" crates/formats/tests/fixtures/png/rgb8.png &
 viewer=$!
 tools/wait-for 10 bash -c "xdotool search --onlyvisible --name \"^rgb8.png\" >/dev/null" || true
-win=$(xdotool search --onlyvisible --name "^rgb8.png" | head -1)
+win=$(xdotool search --onlyvisible --name "^rgb8.png" | sed -n 1p)
 if [[ -n $win ]]; then
   xdotool key --window "$win" ctrl+c
   tools/wait-for 10 bash -c "xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png" || true
@@ -553,10 +556,10 @@ let_go
 window_of() { # NAME PID: the window of process PID titled NAME..., once it appears (by its
   # _NET_WM_PID: by title alone, a window an earlier scenario left could answer instead)
   tools/wait-for 10 bash -c "xdotool search --onlyvisible --pid $2 --name \"^$1\" >/dev/null" || true
-  xdotool search --onlyvisible --pid "$2" --name "^$1" | head -1
+  xdotool search --onlyvisible --pid "$2" --name "^$1" | sed -n 1p
 }
 colour_at() { # WINDOW X Y: the pixel there, as RRGGBB
-  import -window "$1" -crop "1x1+$2+$3" -depth 8 txt:- 2>/dev/null | grep -o "#[0-9A-F]\{6\}" | head -1 | tr -d "#"
+  import -window "$1" -crop "1x1+$2+$3" -depth 8 txt:- 2>/dev/null | grep -o "#[0-9A-F]\{6\}" | sed -n 1p | tr -d "#"
 }
 colours=(FF0000 00FF00 0000FF FFFF00)
 env CARTOUCHE_TIMELINE_T0=1 "$app" "$out/timing.gif" >"$out/steps.log" 2>&1 &
@@ -569,7 +572,7 @@ step_check() { # KEY WANT_COUNT: press KEY, then the WANT_COUNTth step's frame m
   local k got
   k=$(grep -o "stepped to kept frame [0-9]*" "$out/steps.log" | sed -n "$2p" | awk "{print \$5}")
   got=$(colour_at "$win" 64 64)
-  if [[ -z $k || $got != "${colours[$k]}" ]] || ! xprop -id "$win" _NET_WM_NAME | grep -q "paused $((k + 1))/4"; then
+  if [[ -z $k || $got != "${colours[$k]}" ]] || ! grep -q "paused $((k + 1))/4" <<<"$(xprop -id "$win" _NET_WM_NAME)"; then
     printf "xtest: FAILED: animation step %s: frame %s, shows %s, title %s\n" "$1" "${k:-none}" "$got" "$(xprop -id "$win" _NET_WM_NAME)"
     fail=1
   fi

@@ -16,7 +16,7 @@ use x11rb::protocol::composite::{self, ConnectionExt as _};
 use x11rb::protocol::damage::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, EventMask,
-    ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent,
+    ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent, MapState,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -536,12 +536,36 @@ pub(crate) fn find_window(
         for &frame in &candidates {
             // The candidate may have been destroyed meanwhile; that is not an error here.
             if let Ok(Some(client)) = find_client(conn, frame, pid_atom, pid, 4) {
+                // The scan can meet the viewer's window before the window manager frames it, and
+                // it stays a candidate after. It is no frame then, and every capture through it
+                // comes back empty: "the reference image was never shown" (2026-12-22). It
+                // stands for itself only if it is on screen with no frame around it, as with no
+                // window manager.
+                if frame == client && !unframed(conn, root, client) {
+                    continue;
+                }
                 return Ok(Some((frame, client)));
             }
         }
         std::thread::sleep(Duration::from_micros(500));
     }
     Ok(None)
+}
+
+/// Whether the window is on screen directly under the root; one that has gone is not.
+fn unframed(conn: &RustConnection, root: u32, window: u32) -> bool {
+    let viewable = conn
+        .get_window_attributes(window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .is_some_and(|a| a.map_state == MapState::VIEWABLE);
+    // Asked second: a window seen on screen is never framed later, only before it is mapped.
+    viewable
+        && conn
+            .query_tree(window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|tree| tree.parent == root)
 }
 
 fn find_client(

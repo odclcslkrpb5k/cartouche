@@ -153,3 +153,4 @@ test_file_asleep|tests|cartouche-format::asleep has 0 tests and no floor
 tool_moved_unreviewed|tool reviews|has no "## 58aea6b
 floor_left_behind|tests|cartouche-format-qoi has [0-9]+ tests: raise its floor of 2
 allocation_beside_reviewed|panic sites (reviewed inventory)|new:  cartouche-format-qoi: cartouche_format_qoi::decode_pixels -> alloc::raw_vec::handle_error [(]through <alloc::vec::Vec>::reserve_exact
+pipe_stops_early|structure|a pipe into a reader that stops early [(]SH-11[)]: tools/wait-for

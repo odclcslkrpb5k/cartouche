@@ -39,7 +39,7 @@ crates=$(cargo tree --locked -e normal,no-proc-macro --target x86_64-unknown-lin
   | sed -E 's/ \(\*\)$//; s/^([^ ]+) v/\1 /; s/ \(https:[^)]*\)//' | grep -v -e ' (/' -e '^$' | LC_ALL=C sort -u || true)
 # The binary itself is always listed (a path package, filtered out above): a tree that lists
 # nothing at all means cargo tree failed.
-cargo tree --locked -e normal -p cartouche --prefix none --depth 0 | grep -q '^cartouche v' \
+grep -q '^cartouche v' <<<"$(cargo tree --locked -e normal -p cartouche --prefix none --depth 0)" \
   || { printf 'cargo tree did not list the cartouche binary\n' >&2; exit 1; }
 
 texts=$(mktemp -d)

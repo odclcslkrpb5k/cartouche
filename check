@@ -56,7 +56,7 @@ shell_scripts() {
   # Sourced by prove-checks, so it has no #! line.
   local scripts=(tools/plants.sh) f
   while IFS= read -r -d '' f; do
-    if head -n1 -- "$f" | grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh'; then
+    if grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh' <<<"$(sed -n 1p -- "$f")"; then
       scripts+=("$f")
     fi
   done < <(text_files)

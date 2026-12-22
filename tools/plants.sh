@@ -714,3 +714,9 @@ plant_floor_left_behind() { sed -i 's/^cartouche-format-qoi [0-9]*$/cartouche-fo
 plant_allocation_beside_reviewed() {
   sed -i 's/^    let mut out = reserved(len, size)?;$/    let mut out = reserved(0, size)?;\n    out.reserve_exact(len);/' crates/format-qoi/src/lib.rs
 }
+
+# A pipe whose reader stops at the first line: it kills the writer now and then, and the script with it.
+plant_pipe_stops_early() {
+  # shellcheck disable=SC2016 # the planted text, not ours to expand
+  sed -i 's/^set -euo pipefail$/&\nfirst=$(ls | head -1)\n: "$first"/' tools/wait-for
+}
