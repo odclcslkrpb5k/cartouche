@@ -410,6 +410,33 @@ fn a_file_cut_short_is_shown_as_far_as_it_goes() {
 }
 
 #[test]
+fn bytes_corrupted_in_the_middle_leave_a_picture() {
+    // Damage inside the image data, not at its end: a wrong byte in a PNG's only data block, and
+    // eight in each part of a JPEG's scans (paranoid-codecs refused both before 6422739).
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let decode = |data: &[u8]| {
+        let format = sniff(data).unwrap();
+        let info = format.probe(data, Limits::default()).unwrap();
+        format.decode(data, &info, info.stored, Limits::default())
+    };
+    let mut png = std::fs::read(dir.join("png/rgb8.png")).unwrap();
+    let iend = png.windows(4).position(|w| w == b"IEND").unwrap();
+    png[iend - 5] ^= 1; // the data block's CRC
+    assert!(!decode(&png).expect("shown").complete, "png");
+    for name in ["jpeg/baseline-420.jpg", "jpeg/progressive.jpg"] {
+        let whole = std::fs::read(dir.join(name)).unwrap();
+        let sos = whole.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
+        // Past the first scan's header, which must be readable for there to be a picture.
+        for k in 1..16 {
+            let at = sos + 16 + (whole.len() - sos - 26) * k / 16;
+            let mut data = whole.clone();
+            data[at..at + 8].iter_mut().for_each(|b| *b ^= 0x5a);
+            assert!(decode(&data).is_ok(), "{name} corrupted at {k}/16: {:?}", decode(&data).err());
+        }
+    }
+}
+
+#[test]
 fn an_animation_cut_short_plays_its_whole_frames_and_a_first_frame_in_part() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gif");
     let whole = std::fs::read(dir.join("animated.gif")).unwrap();

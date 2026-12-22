@@ -414,6 +414,17 @@ mod tests {
     }
 
     #[test]
+    fn image_data_with_no_zlib_header_is_refused() {
+        // Raw deflate where a zlib stream belongs: libpng refuses it, and so do we (it decoded
+        // as whole before paranoid-codecs 6422739).
+        let raw = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x04\x00\x00\x00\x01\
+            \x08\x00\x00\x00\x00\xdcWP\x11\x00\x00\x00\x07IDATc`ece\x07\x00\x82\xe0\xbd\
+            \xda\x00\x00\x00\x00IEND\xaeB`\x82";
+        let info = Png.probe(raw, Limits::default()).unwrap();
+        assert!(Png.decode(raw, &info, info.stored, Limits::default()).is_err());
+    }
+
+    #[test]
     fn its_work_reaches_our_meter_exactly_and_is_charged_before_it_is_done() {
         let mut theirs = 0;
         let limits = Limits::default();

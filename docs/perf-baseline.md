@@ -419,3 +419,22 @@ The control's code is the same in both builds, yet its visible median moved 21-3
 the visible times cannot resolve a gap below about 30 ms here. The decode column can, and
 agrees with the in-process benchmark: +12 ms on the real photo, +41 ms on synthetic noise,
 nothing on 1080p and screenshots.
+
+## paranoid-codecs `692964e` against `6422739` (2026-12-21), in process, n=15
+
+Interleaved, four threads for JPEG, identical pixels on every file. **The machine was in use**
+(load about 2.5, Firefox open), so medians are good to about 20 ms at best. In ms, old → new:
+
+| File | Half size | Full size |
+|---|---|---|
+| 12 MP JPEG | 65.7 → 64.7 | 101.8 → 102.3 |
+| 24 MP JPEG | 122.2 → 123.8 | 204.1 → 198.6 |
+| 24 MP progressive JPEG | 372.5 → 363.5 | 445.4 → 454.8 |
+| Real photo, JPEG | 84.9 → 81.7 | 136.7 → 123.8 |
+| Real photo, progressive JPEG | 295.3 → 274.3 | 340.1 → 359.8 |
+| Real photo, PNG | | 234.4 → 253.7 (minimum 221.4 → 220.7) |
+| 1080p PNG | | 25.3 → 28.5 (minimum 22.9 → 23.2) |
+| 12 MP GIF | | 202.4 → 200.8 |
+
+The one likely cost is full-size progressive JPEG, a few per cent (paranoid-codecs measured 4-6%
+at `c7d4914` on its own machine). Not settled here: that takes an idle run.

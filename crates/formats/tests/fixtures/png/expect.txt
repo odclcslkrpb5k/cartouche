@@ -6,6 +6,7 @@ grey-alpha.png 1 64 48 0 0
 palette.png 1 64 48 0 0
 grey16.png 1 64 48 0 0
 interlaced.png 1 64 48 0 0
+grey-key-high-bits.png 1 3 2 0 0
 odd-size.png 1 65 47 0 0
 exif6.png 6 64 48 0 0
 animated.png 1 64 48 0 0

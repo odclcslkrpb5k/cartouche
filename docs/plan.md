@@ -1309,9 +1309,17 @@ Added 2026-12-12 (requirements for later milestones):
   GIF transparent), and the title says "damaged, shown in part". A file of which nothing can be
   read (every pixel the same) still gives the reason. An animation plays its whole frames and
   stops at the damaged one; a damaged first frame is shown in part. Goal 2 stands: a frame is
-  still presented once, whole and at the right size. **Not yet:** a JPEG with corrupt data in the
-  middle, and a PNG whose first data block is corrupt, are refused inside paranoid-codecs (asked
-  of its session); BMP, TGA, PNM, QOI, ICO's own bitmaps, TIFF and WebP still refuse a file cut short.
+  still presented once, whole and at the right size. Data corrupted in the middle is shown too
+  since paranoid-codecs `6422739`, but a JPEG whose changed bytes happen to be valid codes
+  decodes as whole, so the title does not always say so. **Not yet:** BMP, TGA, PNM, QOI, ICO's
+  own bitmaps, TIFF and WebP still refuse a file cut short.
+
+- **paranoid-codecs at `6422739` (2026-12-21):** fixes wrong pixels in three kinds of file
+  (a JPEG quantisation table redefined after a component's first scan, JFIF with an Adobe
+  marker, a PNG transparency key with high bits), and refuses PNG data with no zlib header; each
+  has a fixture or test here that failed at `692964e`. Failed allocations are errors, not
+  aborts. Against `692964e`, interleaved, n=15 on a machine in use, identical pixels: see
+  `docs/perf-baseline.md`.
 
 - **Every format moves to paranoid-codecs over time (2026-12-21):** the decoders Cartouche wrote
   (BMP, TGA, PNM, QOI, ICO) first, then those it takes from other crates; Cartouche switches to

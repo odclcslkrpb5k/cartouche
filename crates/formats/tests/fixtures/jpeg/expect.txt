@@ -14,4 +14,6 @@ orient6.jpg 6 64 48 0 0
 orient7.jpg 7 64 48 0 0
 orient8.jpg 8 64 48 0 0
 xmp-orient8.jpg 8 64 48 0 0
+late-table.jpg 1 64 48 0 0
+jfif-and-adobe.jpg 1 64 48 0 0
 half@128x96.jpg 1 128 96 0 0

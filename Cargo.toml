@@ -55,12 +55,12 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 png = { version = "=0.18.1", default-features = false }
 # JPEG: paranoid-jpeg (owner, 2026-12-20; docs/plan.md §11), from git at a full commit: no
 # unsafe, output equal to libjpeg-turbo's, its work metered. `threads` only when we ask for them.
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "692964e0f9dcd8fba870dd601cabab3e4554436c", features = ["threads"] }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "6422739006f6c2428d51e533886250abd1c7216d", features = ["threads"] }
 # GIF: paranoid-gif (owner, 2026-12-20; §11), the same repository and commit (one commit of each
 # git crate: tools/check-structure §7b).
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "692964e0f9dcd8fba870dd601cabab3e4554436c" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "6422739006f6c2428d51e533886250abd1c7216d" }
 # PNG and APNG: paranoid-png (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "692964e0f9dcd8fba870dd601cabab3e4554436c" }
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "6422739006f6c2428d51e533886250abd1c7216d" }
 image-webp = { version = "=0.2.5", default-features = false }
 tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
 # tiff accepts 2.4.1; from 2.5, half needs zerocopy and its proc macro (docs/dependencies.md).

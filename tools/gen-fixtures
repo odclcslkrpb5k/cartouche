@@ -14,6 +14,7 @@ import os
 import struct
 import subprocess
 import sys
+import zlib
 
 from PIL import Image
 
@@ -94,6 +95,16 @@ def draft(data: bytes, size) -> Image.Image:
     return img.convert("RGB")
 
 
+def png_file(w, h, depth, colour, samples, trns=None):
+    """A PNG written chunk by chunk, unfiltered, for what Pillow will not write."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    row = len(samples) // h
+    raw = b"".join(b"\0" + samples[y * row:(y + 1) * row] for y in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, depth, colour, 0, 0, 0))
+            + (chunk(b"tRNS", trns) if trns else b"") + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
 def png_fixtures():
     w = Writer("png")
     base = pattern(64, 48)
@@ -112,6 +123,12 @@ def png_fixtures():
     adam7 = subprocess.run(["magick", "png:-", "-interlace", "PNG", "-define", "png:exclude-chunks=date,time", "png:-"], input=encode(base, "PNG"),
                            capture_output=True, check=True).stdout
     w.add("interlaced.png", adam7, base)
+    # A transparent grey whose key has bits above the 8-bit depth: libpng masks them, so grey 5
+    # is transparent here (paranoid-codecs 6422739; before it, such a key matched nothing). The
+    # reference is written by hand from that rule.
+    greys = bytes([5, 6, 5, 7, 8, 5])
+    keyed = Image.frombytes("LA", (3, 2), b"".join(bytes([g, 0 if g == 5 else 255]) for g in greys))
+    w.add("grey-key-high-bits.png", png_file(3, 2, 8, 0, greys, trns=struct.pack(">H", 0x0105)), keyed.convert("RGBA"))
     odd = pattern(65, 47)
     w.add("odd-size.png", encode(odd, "PNG"), odd)
     ex = Image.Exif()
@@ -145,6 +162,17 @@ def jpeg_fixtures():
         w.add(f"orient{o}.jpg", data, decoded(data, "RGB"), orientation=o)
     xmp = with_app1_xmp(j420, 8)
     w.add("xmp-orient8.jpg", xmp, decoded(xmp, "RGB"), orientation=8)
+    # Two files paranoid-codecs decoded wrongly before 6422739. A quantisation table redefined
+    # after the last scan: each component keeps the one in force at its first scan.
+    ones = b"\xff\xdb" + struct.pack(">HB", 67, 0) + b"\1" * 64
+    assert prog.endswith(b"\xff\xd9")
+    late = prog[:-2] + ones + prog[-2:]
+    w.add("late-table.jpg", late, decoded(late, "RGB"))
+    # JFIF and an Adobe marker saying "not transformed": JFIF wins, so it is YCbCr.
+    adobe = b"\xff\xee" + struct.pack(">H", 14) + b"Adobe" + struct.pack(">HHHB", 100, 0, 0, 0)
+    assert j444[2:4] == b"\xff\xe0" and j444[6:10] == b"JFIF"
+    both = j444[:20] + adobe + j444[20:]
+    w.add("jfif-and-adobe.jpg", both, decoded(both, "RGB"))
     # A reduced decode against libjpeg-turbo's own DCT-scaled decode at 1/2 (Pillow's draft mode),
     # exactly. (Against a box downscale of the full decode, as with jpeg-decoder, two correct
     # decoders differed by up to 86 levels at the checker edges.)
