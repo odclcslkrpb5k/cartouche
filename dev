@@ -12,6 +12,8 @@ image="cartouche-dev:$(cat Dockerfile rust-toolchain.toml | sha256sum | cut -c1-
 min_free_kib=$((5 * 1024 * 1024))
 free_kib=$(df --output=avail -k . | tail -1 | tr -d ' ')
 if ((free_kib < min_free_kib)); then
+  # The last mutation run's results would read as this run's, which never started (2026-12-21).
+  rm -f .cache/mutants/missed.txt .cache/mutants/timeout.txt
   printf 'dev: only %s MiB free here; need 5 GiB. .cache/target and .cache/plants can go.\n' \
     "$((free_kib / 1024))" >&2
   exit 1
