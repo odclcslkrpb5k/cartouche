@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Structural rules no compiler checks (docs/plan.md §3, §7, §8). Runs inside the build container.
-# Each rule names what it enforces; tools/prove-checks plants a breach of each.
+# Each rule names what it enforces; tools/plants.sh plants a breach of each.
 {
 set -euo pipefail
 IFS=$'\n\t'
@@ -72,6 +72,14 @@ for lib in crates/pipeline/src/lib.rs crates/format/src/lib.rs crates/metadata/s
     bad "$lib: lacks the no-panic block in $block, verbatim"
   fi
 done
+
+# 3b. Those same crates are the ones panic-sites reads (AD-2): a new decoder missing from its list
+#     would leave its panics out of the reviewed inventory, and nothing else would say so.
+want=$(sed -nE 's/^name = "([^"]+)"$/\1/p' crates/pipeline/Cargo.toml crates/format/Cargo.toml \
+  crates/metadata/Cargo.toml crates/format-*/Cargo.toml | LC_ALL=C sort)
+have=$(awk '!/^(#|not-listed:|[[:space:]]*$)/ { print $1 }' tools/panic-crates.txt | LC_ALL=C sort)
+[[ "$want" == "$have" ]] ||
+  bad "tools/panic-crates.txt is not the crates that read outside data: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$have") | grep '^[<>]' | tr '\n' ' ')"
 
 # 4. unsafe: `unsafe_code` is deny, so each exception needs an #[expect]; there are exactly as many
 #    as listed here, all in these files, and no unsafe code anywhere else. The lint canary holds

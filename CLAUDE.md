@@ -42,11 +42,14 @@ Licence: MIT.
 - `./dev CMD`: run anything in the pinned container (TC-9).
 - `./dev tools/quick`: the iteration loop. It **formats first**, then runs clippy and the tests.
   Use it after every Rust edit: hand-written code failed the gate's format step twice in M1.
-- `./dev tools/prove-checks [plant...]`: plants one bug per control in a copy of the tree, and
-  asserts the gate fails at that control's step for that reason. Add a plant with every new
-  control. `--applies-only` (a gate step) checks only that every plant still changes the code;
-  the full run is part of each milestone's definition of done, since a plant can still apply
-  and yet no longer be caught.
+- `./dev prove-checks [plant...]`: plants one bug per control (`tools/plants.txt` and `.sh`) in a
+  copy of the tree, and asserts the gate fails at that control's step for that reason. Add a
+  plant with every new control. `--applies-only` (a gate step) checks only that every plant still
+  changes the code; the full run is part of each milestone's definition of done, since a plant
+  can still apply and yet no longer be caught. It wants about 13 GB of disk.
+- `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`. Both tools
+  are the standard's (`tools/rust`), pinned in the Dockerfile: review what changed before moving
+  the hash (AD-7), and send flaws there, never patch them here.
 - `./dev tools/xtest [RUNS]`: the flicker gate alone, under Xvfb with xfwm4. It runs the
   probe's RECORD oracle and pixel probe on both startup paths (a gate step).
 - `.cache/probe-target/release/cartouche-probe screen --runs N --config 'NAME|CMD ARGS' ...`:

@@ -63,6 +63,14 @@ RUN cargo install --locked --root /opt/cargo cargo-fuzz@0.13.2 \
  && cargo fuzz --version
 ENV FUZZ_NIGHTLY=${FUZZ_NIGHTLY}
 
+# prove-checks and panic-sites, from the standard's own tools at a reviewed commit (TC-3, AD-7;
+# docs/plan.md §7): review what changed before moving the hash.
+ARG STANDARD_TOOLS=58aea6bfae79b937116867d6676911a94d2b89c7
+RUN cargo install --locked --root /usr/local \
+      --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "${STANDARD_TOOLS}" \
+      prove-checks panic-sites \
+ && rm -rf /opt/cargo/registry /opt/cargo/git
+
 # rustup's default above is the pinned toolchain, so tools run outside /work (cargo deny's
 # version check here) find it too; inside /work, rust-toolchain.toml selects the same one.
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host

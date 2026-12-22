@@ -1,0 +1,15 @@
+# The crates that read outside data (tools/check-structure §3b keeps this complete).
+cartouche-pipeline
+cartouche-format
+cartouche-metadata
+cartouche-format-bmp
+cartouche-format-gif
+cartouche-format-ico
+cartouche-format-jpeg
+cartouche-format-png
+cartouche-format-pnm
+cartouche-format-qoi
+cartouche-format-svg
+cartouche-format-tga
+cartouche-format-tiff
+cartouche-format-webp

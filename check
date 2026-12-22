@@ -55,13 +55,14 @@ hidden_characters() {
 
 # SH-14: every tracked shell script, found by its #! line.
 shell_scripts() {
-  local scripts=() f
+  # Sourced by prove-checks, so it has no #! line.
+  local scripts=(tools/plants.sh) f
   while IFS= read -r -d '' f; do
     if head -n1 -- "$f" | grep -Eq '^#!(/usr/bin/env )?/?(usr/)?(bin/)?(ba)?sh'; then
       scripts+=("$f")
     fi
   done < <(text_files)
-  ((${#scripts[@]} > 0)) || { printf 'no shell scripts found\n'; return 1; }
+  ((${#scripts[@]} > 1)) || { printf 'no shell scripts found\n'; return 1; }
   printf '%s shell scripts\n' "${#scripts[@]}"
   shellcheck -- "${scripts[@]}"
 }
@@ -129,7 +130,7 @@ tree=$(committable_tree || true)
 step "structure" tools/check-structure
 step "hidden characters" hidden_characters
 step "shell scripts (shellcheck)" shell_scripts
-step "plants still apply" tools/prove-checks --applies-only
+step "plants still apply" prove-checks --applies-only
 step "push guard" .claude/hooks/test-guard-push
 step "wait guard" .claude/hooks/test-guard-wait
 step "format" cargo fmt --all --check
@@ -140,7 +141,7 @@ step "third-party notices" tools/third-party --check
 step "tests" tests
 step "work meters (release)" work_meters
 step "release build" release_build
-step "panic sites (reviewed inventory)" tools/panic-sites --check
+step "panic sites (reviewed inventory)" panic-sites --check
 step "install (into a throwaway prefix, and out)" tools/test-install
 step "panic and overflow behaviour (CP-3)" tools/cp3
 step "probe (format, clippy, tests, cargo-deny)" probe_checks

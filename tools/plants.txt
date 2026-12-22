@@ -1,0 +1,150 @@
+# The planted bugs (TS-5, CP-3): name|gate step|reason, for prove-checks from the standard's
+# tools/rust (the Dockerfile pins it). The bugs themselves are in tools/plants.sh.
+# The reason must be printed by that step only when the bug is there: a test's name, or its words.
+
+# A cold build of everything the gate builds, on a busy laptop.
+ceiling-seconds: 2700
+
+# Plants that rewrite what another plant matches: with the first in place, the second cannot apply.
+
+strand: misspelled_lint > lint_without_canary
+strand: zoom_never_nearest > stale_plant
+
+unsafe_call|structure|unsafe outside the allowed files
+script_unwrapped|structure|tools/wait-for: the body does not start with \{ \(SH-14\)
+gif_partial_refused|tests|an_animation_cut_short_plays_its_whole_frames
+new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already
+decoder_reads_env|clippy|use of a disallowed method .std::env::var.
+decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml
+constant_unexplained|structure|crates/format-qoi/src/lib.rs:[0-9]+: pub const PLANTED
+qoi_pixels_unpaid|work meters (release)|qoi .*: [0-9.]+ ns/unit
+bmp_buffer_before_rows|tests|short.bmp: [0-9]+ bytes before it was refused
+unsafe_exception|structure|expected [0-9]+ unsafe_code exception\(s\), found [0-9]+: crates/app/src/args.rs
+git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels
+no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block
+crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing
+crate_not_in_default_members|structure|crates/metadata is not in default-members
+member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest
+inexact_pin|structure|not an exact pin: proptest
+member_own_version|structure|crates/format/Cargo.toml: dependency not inherited
+x11rb_outside_display|structure|x11rb used outside crates/display
+expired_waiver|structure|waiver expired
+unreviewed_shipped_dependency|structure|reviewed-unsafe\) differs
+lockfile_drift|structure|cannot update the lock file .* because --locked was passed
+hidden_character|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character
+hidden_character_after_latin1|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character
+nul_in_source|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character
+unquoted_shell_variable|shell scripts (shellcheck)|SC2086
+push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify
+unformatted|format|^Diff in .*/crates/format/src/lib.rs
+indexing_in_pipeline|clippy|indexing may panic
+arithmetic_in_pipeline|clippy|arithmetic operation that can potentially result in unexpected side-effects
+unwrap_in_format|clippy|used .unwrap\(\). on an .Option. value
+dbg_in_test|clippy|the .dbg!. macro is intended as a debugging tool
+println_in_app|clippy|use of .println!.
+stdout_outside_output|clippy|use of a disallowed method .std::io::stdout.
+misspelled_lint|clippy|unknown lint: .clippy::dbg_macroo.
+lint_without_canary|lint canary|configured lints \(<\) and canary markers \(>\) differ
+lint_group_without_priority|lint canary|lint groups need a negative priority
+disallowed_license_in_dev_dependency|dependencies (cargo-deny, whole graph)|MPL-2.0
+advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071
+stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date
+helper_not_started|display (Xvfb flicker gate)|the viewer decoded without its helper process
+helper_kill_disabled|tests|the helper still exists after it was dropped
+helper_codec_accepts_trailing_bytes|tests|truncated_padded_and_garbage_messages_are_refused
+placement_uses_stored_axes|tests|one_pixel_wide_and_tall_rasters_land_correctly_in_every_orientation
+jpeg_one_axis_scale|tests|at hint [0-9]+x1 decoded [0-9]+x[0-9]+
+tga_by_content|tests|never by content alone
+bmp_rows_never_flipped|tests|rows_are_bottom_up_unless_the_height_is_negative
+pnm_16bit_as_bytes|tests|grey_and_colour_scale_to_eight_bits
+ico_ignores_hint|tests|the_smallest_entry_covering_the_hint_wins
+gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas
+webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff
+tiff_reduced_page_shown|tests|reduced-page-first.tif
+jpeg_partial_unmarked|tests|cut short
+svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype
+svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused
+error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits
+rotate_wrong_way|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference
+view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown
+resize_exposes_wrong_colour|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference
+resize_ignored|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown
+zoom_ignores_pointer|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown
+zoom_decodes_window_size|tests|a_zoom_to_actual_size_decodes_the_jpeg_at_full_resolution
+zoom_never_nearest|tests|four_hundred_percent_is_blocks_of_one_source_pixel_each
+actual_size_key_missing|tests|keys::tests
+tile_window_not_doubled|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone
+tile_max_inclusive|tests|tile_max_is_two_sides_and_admits_only_smaller_images
+pyramid_never_used|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level
+pyramid_on_first_frame|tests|the_first_frame_never_halves_and_a_later_reduction_draws_from_a_level
+halving_ignores_alpha|tests|a_transparent_pixels_colour_never_bleeds
+navigation_ignores_content|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap
+arrows_never_navigate|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown
+folder_order_reversed|tests|left_and_right_visit_images_by_content_in_natural_order_and_wrap
+position_never_shown|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again
+no_relist_on_wrap|tests|the_position_shows_once_all_are_sniffed_and_wrapping_lists_again
+stale_plant|plants still apply|zoom_never_nearest +the plant changed nothing
+prefetch_never_used|display (Xvfb flicker gate)|the next image was not drawn ahead
+prefetch_ignores_height|tests|a_neighbour_is_taken_only_for_its_path_and_window
+prefetch_over_budget|tests|neighbours_past_the_budget_are_not_drawn
+helpers_over_budget|tests|helpers_are_charged_within_their_budget_until_dropped
+gif_previous_kept|tests|animations_compose_every_frame_like_the_reference
+gif_background_white|tests|animations_compose_every_frame_like_the_reference
+delay_clamp_short|tests|delays_of_ten_ms_or_less_are_a_tenth_of_a_second|animations_compose_every_frame_like_the_reference
+gif_passes_off_by_one|tests|animations_compose_every_frame_like_the_reference
+apng_over_as_source|tests|animations_compose_every_frame_like_the_reference
+webp_never_animated|tests|animations_compose_every_frame_like_the_reference
+apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says
+png_partial_unmarked|tests|a_png_cut_short_is_shown_as_far_as_it_goes
+damage_not_said|tests|a_damaged_file_is_shown_in_part_and_the_title_says_so
+ico_dib_size_claimed|tests|entries_are_chosen_by_their_own_size_not_the_directorys
+png_work_uncharged|tests|its_work_reaches_our_meter_exactly
+animation_never_plays|display (Xvfb flicker gate)|VIOLATION: the reference image was never shown
+deadline_without_delay|tests|deadlines_are_absolute_and_a_stall_resyncs
+pause_ignored|tests|pause_steps_and_the_title
+passes_never_end|tests|the_last_pass_ends_on_its_last_frame
+frames_early|display (Xvfb flicker gate)|VIOLATION: frame [0-9]+ was replaced after [0-9]+ ms, before its delay
+kept_never_played|display (Xvfb flicker gate)|the frames were not played from the cache
+keep_budget_doubled|tests|kept_frames_stay_within_their_budget
+desktop_mime_missing|tests|the_desktop_file_lists_exactly_the_registered_mime_types
+install_exec_bare|install (into a throwaway prefix, and out)|does not name the installed binary by its full path
+nothing_exits|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): nothing
+window_icon_missing|display (Xvfb flicker gate)|xtest: FAILED: the window has no icon
+copy_ignores_view|tests|a_copy_is_the_full_image_as_shown_encoded_as_png
+incr_skips_a_byte|display (Xvfb flicker gate)|xtest: FAILED: copy: photo.jpg: the pasted PNG is not the image as shown
+handoff_skipped|display (Xvfb flicker gate)|xtest: FAILED: the clipboard manager did not get the copy
+paste_finds_nothing|display (Xvfb flicker gate)|xtest: FAILED pixel: paste
+from_clipboard_refuses|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): from-clipboard
+incr_paste_drops|display (Xvfb flicker gate)|xtest: FAILED pixel: from-clipboard-incr
+drop_never_accepted|display (Xvfb flicker gate)|xtest: FAILED pixel: drop
+drop_not_decoded|tests|local_files_are_decoded_to_bytes_and_the_rest_refused
+step_shows_next_kept|display (Xvfb flicker gate)|xtest: FAILED: animation step
+tile_ignores_maximized|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone
+opening_never_shown|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown
+copy_first_frame_only|tests|a_copy_of_an_animation_is_the_frame_showing
+palette_low_bits_first|tests|palette(4|1)-be.tif: 
+palette_low_byte|tests|palette8(-lzw)?.tif: 
+opening_helper_on_worker|display (Xvfb flicker gate)|xtest: FAILED: t after (a paste|Home): title .*can't open: the decoder crashed
+paste_keeps_tiling|display (Xvfb flicker gate)|xtest: FAILED: a paste while tiled: title .*tiled
+window_places_itself|display (Xvfb flicker gate)|xtest: FAILED: the window's size hints ask for a position
+fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION:
+broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types
+empty_fuzz_corpus|tests|only 0 corpus inputs decoded
+failing_test|tests|planted
+deleted_test|tests|cartouche-format has [0-9]+ tests, floor is [0-9]+
+overflow_checks_off|panic and overflow behaviour (CP-3)|overflow +exit 44, wanted 101
+panic_abort|panic and overflow behaviour (CP-3)|contained +exit 134, wanted 0
+flicker_background_pixel|display (Xvfb flicker gate)|VIOLATION: the window was created with a background pixel
+flicker_no_opacity|display (Xvfb flicker gate)|VIOLATION: mapped without opacity 0 while a compositor runs
+flicker_map_before_frame|display (Xvfb flicker gate)|VIOLATION: mapped before its frame was its background
+flicker_configure_after_map|display (Xvfb flicker gate)|VIOLATION: the window was moved or resized after map
+flicker_no_clear|display (Xvfb flicker gate)|VIOLATION: the opacity was removed before the frame was cleared in
+flicker_title_after_present|display (Xvfb flicker gate)|VIOLATION: the title changed after the first frame
+orientation_ignored|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference
+planner_ignores_decorations|display (Xvfb flicker gate)|xtest: FAILED: the planned photo size does not fit the work area
+right_margin_unfilled|tests|inside_margins_and_over_the_underlay
+srgb_never_skipped|tests|an sRGB profile is skipped
+flicker_wrong_background|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .* differs from the reference
+transparency_ignored|tests|each_transparency_choice_gives_its_underlay
+probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED
+panic_crate_forgotten|structure|panic-crates.txt is not the crates that read outside data: < cartouche-format-qoi

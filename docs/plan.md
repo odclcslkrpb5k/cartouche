@@ -121,7 +121,7 @@ crates/
   lint-canary/          one deliberate violation per lint, outside default-members (§7)
 probe/                  test-only X client (§6): outside the workspace, with its own lockfile
 fuzz/                   cargo-fuzz: outside the workspace, with its own lockfile
-tools/                  gate steps, prove-checks, bench-startup, fixtures generator
+tools/                  gate steps, planted bugs, bench-startup, fixtures generator
 docs/                   plan, dependencies, perf-baseline
 ```
 
@@ -662,6 +662,16 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     Adapted from paranoid-codecs'. It found one to remove: the SVG font scan's `thread::spawn`,
     which panics when no thread can be had (the helper's address-space cap); now
     `thread::Builder::spawn`, its error ignored.
+    **From 2026-12-21 the standard's own `panic-sites` and `prove-checks`** (its `tools/rust`,
+    pinned in the Dockerfile) replace the scripts here. The owner's condition: as good or better,
+    rejected if they miss a bug or a class of bug that ours catch. Tried side by side: on a
+    crate of 60 functions with a panic each, ours listed nothing theirs did not, and theirs 26
+    that ours missed (plain indexing and arithmetic in small functions among them); on
+    Cartouche, everything in our record is in theirs. On a toy gate with 17 planted bugs, theirs
+    did as well or better on each: ours accepted three it should not have (a reason the gate
+    prints anyway, one any failure meets, a killed gate), hung on one and stopped at one. What
+    ours did and theirs does not, finding the crates by itself, tools/check-structure §3b now
+    does (plant `panic_crate_forgotten`).
   - CD-6, a decoder reaches nothing outside its bytes (met 2026-12-20): each crate that reads
     outside data, but the pipeline, links its clippy.toml to `tools/decoder-clippy.toml`, which
     refuses hashed collections, clocks, files, the environment, output, exit, threads, the core
@@ -793,7 +803,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   8. Xvfb: the protocol oracle and pixel probe on every fixture and scenario, with screenshots;
   9. the tree is still clean;
   10. a stamp file.
-- `tools/prove-checks` plants a bug per control and asserts the gate fails at that step.
+- `prove-checks` plants a bug per control (tools/plants.txt, .sh) and asserts the gate fails at that step.
 - **Not in the gate:** cargo-mutants (on `pipeline`, the adapters, `display`'s geometry and
   buffer state, and `app`'s state machine; `missed.txt` and `timeout.txt` read, not the exit
   status), fuzzing on a pinned nightly (`cargo fetch --locked`, `-max_len` above the largest
