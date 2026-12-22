@@ -24,8 +24,12 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+/// How much of the window one grab reads: 9 strips of 2 rows, spread from its top edge to its
+/// bottom. Whole frames would be slow to fetch, and the time between grabs is the resolution of
+/// every time reported here; strips over the full height still tell a frame in part from a whole one.
 const STRIPS: u16 = 9;
 const STRIP_ROWS: u16 = 2;
+
 /// Magenta in the root's BGRX bytes.
 const MAGENTA: [u8; 3] = [0xff, 0x00, 0xff];
 
