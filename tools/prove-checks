@@ -933,6 +933,24 @@ for s in "${selected[@]}"; do
   if ((!known)); then printf 'unknown plant: %s\n' "$s"; exit 2; fi
 done
 
+# What a gate log says about its failure: the last step's lines, without those that report a
+# passing test. The reason is looked for here only: over the whole log, a plant's test name also
+# matched its own PASS line, so any other test failing counted as this one (2026-12-21).
+evidence() {
+  awk '/^== / { s = "" } { s = s $0 "\n" } END { printf "%s", s }' "$1" |
+    grep -vE '^ +PASS |^test .* \.\.\. ok$' || true
+}
+# The rule above, checked at every gate run on a log that would fool the old one.
+sample=$(mktemp)
+printf '%s\n' '== clippy' 'early_words' '== tests' '        PASS [   0.1s] (1/2) a::t wanted_test' \
+  'test wanted_test ... ok' '        FAIL [   0.1s] (2/2) a::t other_test' >"$sample"
+seen=$(evidence "$sample")
+rm -f "$sample"
+if grep -Eq 'wanted_test|early_words' <<<"$seen" || ! grep -q other_test <<<"$seen"; then
+  printf 'prove-checks: its own reading of a log is wrong:\n%s\n' "$seen"
+  exit 1
+fi
+
 failures=0
 ran=0
 index=-1
@@ -966,7 +984,7 @@ for entry in "${plants[@]}"; do
   status=$?
   set -e
   got=$(grep '^== ' "$log" | tail -1 | sed 's/^== //' || true)
-  if ((status != 0)) && [[ "$got" == "$want" ]] && grep -Eq "$reason" "$log"; then
+  if ((status != 0)) && [[ "$got" == "$want" ]] && grep -Eq "$reason" <<<"$(evidence "$log")"; then
     printf 'ok    %-38s exit %d at "%s"\n' "$name" "$status" "$got"
   else
     printf 'FAIL  %-38s exit %d at "%s", wanted a failure at "%s" matching /%s/ (log: %s)\n' \
