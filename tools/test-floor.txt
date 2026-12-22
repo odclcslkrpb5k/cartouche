@@ -1,6 +1,5 @@
-# Minimum non-ignored tests per test binary (rust-checks test-floor). Raise when tests are added,
-# with `rust-checks test-floor --record`;
-# lowering one is a decision recorded in the commit message.
+# Non-ignored tests per test binary, exactly (rust-checks test-floor). After adding tests, run
+# `./dev rust-checks test-floor --record`; lowering one is a decision recorded in the commit message.
 cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 13
 cartouche-format 21

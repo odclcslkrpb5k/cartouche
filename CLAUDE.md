@@ -48,8 +48,9 @@ Licence: MIT.
   changes the code; the full run is part of each milestone's definition of done, since a plant
   can still apply and yet no longer be caught. It wants about 13 GB of disk.
 - `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`.
-- `./dev rust-checks test-floor --record`: after adding tests, raises each test binary's minimum
-  to its count. The gate also runs rust-checks for hidden characters, constants and lints.
+- `./dev rust-checks test-floor --record`: run it after adding tests. The gate wants each test
+  binary's count to be exactly the one in `tools/test-floor.txt`. It also runs rust-checks for
+  hidden characters, constants and lints.
 - These three tools are the standard's (`tools/rust`), pinned in the Dockerfile. Before moving the
   hash, review what changed and write it up in `docs/tool-reviews.md` (AD-7; a gate step). Send
   flaws there, never patch them here.

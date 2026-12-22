@@ -1,9 +1,10 @@
 # Every way the release build can end a program from the crates that read outside data (AD-2,
-# tools/panic-crates.txt), each under the function of ours that reaches it, itself or through std
-# or a dependency. Written by `./dev panic-sites --record`; the gate fails on any difference.
+# tools/panic-crates.txt), each under the function of ours whose source makes the call, and the
+# std or dependency function it calls there. Written by `./dev panic-sites --record`; the gate fails on any difference.
 #
 # Reviewed 2026-12-21, when the standard's panic-sites replaced our own script, which saw 41 of
-# these. The decode helper contains them all (plan §4); that is the answer for those marked (dep).
+# these; again 2026-12-22, when its lines came to name the call: more lines, no new kind in any
+# crate. The decode helper contains them all (plan §4); that is the answer for those marked (dep).
 # - Our own arithmetic (add, sub, mul, shl): overflow-checks in the release profile (ER-7), on
 #   counters and values checked first. BMP's shift is by at most 8: wider fields are refused.
 #   TIFF's division is by the length of one of three fixed tables.
@@ -17,180 +18,223 @@
 #   is capped. Listed, unlike before: a new one in a decoder should be fallible instead.
 # - llvm.trap: a reference count overflowing, or a BTreeMap caught half changed by a panic.
 # - std::process::abort in SVG: std, when a thread's own result panics as it is dropped.
-cartouche-format-bmp: cartouche_format_bmp::decode_dib -> alloc::raw_vec::handle_error
+cartouche-format-bmp: cartouche_format_bmp::decode_dib -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 cartouche-format-bmp: cartouche_format_bmp::field -> core::panicking::panic_const::panic_const_shl_overflow
-cartouche-format-bmp: cartouche_format_bmp::parse_dib -> alloc::raw_vec::handle_error
-cartouche-format-bmp: cartouche_format_bmp::pixels -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::animation -> alloc::raw_vec::handle_error
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::animation -> llvm.trap
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
+cartouche-format-bmp: cartouche_format_bmp::parse_dib -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+cartouche-format-bmp: cartouche_format_bmp::pixels -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
+cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
+cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through <[u8]>::copy_within)
+cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
+cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail (through <[u8]>::copy_within)
 cartouche-format-gif: <cartouche_format_gif::GifAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error
-cartouche-format-gif: <cartouche_format_gif::GifAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap
-cartouche-format-ico: cartouche_format_ico::decode_metered -> alloc::raw_vec::handle_error
-cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error
-cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
+cartouche-format-gif: <cartouche_format_gif::GifAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+cartouche-format-gif: <cartouche_format_gif::GifAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-gif: <cartouche_format_gif::GifAnimation>::new -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-format-gif: <cartouche_format_gif::GifAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-gif: <cartouche_format_gif::GifAnimation>::rows -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-ico: cartouche_format_ico::directory -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+cartouche-format-ico: cartouche_format_ico::directory -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity)
+cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
 cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error
-cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_fmt
-cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap
-cartouche-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error
-cartouche-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::animation -> alloc::raw_vec::handle_error
-cartouche-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::animation -> llvm.trap
-cartouche-format-png: cartouche_format_png::decode_metered -> alloc::raw_vec::handle_error
-cartouche-format-png: cartouche_format_png::decode_metered -> core::panicking::panic_fmt
-cartouche-format-pnm: cartouche_format_pnm::decode_metered::{closure#4} -> alloc::raw_vec::handle_error
-cartouche-format-pnm: cartouche_format_pnm::header -> alloc::raw_vec::handle_error
-cartouche-format-qoi: cartouche_format_qoi::decode_pixels -> alloc::raw_vec::handle_error
-cartouche-format-svg: <<usvg::text::fontdb::FontdbResolver>::new<alloc::sync::Arc<fontdb::Database>, cartouche_format_svg::SYSTEM_FONTS::{closure#0}::{closure#0}>::{closure#0} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> llvm.trap
-cartouche-format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> alloc::alloc::handle_alloc_error
-cartouche-format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> alloc::raw_vec::handle_error
-cartouche-format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-svg: <cartouche_format_svg::FONTS::{closure#0} as core::ops::function::FnOnce<()>>::call_once -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> alloc::alloc::handle_alloc_error
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_cannot_unwind
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_fmt
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::slice::index::slice_index_fail
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> llvm.trap
-cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> std::process::abort
+cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-png: <cartouche_format_png::ApngAnimation>::new -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-format-png: <cartouche_format_png::ApngAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-png: <cartouche_format_png::ApngAnimation>::rows -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-png: <cartouche_format_png::Png as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
+cartouche-format-png: cartouche_format_png::ours -> alloc::raw_vec::handle_error
+cartouche-format-png: cartouche_format_png::ours -> core::panicking::panic_fmt
+cartouche-format-png: cartouche_format_png::rgba -> alloc::raw_vec::handle_error
+cartouche-format-png: cartouche_format_png::rgba -> core::panicking::panic_fmt
+cartouche-format-pnm: cartouche_format_pnm::decode_metered::{closure#4} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-format-pnm: cartouche_format_pnm::pam_header -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::clone_into)
+cartouche-format-qoi: cartouche_format_qoi::decode_pixels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_cannot_unwind (through core::mem::drop)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> core::slice::index::slice_index_fail (through core::mem::drop)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> llvm.trap (through <std::thread::builder::Builder>::spawn)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> std::process::abort (through <std::thread::builder::Builder>::spawn)
+cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::probe -> std::process::abort (through core::mem::drop)
 cartouche-format-svg: <std::thread::lifecycle::spawn_unchecked<<cartouche_format_svg::Svg as cartouche_format::image::Format>::probe::{closure#0}, &alloc::sync::Arc<fontdb::Database>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 cartouche-format-svg: <std::thread::lifecycle::spawn_unchecked<<cartouche_format_svg::Svg as cartouche_format::image::Format>::probe::{closure#0}, &alloc::sync::Arc<fontdb::Database>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
 cartouche-format-svg: <std::thread::lifecycle::spawn_unchecked<<cartouche_format_svg::Svg as cartouche_format::image::Format>::probe::{closure#0}, &alloc::sync::Arc<fontdb::Database>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
-cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::alloc::handle_alloc_error
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::raw_vec::handle_error
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::option::unwrap_failed
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_fmt
-cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::slice::index::slice_index_fail
-cartouche-format-svg: cartouche_format_svg::root_is_svg -> alloc::raw_vec::handle_error
-cartouche-format-svg: cartouche_format_svg::text -> alloc::alloc::handle_alloc_error
-cartouche-format-svg: cartouche_format_svg::text -> alloc::raw_vec::handle_error
-cartouche-format-svg: cartouche_format_svg::text -> core::option::unwrap_failed
-cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic
-cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_fmt
-cartouche-format-svg: cartouche_format_svg::text -> core::slice::index::slice_index_fail
-cartouche-format-tga: <cartouche_format_tga::Tga>::decode_header::{closure#3} -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-tga: cartouche_format_tga::decode_metered -> alloc::raw_vec::handle_error
-cartouche-format-tga: cartouche_format_tga::decode_metered -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> alloc::alloc::handle_alloc_error
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::option::unwrap_failed
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_bounds_check
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_mul_overflow
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_rem_by_zero
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> llvm.trap
+cartouche-format-svg: cartouche_format_svg::FONTS::{closure#0} -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
+cartouche-format-svg: cartouche_format_svg::FONTS::{closure#0} -> alloc::raw_vec::handle_error (through <fontdb::Database>::new)
+cartouche-format-svg: cartouche_format_svg::SYSTEM_FONTS::{closure#0}::{closure#0} -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-svg: cartouche_format_svg::installed_generics -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
+cartouche-format-svg: cartouche_format_svg::installed_generics -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::find_map)
+cartouche-format-svg: cartouche_format_svg::installed_generics -> core::panicking::panic_const::panic_const_sub_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::find_map)
+cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::any)
+cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_sub_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::any)
+cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#3} -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
+cartouche-format-svg: cartouche_format_svg::intrinsic::{closure#0} -> core::panicking::panic_fmt (through <f64>::clamp)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::alloc::handle_alloc_error (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::alloc::handle_alloc_error (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::raw_vec::handle_error (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::raw_vec::handle_error (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::option::unwrap_failed (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::option::unwrap_failed (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_const::panic_const_add_overflow (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_const::panic_const_add_overflow (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_const::panic_const_sub_overflow (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::panicking::panic_fmt (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::slice::index::slice_index_fail (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::looks_like_svg -> core::slice::index::slice_index_fail (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::root_is_svg -> alloc::raw_vec::handle_error (through <core::iter::adapters::copied::Copied as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-svg: cartouche_format_svg::text -> alloc::alloc::handle_alloc_error (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> alloc::alloc::handle_alloc_error (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::text -> alloc::raw_vec::handle_error (through <[u8]>::to_vec)
+cartouche-format-svg: cartouche_format_svg::text -> alloc::raw_vec::handle_error (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> alloc::raw_vec::handle_error (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::text -> core::option::unwrap_failed (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> core::option::unwrap_failed (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_const::panic_const_add_overflow (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_const::panic_const_add_overflow (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_const::panic_const_sub_overflow (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_fmt (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> core::slice::index::slice_index_fail (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
+cartouche-format-svg: cartouche_format_svg::text -> core::slice::index::slice_index_fail (through <flate2::gz::read::GzDecoder>::new)
+cartouche-format-tga: <cartouche_format_tga::Tga>::decode_header -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+cartouche-format-tga: <cartouche_format_tga::Tga>::decode_header -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity)
+cartouche-format-tga: <cartouche_format_tga::Tga>::decode_header -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+cartouche-format-tga: <cartouche_format_tga::Tga>::decode_header::{closure#3} -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> alloc::alloc::handle_alloc_error (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <tiff::decoder::Decoder>::find_tag_unsigned_vec)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::option::unwrap_failed (through <tiff::decoder::Decoder>::find_tag_unsigned)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::option::unwrap_failed (through <tiff::decoder::Decoder>::find_tag_unsigned_vec)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::option::unwrap_failed (through core::ptr::drop_glue)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_bounds_check (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_mul_overflow (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_rem_by_zero (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_sub_overflow (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail (through <tiff::decoder::Decoder>::read_image)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::decode -> llvm.trap (through core::ptr::drop_glue)
 cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::probe -> core::option::unwrap_failed
-cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::probe -> llvm.trap
-cartouche-format-tiff: cartouche_format_tiff::decoder -> alloc::alloc::handle_alloc_error
-cartouche-format-tiff: cartouche_format_tiff::decoder -> alloc::raw_vec::handle_error
-cartouche-format-tiff: cartouche_format_tiff::decoder -> core::option::unwrap_failed
-cartouche-format-tiff: cartouche_format_tiff::decoder -> core::panicking::panic
-cartouche-format-tiff: cartouche_format_tiff::decoder -> core::panicking::panic_bounds_check
-cartouche-format-tiff: cartouche_format_tiff::decoder -> core::panicking::panic_const::panic_const_mul_overflow
-cartouche-format-tiff: cartouche_format_tiff::decoder -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-tiff: cartouche_format_tiff::decoder -> core::slice::index::slice_index_fail
-cartouche-format-tiff: cartouche_format_tiff::decoder -> llvm.trap
-cartouche-format-tiff: cartouche_format_tiff::from_palette -> alloc::raw_vec::handle_error
-cartouche-format-tiff: cartouche_format_tiff::from_palette -> core::panicking::panic_const::panic_const_div_by_zero
-cartouche-format-tiff: cartouche_format_tiff::from_palette -> core::panicking::panic_fmt
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> alloc::alloc::handle_alloc_error
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> alloc::raw_vec::handle_error
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::option::unwrap_failed
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::panicking::panic
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::panicking::panic_bounds_check
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::panicking::panic_const::panic_const_mul_overflow
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::slice::index::slice_index_fail
-cartouche-format-tiff: cartouche_format_tiff::full_resolution -> llvm.trap
-cartouche-format-tiff: cartouche_format_tiff::palette_as_grey -> alloc::raw_vec::handle_error
-cartouche-format-tiff: cartouche_format_tiff::to_rgb -> alloc::raw_vec::handle_error
-cartouche-format-tiff: cartouche_format_tiff::to_rgb -> core::panicking::panic_fmt
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::animation -> llvm.trap
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> alloc::alloc::handle_alloc_error
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::option::unwrap_failed
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_bounds_check
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_div_by_zero
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_mul_overflow
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_rem_by_zero
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_shl_overflow
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_shr_overflow
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::result::unwrap_failed
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::probe -> alloc::raw_vec::handle_error
-cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::probe -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::alloc::handle_alloc_error
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::option::unwrap_failed
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::assert_failed::<core::option::Option<usize>, core::option::Option<usize>>
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_bounds_check
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_div_by_zero
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_mul_overflow
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_rem_by_zero
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_shl_overflow
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_shr_overflow
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_fmt
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::result::unwrap_failed
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::slice::index::slice_index_fail
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation>::new -> alloc::raw_vec::handle_error
-cartouche-format-webp: <cartouche_format_webp::WebpAnimation>::new -> llvm.trap
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> alloc::raw_vec::handle_error
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::option::unwrap_failed
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> alloc::raw_vec::handle_error
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::option::unwrap_failed
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-metadata: cartouche_metadata::xmp_orientation -> alloc::raw_vec::handle_error
-cartouche-metadata: cartouche_metadata::xmp_orientation -> core::panicking::panic_bounds_check
-cartouche-metadata: cartouche_metadata::xmp_orientation -> core::str::slice_error_fail
-cartouche-pipeline: <cartouche_pipeline::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error
-cartouche-pipeline: cartouche_pipeline::pattern::render_error -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-pipeline: cartouche_pipeline::pattern::render_pattern -> alloc::raw_vec::handle_error
-cartouche-pipeline: cartouche_pipeline::pattern::render_pattern -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-pipeline: cartouche_pipeline::pattern::render_pattern -> core::panicking::panic_fmt
-cartouche-pipeline: cartouche_pipeline::render::orient -> alloc::raw_vec::handle_error
-cartouche-pipeline: cartouche_pipeline::render::orient -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-pipeline: cartouche_pipeline::render::render_tiled -> alloc::raw_vec::handle_error
-cartouche-pipeline: cartouche_pipeline::render::render_tiled -> core::panicking::panic_fmt
-cartouche-pipeline: cartouche_pipeline::render::render_view -> alloc::raw_vec::handle_error
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::option::unwrap_failed
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_bounds_check
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_add_overflow
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_mul_overflow
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_shl_overflow
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_shr_overflow
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_const::panic_const_sub_overflow
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::panicking::panic_fmt
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::result::unwrap_failed
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::slice::copy_from_slice_impl::len_mismatch_fail
-cartouche-pipeline: cartouche_pipeline::render::render_view -> core::slice::index::slice_index_fail
-cartouche-pipeline: cartouche_pipeline::render::write -> core::panicking::panic_const::panic_const_add_overflow
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::probe -> core::option::unwrap_failed (through core::ptr::drop_glue)
+cartouche-format-tiff: <cartouche_format_tiff::Tiff as cartouche_format::image::Format>::probe -> llvm.trap (through core::ptr::drop_glue)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> alloc::alloc::handle_alloc_error (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> alloc::raw_vec::handle_error (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> core::option::unwrap_failed (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> core::panicking::panic (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> core::panicking::panic_bounds_check (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> core::panicking::panic_const::panic_const_mul_overflow (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> core::slice::index::slice_index_fail (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::decoder -> llvm.trap (through <tiff::decoder::Decoder>::new)
+cartouche-format-tiff: cartouche_format_tiff::from_palette -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-tiff: cartouche_format_tiff::from_palette -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-tiff: cartouche_format_tiff::from_palette -> core::panicking::panic_const::panic_const_div_by_zero (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-tiff: cartouche_format_tiff::from_palette -> core::panicking::panic_fmt (through <[u16]>::split_at)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> alloc::alloc::handle_alloc_error (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> alloc::raw_vec::handle_error (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::option::unwrap_failed (through <tiff::decoder::Decoder>::find_tag_unsigned)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::option::unwrap_failed (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::panicking::panic (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::panicking::panic_bounds_check (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::panicking::panic_const::panic_const_mul_overflow (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> core::slice::index::slice_index_fail (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::full_resolution -> llvm.trap (through <tiff::decoder::Decoder>::next_image)
+cartouche-format-tiff: cartouche_format_tiff::palette_as_grey -> alloc::raw_vec::handle_error (through <[u8]>::to_vec)
+cartouche-format-tiff: cartouche_format_tiff::to_rgb -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-tiff: cartouche_format_tiff::to_rgb -> core::panicking::panic_fmt (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::animation -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> alloc::alloc::handle_alloc_error (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::option::unwrap_failed (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_bounds_check (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_div_by_zero (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_mul_overflow (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_rem_by_zero (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_shl_overflow (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_shr_overflow (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_sub_overflow (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::result::unwrap_failed (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::decode -> core::slice::index::slice_index_fail (through <image_webp::decoder::WebPDecoder>::read_image)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::probe -> alloc::raw_vec::handle_error (through <image_webp::decoder::WebPDecoder>::exif_metadata)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::probe -> alloc::raw_vec::handle_error (through <image_webp::decoder::WebPDecoder>::icc_profile)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::probe -> core::panicking::panic_const::panic_const_sub_overflow (through <image_webp::decoder::WebPDecoder>::exif_metadata)
+cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::probe -> core::panicking::panic_const::panic_const_sub_overflow (through <image_webp::decoder::WebPDecoder>::icc_profile)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::alloc::handle_alloc_error (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::option::unwrap_failed (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::assert_failed::<core::option::Option<usize>, core::option::Option<usize>> (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_bounds_check (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_add_overflow (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_div_by_zero (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_mul_overflow (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_rem_by_zero (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_shl_overflow (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_shr_overflow (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_const::panic_const_sub_overflow (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::panicking::panic_fmt (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::result::unwrap_failed (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> core::slice::index::slice_index_fail (through <image_webp::decoder::WebPDecoder>::read_frame)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation>::new -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-format-webp: <cartouche_format_webp::WebpAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> alloc::raw_vec::handle_error (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::option::unwrap_failed (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_add_overflow (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<&[u8]>> -> core::panicking::panic_const::panic_const_sub_overflow (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> alloc::raw_vec::handle_error (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::option::unwrap_failed (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_add_overflow (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-format-webp: cartouche_format_webp::decoder::<core::io::cursor::Cursor<alloc::sync::Arc<[u8]>>> -> core::panicking::panic_const::panic_const_sub_overflow (through <image_webp::decoder::WebPDecoder>::new)
+cartouche-metadata: cartouche_metadata::xmp_orientation -> alloc::raw_vec::handle_error (through <core::iter::adapters::take_while::TakeWhile as core::iter::traits::iterator::Iterator>::collect)
+cartouche-metadata: cartouche_metadata::xmp_orientation -> core::panicking::panic_bounds_check (through <str>::split_once)
+cartouche-metadata: cartouche_metadata::xmp_orientation -> core::str::slice_error_fail (through <str>::split_once)
+cartouche-pipeline: <cartouche_format::image::Raster as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+cartouche-pipeline: <cartouche_pipeline::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+cartouche-pipeline: cartouche_pipeline::pattern::render_error -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+cartouche-pipeline: cartouche_pipeline::pattern::render_pattern -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
+cartouche-pipeline: cartouche_pipeline::pattern::render_pattern -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
+cartouche-pipeline: cartouche_pipeline::pattern::render_pattern -> core::panicking::panic_fmt (through <[u8]>::chunks_exact_mut)
+cartouche-pipeline: cartouche_pipeline::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-pipeline: cartouche_pipeline::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity)
+cartouche-pipeline: cartouche_pipeline::pyramid::halve -> alloc::raw_vec::handle_error (through <core::slice::iter::ChunksExact as core::iter::traits::iterator::Iterator>::collect)
+cartouche-pipeline: cartouche_pipeline::render::fill_margins -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+cartouche-pipeline: cartouche_pipeline::render::identity_probe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-pipeline: cartouche_pipeline::render::identity_probe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity)
+cartouche-pipeline: cartouche_pipeline::render::orient -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-pipeline: cartouche_pipeline::render::orient -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+cartouche-pipeline: cartouche_pipeline::render::render_tiled -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
+cartouche-pipeline: cartouche_pipeline::render::render_tiled -> core::panicking::panic_fmt (through <[u8]>::chunks_exact)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> alloc::raw_vec::handle_error (through <fast_image_resize::images::image::Image>::into_vec)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> alloc::raw_vec::handle_error (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::option::unwrap_failed (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_bounds_check (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_const::panic_const_add_overflow (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_const::panic_const_mul_overflow (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_const::panic_const_shl_overflow (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_const::panic_const_shr_overflow (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_const::panic_const_sub_overflow (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::panicking::panic_fmt (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::result::unwrap_failed (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::resample_crop -> core::slice::index::slice_index_fail (through <fast_image_resize::resizer::Resizer>::resize)
+cartouche-pipeline: cartouche_pipeline::render::to_srgb -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)

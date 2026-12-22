@@ -22,7 +22,7 @@ bmp_buffer_before_rows|tests|short.bmp: [0-9]+ bytes before it was refused
 unsafe_exception|structure|expected [0-9]+ unsafe_code exception\(s\), found [0-9]+: crates/app/src/args.rs
 git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels
 no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block
-crate_without_workspace_lints|workspace lints|crates/planted/Cargo.toml: has no
+crate_without_workspace_lints|workspace lints|crates/format-qoi/Cargo.toml: has no
 crate_not_in_default_members|structure|crates/metadata is not in default-members
 member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest
 inexact_pin|structure|not an exact pin: proptest
@@ -152,3 +152,5 @@ source_named_as_image|hidden characters|assets/planted.png:[0-9]+: a literal U[+
 floor_of_zero|structure|tools/test-floor.txt: a floor of 0
 test_file_asleep|tests|cartouche-format::asleep has 0 tests and no floor
 tool_moved_unreviewed|tool reviews|has no "## 58aea6b
+floor_left_behind|tests|cartouche-format-qoi has [0-9]+ tests: raise its floor of 2
+allocation_beside_reviewed|panic sites (reviewed inventory)|new:  cartouche-format-qoi: cartouche_format_qoi::decode_pixels -> alloc::raw_vec::handle_error [(]through <alloc::vec::Vec>::reserve_exact

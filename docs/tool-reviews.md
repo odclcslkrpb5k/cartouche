@@ -5,6 +5,12 @@ Dockerfile has pinned; the gate refuses a pin with none. The owner's condition f
 of ours (2026-12-21): as good or better, and rejected if it misses a bug or a class of bug that ours
 catches.
 
+## 09a8c6a82f02c4c72b93285a80d052fdba9e1b30
+
+From: 67314da9e0b0e8b22ce9fbacf269c9d4b45b3ca4
+Ran: the diffs, read (12659f4, on the way, was never pinned here); their tests; panic-sites beside our old script on 44 functions, beside 67314da's on Cartouche, and on an allocation planted next to a reviewed one; every step of the gate that uses the tools
+Found: nothing. 67314da's panic-sites missed that allocation, as another project found; this one names the call. test-floor now wants the exact count, which we asked for after our own floors went stale: a test added means `rust-checks test-floor --record` in the same change
+
 ## 67314da9e0b0e8b22ce9fbacf269c9d4b45b3ca4
 
 From: 58aea6bfae79b937116867d6676911a94d2b89c7

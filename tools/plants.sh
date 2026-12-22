@@ -20,10 +20,7 @@ plant_no_panic_block_weakened() {
   sed -i '/^    clippy::arithmetic_side_effects,$/d' crates/pipeline/src/lib.rs
 }
 plant_crate_without_workspace_lints() {
-  mkdir -p crates/planted/src
-  printf '[package]\nname = "planted"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n' \
-    > crates/planted/Cargo.toml
-  printf 'pub fn planted() {}\n' > crates/planted/src/lib.rs
+  perl -0777 -i -pe 's/\n\[lints\]\nworkspace = true\n/\n/' crates/format-qoi/Cargo.toml
 }
 plant_crate_not_in_default_members() {
   sed -i '/^    "crates\/metadata",$/d' Cargo.toml
@@ -713,4 +710,13 @@ plant_test_file_asleep() {
 # The shared tools moved to a commit nobody here has reviewed.
 plant_tool_moved_unreviewed() {
   sed -i 's/^ARG STANDARD_TOOLS=.*/ARG STANDARD_TOOLS=58aea6bfae79b937116867d6676911a94d2b89c8/' Dockerfile
+}
+
+# A floor nobody raised when tests were added: those above it could vanish unseen.
+plant_floor_left_behind() { sed -i 's/^cartouche-format-qoi [0-9]*$/cartouche-format-qoi 2/' tools/test-floor.txt; }
+
+# An allocation that aborts when it fails, in a function whose list already has one: by function and
+# entry point alone, the inventory would not change.
+plant_allocation_beside_reviewed() {
+  sed -i 's/^    let mut out = reserved(len, size)?;$/    let mut out = reserved(0, size)?;\n    out.reserve_exact(len);/' crates/format-qoi/src/lib.rs
 }
