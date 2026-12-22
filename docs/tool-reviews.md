@@ -5,6 +5,12 @@ Dockerfile has pinned; the gate refuses a pin with none. The owner's condition f
 of ours (2026-12-21): as good or better, and rejected if it misses a bug or a class of bug that ours
 catches.
 
+## 15ccb14763ffa8fcf5cf26bbd9bac6c45b5b4655
+
+From: 09a8c6a82f02c4c72b93285a80d052fdba9e1b30
+Ran: the diff, read; their tests; panic-sites beside 09a8c6a's list on Cartouche: none lost, five new
+Found: nothing. It lists failed allocations in code std holds compiled (a byte vector's push, format!, String::clone), which 09a8c6a did not. Its README names four more std functions it still cannot see. prove-checks and rust-checks have no code changes
+
 ## 09a8c6a82f02c4c72b93285a80d052fdba9e1b30
 
 From: 67314da9e0b0e8b22ce9fbacf269c9d4b45b3ca4

@@ -14,10 +14,12 @@
 # - WebP, SVG: image-webp, flate2, usvg and fontdb code reached from our wrappers
 #   (dep). They go as each format moves to paranoid-codecs (plan §11).
 # - handle_error, handle_alloc_error: a failed allocation aborts the helper, whose address space
-#   is capped. Listed, unlike before: a new one in a decoder should be fallible instead.
+#   is capped. Listed, unlike before: a new one in a decoder should be fallible instead. The
+#   pushes in BMP, PNM and the pipeline's probe go into buffers reserved whole beforehand.
 # - llvm.trap: a reference count overflowing, or a BTreeMap caught half changed by a panic.
 # - std::process::abort in SVG: std, when a thread's own result panics as it is dropped.
 cartouche-format-bmp: cartouche_format_bmp::decode_dib -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-format-bmp: cartouche_format_bmp::decode_dib -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 cartouche-format-bmp: cartouche_format_bmp::field -> core::panicking::panic_const::panic_const_shl_overflow
 cartouche-format-bmp: cartouche_format_bmp::parse_dib -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 cartouche-format-bmp: cartouche_format_bmp::pixels -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
@@ -49,6 +51,7 @@ cartouche-format-png: cartouche_format_png::ours -> core::panicking::panic_fmt
 cartouche-format-png: cartouche_format_png::rgba -> alloc::raw_vec::handle_error
 cartouche-format-png: cartouche_format_png::rgba -> core::panicking::panic_fmt
 cartouche-format-pnm: cartouche_format_pnm::decode_metered::{closure#4} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-format-pnm: cartouche_format_pnm::decode_metered::{closure#4} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 cartouche-format-pnm: cartouche_format_pnm::pam_header -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::clone_into)
 cartouche-format-qoi: cartouche_format_qoi::decode_pixels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 cartouche-format-svg: <cartouche_format_svg::Svg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through core::ptr::drop_glue)
@@ -72,7 +75,9 @@ cartouche-format-svg: cartouche_format_svg::installed_generics -> core::panickin
 cartouche-format-svg: cartouche_format_svg::installed_generics -> core::panicking::panic_const::panic_const_sub_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::find_map)
 cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::any)
 cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#0} -> core::panicking::panic_const::panic_const_sub_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::any)
+cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#1}::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::string::String as core::clone::Clone>::clone)
 cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#3} -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
+cartouche-format-svg: cartouche_format_svg::installed_generics::{closure#4} -> alloc::raw_vec::handle_error (through <core::option::Option as core::clone::Clone>::clone)
 cartouche-format-svg: cartouche_format_svg::intrinsic::{closure#0} -> core::panicking::panic_fmt (through <f64>::clamp)
 cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::alloc::handle_alloc_error (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
 cartouche-format-svg: cartouche_format_svg::looks_like_svg -> alloc::alloc::handle_alloc_error (through <flate2::gz::read::GzDecoder>::new)
@@ -174,6 +179,7 @@ cartouche-pipeline: cartouche_pipeline::pyramid::halve -> alloc::raw_vec::handle
 cartouche-pipeline: cartouche_pipeline::pyramid::halve -> alloc::raw_vec::handle_error (through <core::slice::iter::ChunksExact as core::iter::traits::iterator::Iterator>::collect)
 cartouche-pipeline: cartouche_pipeline::render::fill_margins -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
 cartouche-pipeline: cartouche_pipeline::render::identity_probe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+cartouche-pipeline: cartouche_pipeline::render::identity_probe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 cartouche-pipeline: cartouche_pipeline::render::identity_probe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity)
 cartouche-pipeline: cartouche_pipeline::render::orient -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
 cartouche-pipeline: cartouche_pipeline::render::orient -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
