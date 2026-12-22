@@ -71,7 +71,9 @@ plant_nul_in_source() {
   printf '\n// planted\0 here\n' >> crates/format/src/lib.rs
 }
 plant_unquoted_shell_variable() {
-  printf '\nplanted() { ls %s1; }\n' '$' >> tools/wait-for
+  # Inside the braces: after them, the structure step refuses the script first (SH-14).
+  # shellcheck disable=SC2016 # the $1 is the planted bug
+  sed -i 's/^set -euo pipefail$/&\nls $1/' tools/wait-for
 }
 # The hook's bypass pattern made to match nothing; the script stays shellcheck-clean.
 plant_push_guard_allows_no_verify() {
