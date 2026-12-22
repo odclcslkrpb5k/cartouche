@@ -44,6 +44,9 @@ if grep -q "specified location" <<<"$hints" || ! grep -q "user specified size" <
 fi
 kill "$warm" 2>/dev/null || true
 wait "$warm" 2>/dev/null || true
+# Below, a window is looked for with --onlyvisible before any key is sent to it. Its title is set as
+# it is made, and until it is on screen it has no use for keys and drops them: found by title alone,
+# on a busy machine, it lost a Ctrl+C (2026-12-22).
 # name | pattern size | window size the planner must choose (the 128 floor for the small one)
 for scenario in "fills|640x400|640x400" "floor|50x30|128x128"; do
   IFS="|" read -r name image window <<<"$scenario"
@@ -446,8 +449,8 @@ copy_check() { # NAME FILE TURN(0|1) WANT_W WANT_H
   local name=$1 file=$2 turn=$3 w=$4 h=$5 win
   "$app" "$file" &
   local viewer=$!
-  tools/wait-for 10 bash -c "xdotool search --name \"^$name\" >/dev/null" || true
-  win=$(xdotool search --name "^$name" | head -1)
+  tools/wait-for 10 bash -c "xdotool search --onlyvisible --name \"^$name\" >/dev/null" || true
+  win=$(xdotool search --onlyvisible --name "^$name" | head -1)
   if [[ -z $win ]]; then printf "xtest: FAILED: copy: %s never appeared\n" "$name"; fail=1; kill "$viewer"; return; fi
   if ((turn)); then xdotool key --window "$win" r; fi
   xdotool key --window "$win" ctrl+c
@@ -478,8 +481,8 @@ manager=$!
 tools/wait-for 10 grep -q "manager: ready" "$out/manager.log" || true
 "$app" crates/formats/tests/fixtures/png/rgb8.png &
 viewer=$!
-tools/wait-for 10 bash -c "xdotool search --name \"^rgb8.png\" >/dev/null" || true
-win=$(xdotool search --name "^rgb8.png" | head -1)
+tools/wait-for 10 bash -c "xdotool search --onlyvisible --name \"^rgb8.png\" >/dev/null" || true
+win=$(xdotool search --onlyvisible --name "^rgb8.png" | head -1)
 if [[ -n $win ]]; then
   xdotool key --window "$win" ctrl+c
   tools/wait-for 10 bash -c "xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png" || true
@@ -549,8 +552,8 @@ let_go
 # viewer says which). The window must show that frame's colour and the title its place.
 window_of() { # NAME PID: the window of process PID titled NAME..., once it appears (by its
   # _NET_WM_PID: by title alone, a window an earlier scenario left could answer instead)
-  tools/wait-for 10 bash -c "xdotool search --pid $2 --name \"^$1\" >/dev/null" || true
-  xdotool search --pid "$2" --name "^$1" | head -1
+  tools/wait-for 10 bash -c "xdotool search --onlyvisible --pid $2 --name \"^$1\" >/dev/null" || true
+  xdotool search --onlyvisible --pid "$2" --name "^$1" | head -1
 }
 colour_at() { # WINDOW X Y: the pixel there, as RRGGBB
   import -window "$1" -crop "1x1+$2+$3" -depth 8 txt:- 2>/dev/null | grep -o "#[0-9A-F]\{6\}" | head -1 | tr -d "#"

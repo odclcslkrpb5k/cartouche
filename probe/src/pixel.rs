@@ -579,33 +579,50 @@ fn hidden(conn: &RustConnection, client: u32, opacity: u32) -> Result<bool, Stri
     Ok(reply.value32().and_then(|mut v| v.next()) == Some(0))
 }
 
+/// The client's size, and where it lies in `frame`.
+fn place(conn: &RustConnection, frame: u32, client: u32) -> Result<(u16, u16, i16, i16), String> {
+    let geom = conn.get_geometry(client).map_err(s)?.reply().map_err(s)?;
+    let at = conn.translate_coordinates(client, frame, 0, 0).map_err(s)?.reply().map_err(s)?;
+    Ok((geom.width, geom.height, at.dst_x, at.dst_y))
+}
+
 /// The client area as it would be composited (from the frame's redirected pixmap) or as the
 /// screen shows it (the window itself).
+///
+/// The size and the pixels take separate requests, and the window can change size in between: the
+/// old size cut from the new picture then looked like a wrong frame (fullscreen, on a loaded
+/// machine, 2026-12-22). So a capture during which the window changed is taken again. A window that
+/// holds still and shows the wrong thing is reported as before. Grabbing the server would be
+/// simpler, but would hold back the viewer and window manager being timed.
 fn grab(
     conn: &RustConnection,
     compositor: bool,
     frame: u32,
     client: u32,
 ) -> Result<Option<Rgb>, String> {
-    let geom = conn.get_geometry(client).map_err(s)?.reply().map_err(s)?;
-    let (w, h) = (geom.width, geom.height);
-    let reply = if compositor {
-        let at = conn.translate_coordinates(client, frame, 0, 0).map_err(s)?.reply().map_err(s)?;
-        let pixmap = conn.generate_id().map_err(s)?;
-        conn.composite_name_window_pixmap(frame, pixmap).map_err(s)?;
-        let img = conn
-            .get_image(ImageFormat::Z_PIXMAP, pixmap, at.dst_x, at.dst_y, w, h, !0)
-            .map_err(s)?
-            .reply();
-        conn.free_pixmap(pixmap).map_err(s)?;
-        img
-    } else {
-        conn.get_image(ImageFormat::Z_PIXMAP, client, 0, 0, w, h, !0).map_err(s)?.reply()
-    };
-    // The window can vanish between the event and the capture.
-    let Ok(reply) = reply else { return Ok(None) };
-    let pixels = reply.data.as_chunks::<4>().0.iter().map(|&[b, g, r, _]| [r, g, b]).collect();
-    Ok(Some(Rgb { width: u32::from(w), height: u32::from(h), pixels }))
+    let mut before = place(conn, frame, client)?;
+    loop {
+        let (w, h, x, y) = before;
+        let reply = if compositor {
+            let pixmap = conn.generate_id().map_err(s)?;
+            conn.composite_name_window_pixmap(frame, pixmap).map_err(s)?;
+            let img =
+                conn.get_image(ImageFormat::Z_PIXMAP, pixmap, x, y, w, h, !0).map_err(s)?.reply();
+            conn.free_pixmap(pixmap).map_err(s)?;
+            img
+        } else {
+            conn.get_image(ImageFormat::Z_PIXMAP, client, 0, 0, w, h, !0).map_err(s)?.reply()
+        };
+        // The window can vanish between the event and the capture.
+        let Ok(after) = place(conn, frame, client) else { return Ok(None) };
+        if after != before {
+            before = after;
+            continue;
+        }
+        let Ok(reply) = reply else { return Ok(None) };
+        let pixels = reply.data.as_chunks::<4>().0.iter().map(|&[b, g, r, _]| [r, g, b]).collect();
+        return Ok(Some(Rgb { width: u32::from(w), height: u32::from(h), pixels }));
+    }
 }
 
 fn differing(a: &Rgb, b: &Rgb) -> usize {
