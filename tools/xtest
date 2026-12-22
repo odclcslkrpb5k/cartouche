@@ -22,7 +22,10 @@ app=$CARGO_TARGET_DIR/release/cartouche
 probe=$probe_target/release/cartouche-probe
 
 display=:93
-Xvfb "$display" -screen 0 1920x1080x24 -nolisten tcp +extension RECORD >"$out/xvfb.log" 2>&1 &
+# -noreset: an X server resets itself when its last client leaves, and refuses connections while it
+# does. The wait below is such a client, so xfwm4 now and then met a display that "cannot open", and
+# died: 6 starts of 133 on a loaded machine, and none of 404 with it (2026-12-22).
+Xvfb "$display" -screen 0 1920x1080x24 -nolisten tcp -noreset +extension RECORD >"$out/xvfb.log" 2>&1 &
 xvfb=$!
 export DISPLAY=$display
 # shellcheck disable=SC2329 # called by the trap below

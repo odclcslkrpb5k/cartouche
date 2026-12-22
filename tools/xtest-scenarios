@@ -12,22 +12,15 @@ fail=0
 # no word of why (2026-12-22).
 trap 'printf "xtest: stopped at line %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
 xfwm4 --compositor=off >"$out/xfwm4.log" 2>&1 &
-tools/wait-for 10 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q window" ||
-  { printf "xtest: xfwm4 did not start\n"; exit 1; }
+# "window id": with no window manager xprop answers "no such atom on any window". 30 seconds: on a
+# loaded machine one start in 404 took 8 (2026-12-22).
+tools/wait-for 30 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'" ||
+  { printf "xtest: xfwm4 did not start; it said:\n"; cat "$out/xfwm4.log"; exit 1; }
 # A first window, not judged: xfwm4 finishes starting (Xfconf, its theme) while managing it,
 # and under host load that once kept the first judged window from being captured at all (M4).
-# Twice in about 35 runs xfwm4 had not taken it up after 20 seconds (2026-12-22), most likely a window
-# mapped between xfwm4 announcing itself and being ready. So one not taken up in 10 seconds is
-# closed and another opened.
-warm=
-for _ in 1 2 3 4; do
-  "$app" --pattern=64x48 &
-  warm=$!
-  if tools/wait-for 10 bash -c "xprop -root _NET_CLIENT_LIST | grep -q 0x"; then break; fi
-  printf "xtest: xfwm4 did not take up the first window; opening another\n"
-  kill "$warm" 2>/dev/null || true
-  wait "$warm" 2>/dev/null || true
-done
+"$app" --pattern=64x48 &
+warm=$!
+tools/wait-for 20 bash -c "xprop -root _NET_CLIENT_LIST | grep -q 0x" || true
 # The decorations and work area, from the server (for scenarios that plan a size themselves).
 warm_id=$(xprop -root _NET_CLIENT_LIST | grep -o "0x[0-9a-f]*" | tail -1)
 tools/wait-for 10 bash -c "xprop -id $warm_id _NET_FRAME_EXTENTS | grep -q =" || true
