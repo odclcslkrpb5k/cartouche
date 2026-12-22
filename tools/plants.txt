@@ -16,13 +16,13 @@ gif_partial_refused|tests|an_animation_cut_short_plays_its_whole_frames
 new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi::planted -> core::cell::panic_already
 decoder_reads_env|clippy|use of a disallowed method .std::env::var.
 decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml
-constant_unexplained|structure|crates/format-qoi/src/lib.rs:[0-9]+: pub const PLANTED
+constant_unexplained|constants explained|crates/format-qoi/src/lib.rs:[0-9]+: PLANTED has no comment
 qoi_pixels_unpaid|work meters (release)|qoi .*: [0-9.]+ ns/unit
 bmp_buffer_before_rows|tests|short.bmp: [0-9]+ bytes before it was refused
 unsafe_exception|structure|expected [0-9]+ unsafe_code exception\(s\), found [0-9]+: crates/app/src/args.rs
 git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels
 no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block
-crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing
+crate_without_workspace_lints|workspace lints|crates/planted/Cargo.toml: has no
 crate_not_in_default_members|structure|crates/metadata is not in default-members
 member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest
 inexact_pin|structure|not an exact pin: proptest
@@ -31,9 +31,9 @@ x11rb_outside_display|structure|x11rb used outside crates/display
 expired_waiver|structure|waiver expired
 unreviewed_shipped_dependency|structure|reviewed-unsafe\) differs
 lockfile_drift|structure|cannot update the lock file .* because --locked was passed
-hidden_character|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character
-hidden_character_after_latin1|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character
-nul_in_source|hidden characters|crates/format/src/lib.rs:[0-9]+: hidden character
+hidden_character|hidden characters|crates/format/src/lib.rs:[0-9]+: a literal U[+]
+hidden_character_after_latin1|hidden characters|crates/format/src/lib.rs:[0-9]+: a literal U[+]
+nul_in_source|hidden characters|crates/format/src/lib.rs:[0-9]+: a literal U[+]0000
 unquoted_shell_variable|shell scripts (shellcheck)|SC2086
 push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify
 unformatted|format|^Diff in .*/crates/format/src/lib.rs
@@ -131,7 +131,7 @@ fullscreen_not_prestaged|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VI
 broken_fuzz_target|fuzz targets (format, check, cargo-deny)|mismatched types
 empty_fuzz_corpus|tests|only 0 corpus inputs decoded
 failing_test|tests|planted
-deleted_test|tests|cartouche-format has [0-9]+ tests, floor is [0-9]+
+deleted_test|tests|cartouche-format has [0-9]+ tests and a floor of [0-9]+
 overflow_checks_off|panic and overflow behaviour (CP-3)|overflow +exit 44, wanted 101
 panic_abort|panic and overflow behaviour (CP-3)|contained +exit 134, wanted 0
 flicker_background_pixel|display (Xvfb flicker gate)|VIOLATION: the window was created with a background pixel
@@ -148,3 +148,7 @@ flicker_wrong_background|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATI
 transparency_ignored|tests|each_transparency_choice_gives_its_underlay
 probe_rule_disabled|probe (format, clippy, tests, cargo-deny)|oracle::tests::(each_rule_bites|the_compositor_path_passes) --- FAILED
 panic_crate_forgotten|structure|panic-crates.txt is not the crates that read outside data: < cartouche-format-qoi
+source_named_as_image|hidden characters|assets/planted.png:[0-9]+: a literal U[+]202E
+floor_of_zero|structure|tools/test-floor.txt: a floor of 0
+test_file_asleep|tests|cartouche-format::asleep has 0 tests and no floor
+tool_moved_unreviewed|tool reviews|has no "## 58aea6b

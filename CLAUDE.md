@@ -47,9 +47,12 @@ Licence: MIT.
   plant with every new control. `--applies-only` (a gate step) checks only that every plant still
   changes the code; the full run is part of each milestone's definition of done, since a plant
   can still apply and yet no longer be caught. It wants about 13 GB of disk.
-- `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`. Both tools
-  are the standard's (`tools/rust`), pinned in the Dockerfile: review what changed before moving
-  the hash (AD-7), and send flaws there, never patch them here.
+- `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`.
+- `./dev rust-checks test-floor --record`: after adding tests, raises each test binary's minimum
+  to its count. The gate also runs rust-checks for hidden characters, constants and lints.
+- These three tools are the standard's (`tools/rust`), pinned in the Dockerfile. Before moving the
+  hash, review what changed and write it up in `docs/tool-reviews.md` (AD-7; a gate step). Send
+  flaws there, never patch them here.
 - `./dev tools/xtest [RUNS]`: the flicker gate alone, under Xvfb with xfwm4. It runs the
   probe's RECORD oracle and pixel probe on both startup paths (a gate step).
 - `.cache/probe-target/release/cartouche-probe screen --runs N --config 'NAME|CMD ARGS' ...`:

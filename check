@@ -25,10 +25,6 @@ step() {
   "$@"
 }
 
-# CD-7: no hidden characters in tracked text: C0 controls but tab, newline and carriage return;
-# DEL; the Unicode bidirectional and zero-width characters that make source read differently
-# from how it compiles; a BOM. Bytes are matched, so a file that is not valid UTF-8 cannot stop
-# the scan partway (Jackstay: a decoding perl died on one and passed everything after it).
 # Tracked files to read as text: everything but image files git also sees as binary. Both tests
 # matter: an extension alone could be a misnamed source file, and "binary" alone would let a
 # source file escape the scan by holding one NUL.
@@ -42,15 +38,17 @@ text_files() {
   done < <(git ls-files -z --eol)
 }
 
+# CD-7: no character a reader cannot see, or could take for another, standing as itself in a
+# file. An image is passed over only if it is binary as well as named as one, so source code named
+# as an image is still read.
 hidden_characters() {
-  # shellcheck disable=SC2016 # perl code, quoted for perl
-  text_files | xargs -0 -r perl -ne '
-    if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\xE2\x80[\x8B-\x8F\xAA-\xAE]|\xE2\x81[\xA0-\xA4\xA6-\xA9]|\xEF\xBB\xBF/) {
-      printf "%s:%d: hidden character\n", $ARGV, $.;
-      $bad = 1;
-    }
-    close ARGV if eof;
-    END { $? ||= $bad ? 1 : 0 }'
+  local ext binary=()
+  for ext in png apng jpg jpeg pam pnm ppm pgm pbm gif webp tif tiff bmp ico cur tga qoi svgz rgba argb; do
+    binary+=(--binary "*.$ext")
+  done
+  # Left out by its exact name: an image whose every byte happens to be valid UTF-8, so it looks
+  # like text full of NULs. tools/gen-fixtures writes it.
+  rust-checks hidden-chars "${binary[@]}" ':!crates/formats/tests/fixtures/tiff/palette1-be.pam'
 }
 
 # SH-14: every tracked shell script, found by its #! line.
@@ -81,7 +79,7 @@ clippy() {
 
 tests() {
   cargo nextest run --locked --no-fail-fast
-  tools/check-test-floor
+  rust-checks test-floor
 }
 
 # BD-10: each decoder's classes of input against the clock, which only an optimised build can
@@ -129,6 +127,9 @@ tree=$(committable_tree || true)
 
 step "structure" tools/check-structure
 step "hidden characters" hidden_characters
+step "workspace lints" rust-checks workspace-lints
+step "constants explained" rust-checks constants --strict
+step "tool reviews" rust-checks tool-reviews Dockerfile "STANDARD_TOOLS="
 step "shell scripts (shellcheck)" shell_scripts
 step "plants still apply" prove-checks --applies-only
 step "push guard" .claude/hooks/test-guard-push

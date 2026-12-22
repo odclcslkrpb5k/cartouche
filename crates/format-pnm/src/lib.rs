@@ -45,6 +45,7 @@ struct Header {
     data_at: usize,
 }
 
+// The answer for any file whose structure is wrong for a PNM, where no more is worth saying.
 const BAD: FormatError = FormatError::Corrupt("not a valid PNM header");
 // Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
 const PIXEL_WORK: u64 = 4;

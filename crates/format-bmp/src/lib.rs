@@ -27,6 +27,7 @@ use cartouche_format::{
 #[derive(Debug)]
 pub struct Bmp;
 
+// The answer for any file whose structure is wrong for a BMP, where no more is worth saying.
 const BAD: FormatError = FormatError::Corrupt("not a valid BMP");
 // Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
 const PIXEL_WORK: u64 = 8;

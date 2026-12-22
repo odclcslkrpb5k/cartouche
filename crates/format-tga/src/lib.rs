@@ -25,6 +25,7 @@ use cartouche_format::{
 #[derive(Debug)]
 pub struct Tga;
 
+// The answer for any file whose structure is wrong for a TGA, where no more is worth saying.
 const BAD: FormatError = FormatError::Corrupt("not a valid TGA");
 // The most pixels one byte of run-length data gives: a packet of a count byte and one pixel of
 // at least one byte repeats it up to 128 times (TGA 2.0 specification, image types 9 to 11).

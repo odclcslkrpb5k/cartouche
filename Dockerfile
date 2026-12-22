@@ -63,12 +63,12 @@ RUN cargo install --locked --root /opt/cargo cargo-fuzz@0.13.2 \
  && cargo fuzz --version
 ENV FUZZ_NIGHTLY=${FUZZ_NIGHTLY}
 
-# prove-checks and panic-sites, from the standard's own tools at a reviewed commit (TC-3, AD-7;
-# docs/plan.md §7): review what changed before moving the hash.
-ARG STANDARD_TOOLS=58aea6bfae79b937116867d6676911a94d2b89c7
+# prove-checks, panic-sites and rust-checks, from the standard's own tools at a reviewed commit
+# (TC-3, AD-7): review what changed before moving the hash, in docs/tool-reviews.md (a gate step).
+ARG STANDARD_TOOLS=67314da9e0b0e8b22ce9fbacf269c9d4b45b3ca4
 RUN cargo install --locked --root /usr/local \
       --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "${STANDARD_TOOLS}" \
-      prove-checks panic-sites \
+      prove-checks panic-sites rust-checks \
  && rm -rf /opt/cargo/registry /opt/cargo/git
 
 # rustup's default above is the pinned toolchain, so tools run outside /work (cargo deny's

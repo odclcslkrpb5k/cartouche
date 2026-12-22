@@ -1,28 +1,29 @@
-# Minimum non-ignored tests per test binary (tools/check-test-floor). Raise when tests are added;
+# Minimum non-ignored tests per test binary (rust-checks test-floor). Raise when tests are added,
+# with `rust-checks test-floor --record`;
 # lowering one is a decision recorded in the commit message.
 cartouche-cp3::bin/cartouche-cp3 1
-cartouche-display 12
-cartouche-format 18
-cartouche-format-bmp 9
-cartouche-format-gif 5
-cartouche-format-ico 1
-cartouche-format-jpeg 3
-cartouche-format-png 3
-cartouche-format-pnm 5
+cartouche-display 13
+cartouche-format 21
+cartouche-format-bmp 10
+cartouche-format-gif 6
+cartouche-format-ico 3
+cartouche-format-jpeg 4
+cartouche-format-png 9
+cartouche-format-pnm 6
 cartouche-format-qoi 3
 cartouche-format-svg 6
 cartouche-format-tga 7
-cartouche-format-tiff 1
+cartouche-format-tiff 5
 cartouche-format-webp 1
 cartouche-format::orientation_props 1
 cartouche-formats 4
-cartouche-formats::conformance 12
+cartouche-formats::conformance 16
 cartouche-formats::corpus 1
-cartouche-formats::peak 12
 cartouche-formats::meter 5
+cartouche-formats::peak 13
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
-cartouche-pipeline 37
+cartouche-pipeline 39
 cartouche-pipeline::colour 2
 cartouche-pipeline::fit_props 3
-cartouche::bin/cartouche 66
+cartouche::bin/cartouche 78

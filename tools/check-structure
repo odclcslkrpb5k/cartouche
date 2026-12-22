@@ -17,17 +17,8 @@ code_grep() { # pattern, paths...
   grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' <<<"$out" || true
 }
 
-# 1. [workspace.lints] reaches only members that opt in; one that does not is silently unlinted
-#    (Rust appendix, LN-1).
+# 1. (Lints and profiles, per member: the gate's "workspace lints" step.)
 for manifest in crates/*/Cargo.toml; do
-  if ! awk '/^\[lints\]$/ { in_lints = 1; next } /^\[/ { in_lints = 0 }
-            in_lints && /^workspace = true$/ { found = 1 } END { exit !found }' "$manifest"; then
-    bad "$manifest: missing \"[lints] workspace = true\""
-  fi
-  # A member's [profile] is ignored with only a warning (Rust appendix, CP-3).
-  if grep -qE '^\[profile' "$manifest"; then
-    bad "$manifest: [profile] belongs in the root manifest only"
-  fi
   # Versions live in [workspace.dependencies], exactly pinned; members only inherit them.
   awk -v m="$manifest" '
     /^\[(dependencies|dev-dependencies|build-dependencies|target\..*dependencies)\]$/ { deps = 1; next }
@@ -183,28 +174,10 @@ for dir in crates/format crates/metadata crates/format-*; do
     bad "$dir/clippy.toml: not a link to tools/decoder-clippy.toml (CD-6)"
 done
 
-# 10. A constant set from a literal says what it is and why (CD-9): a comment directly above it,
-#     or above the run of constants it belongs to. 0, 1 and "" explain themselves; test modules
-#     are not checked. The comment's sufficiency stays the author's judgement.
-# shellcheck disable=SC2016 # the perl program's $ are perl's
-uncommented=$(find crates -path '*/src/*' -name '*.rs' -print0 | sort -z | xargs -0 perl -ne '
-  BEGIN { @prev = () }
-  $test = 1 if /^#\[cfg\(test\)\]/;
-  my $line = $_;
-  if (!$test && /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+[A-Z0-9_]+\s*:[^=]+=\s*(-?[0-9][0-9_a-fA-Fx.]*(?:[uif](?:8|16|32|64|128|size))?|b?"[^"]*"|b\x27.\x27)\s*;/ && $1 !~ /^(0|1|"")$/) {
-    my $ok = 0;
-    for my $p (reverse @prev) {
-      next if $p =~ /^\s*#\[/ || $p =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s/;
-      $ok = $p =~ m{^\s*//};
-      last;
-    }
-    print "$ARGV:$.: $line" unless $ok;
-  }
-  push @prev, $line; shift @prev if @prev > 64;
-  if (eof) { close ARGV; @prev = (); $test = 0 }
-' || true)
-[[ -z "$uncommented" ]] || bad "a constant with no comment saying what it is and why (CD-9):
-$uncommented"
+# 10. No test binary may have a floor of 0 (TS-8): rust-checks takes one as the record that a binary
+#     has no test to run, and here every one must have a test that runs.
+zero=$(grep -nE '^[^#]* 0+$' tools/test-floor.txt || true)
+[[ -z "$zero" ]] || bad "tools/test-floor.txt: a floor of 0: $zero"
 
 if ((fail)); then exit 1; fi
 printf 'structure: ok (%s shipped dependencies)\n' "$(grep -c . <<<"$shipped" || true)"

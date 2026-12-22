@@ -696,3 +696,21 @@ plant_probe_rule_disabled() {
 
 # A decoder left out of the panic inventory's crate list: its panics would go unreviewed.
 plant_panic_crate_forgotten() { sed -i '/^cartouche-format-qoi$/d' tools/panic-crates.txt; }
+
+# Source code named as an image, with a NUL in it: a check that trusts the name, or takes a NUL for
+# binary, passes over the character that reverses the text after it.
+plant_source_named_as_image() { printf 'fn planted() {} // \342\200\256\0\n' > assets/planted.png; }
+
+# A test binary said to need no test.
+plant_floor_of_zero() { sed -i 's/^cartouche-format-qoi [0-9]*$/cartouche-format-qoi 0/' tools/test-floor.txt; }
+
+# A new file of tests, none of which runs.
+plant_test_file_asleep() {
+  mkdir -p crates/format/tests
+  printf '//! Planted.\n#[test]\n#[ignore = "planted"]\nfn asleep() {}\n' > crates/format/tests/asleep.rs
+}
+
+# The shared tools moved to a commit nobody here has reviewed.
+plant_tool_moved_unreviewed() {
+  sed -i 's/^ARG STANDARD_TOOLS=.*/ARG STANDARD_TOOLS=58aea6bfae79b937116867d6676911a94d2b89c8/' Dockerfile
+}

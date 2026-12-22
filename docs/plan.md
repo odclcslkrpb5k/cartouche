@@ -672,14 +672,19 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     prints anyway, one any failure meets, a killed gate), hung on one and stopped at one. What
     ours did and theirs does not, finding the crates by itself, tools/check-structure §3b now
     does (plant `panic_crate_forgotten`).
+    **rust-checks joined them the same day** (hidden characters, unexplained constants, workspace
+    lints, test floors, and a review on record for every tool pin), on the same condition, once
+    three things ours caught and it missed were corrected there. It sees more than ours did: eight
+    more kinds of hidden character, source code named as an image with a NUL in it, constants set
+    from an expression. Every review is in docs/tool-reviews.md.
   - CD-6, a decoder reaches nothing outside its bytes (met 2026-12-20): each crate that reads
     outside data, but the pipeline, links its clippy.toml to `tools/decoder-clippy.toml`, which
     refuses hashed collections, clocks, files, the environment, output, exit, threads, the core
     count and fontdb's font loading (tools/check-structure §9; plants `decoder_reads_env`,
     `decoder_lint_unlinked`). Two exceptions, each an `#[expect]`: JPEG's core count, SVG's
     system fonts.
-  - CD-9's check (met 2026-12-20): tools/check-structure §10 refuses a literal constant with no
-    comment above it or its group (plant `constant_unexplained`).
+  - CD-9's check (met 2026-12-20; rust-checks since 2026-12-21): a constant set from a literal
+    with no comment on it or its group is refused (plant `constant_unexplained`).
   - BD-10 for every decoder (2026-12-20; PNG 2026-12-21). JPEG, GIF and PNG meter in
     paranoid-codecs, under
     our `Limits::max_work` (2^34 units, about 17 s). BMP, TGA, PNM, QOI and ICO charge a

@@ -26,6 +26,7 @@ use cartouche_format::{
 #[derive(Debug)]
 pub struct Ico;
 
+// The answer for any file whose structure is wrong for an icon or cursor, where no more is worth saying.
 const BAD: FormatError = FormatError::Corrupt("not a valid ICO or CUR");
 // PNG's 8-byte signature (PNG specification 5.2): an icon entry that starts with it is a PNG, not a
 // BMP without its file header.

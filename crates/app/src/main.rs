@@ -22,6 +22,7 @@ const VERSION: &str = match option_env!("CARTOUCHE_VERSION") {
     Some(_) | None => "dev",
 };
 
+// What `cartouche --help` prints: the arguments, and the keys, which nothing on screen shows.
 const HELP: &str = "\
 usage: cartouche FILE
        cartouche --from-clipboard
