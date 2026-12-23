@@ -24,7 +24,7 @@ mod size;
 
 pub use animation::{Animation, Frame, Passes, clamp_delay};
 pub use bytes::ByteReader;
-pub use image::{Channels, Format, FormatError, ImageInfo, Limits, Magic, Raster};
+pub use image::{Channels, Extent, Format, FormatError, ImageInfo, Limits, Magic, Raster};
 pub use layout::PixelLayout;
 pub use meter::{Meter, TOO_MUCH_WORK, fits, reserved, units, zeroed};
 pub use orientation::Orientation;

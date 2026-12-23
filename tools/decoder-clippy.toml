@@ -31,7 +31,7 @@ disallowed-methods = [
     { path = "std::thread::Builder::spawn", reason = "a decoder starts no thread" },
     { path = "std::thread::scope", reason = "a decoder starts no thread" },
     { path = "std::thread::available_parallelism", reason = "a decoder reads no system state" },
-    { path = "usvg::fontdb::Database::load_system_fonts", reason = "a decoder reads only the bytes it is given" },
-    { path = "usvg::fontdb::Database::load_fonts_dir", reason = "a decoder reads only the bytes it is given" },
-    { path = "usvg::fontdb::Database::load_font_file", reason = "a decoder reads only the bytes it is given" },
+    { path = "fontdb::Database::load_system_fonts", reason = "a decoder reads only the bytes it is given" },
+    { path = "fontdb::Database::load_fonts_dir", reason = "a decoder reads only the bytes it is given" },
+    { path = "fontdb::Database::load_font_file", reason = "a decoder reads only the bytes it is given" },
 ]

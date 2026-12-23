@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-svg"
-description = "SVG and SVGZ for Cartouche, through `resvg` (docs/plan.md §5)."
+description = "SVG and SVGZ for Cartouche, through paranoid-svg (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,9 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
-resvg.workspace = true
+paranoid-svg.workspace = true
+paranoid-font.workspace = true
+fontdb.workspace = true
 flate2.workspace = true
 
 [lints]

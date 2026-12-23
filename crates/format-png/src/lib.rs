@@ -346,7 +346,7 @@ impl Animation for ApngAnimation {
 #[cfg(test)]
 mod tests {
     use super::Png;
-    use cartouche_format::{Format, FormatError, Limits, Meter, TOO_MUCH_WORK};
+    use cartouche_format::{Extent, Format, FormatError, Limits, Meter, TOO_MUCH_WORK};
 
     /// An 8-bit RGB PNG from the conformance fixtures.
     const RGB8: &[u8] = include_bytes!("../../formats/tests/fixtures/png/rgb8.png");
@@ -404,11 +404,11 @@ mod tests {
         let whole = RGB8;
         let info = Png.probe(whole, Limits::default()).unwrap();
         let all = Png.decode(whole, &info, info.stored, Limits::default()).unwrap();
-        assert!(all.complete);
+        assert_eq!(all.extent, Extent::Whole);
         // The last image data and IEND gone: paranoid-png decodes what is there, as incomplete.
         let cut = whole.get(..whole.len() - 40).unwrap();
         let part = Png.decode(cut, &info, info.stored, Limits::default()).unwrap();
-        assert!(!part.complete);
+        assert_eq!(part.extent, Extent::Damaged);
         assert_eq!(part.pixels[..64 * 3], all.pixels[..64 * 3], "the first row is there");
         assert_ne!(part.pixels, all.pixels);
     }

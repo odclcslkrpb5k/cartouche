@@ -77,7 +77,7 @@ Why, measured against the goals and the ladder:
   repaint path we don't own.
 - **`x11rb` speaks the X protocol in pure Rust (Substitute).** No Xlib, no `dlopen`.
 - **Pure-Rust decoders (Substitute) narrow the memory-safety bug class, but don't remove it.**
-  zune-jpeg, fast_image_resize, tiny-skia and moxcms use SIMD `unsafe` internally. Containment
+  fast_image_resize and moxcms use SIMD `unsafe` internally. Containment
   is in §7 ("Panics and containment"), and it is weaker than "a panic is caught".
 - **X11 only** (owner, 2026-12-12). A Wayland backend would replace only `display`.
 
@@ -94,7 +94,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | WebP | `image-webp` | |
 | TIFF | `paranoid-tiff` (from 2026-12-22; §11) | No `unsafe`, samples equal to libtiff's, work metered. Uncompressed, PackBits, LZW, Deflate, fax (Group 3, Group 4, modified Huffman) and JPEG; strips and tiles; grey and palettes of 1 to 16 bits, RGB, CMYK, YCbCr; the full-resolution page. Refused by name: old-style JPEG, Lab, signed and floating-point samples. It replaced `tiff` |
 | BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
-| SVG and SVGZ | `resvg` / `usvg` (`text`, `system-fonts`, `memmap-fonts`) | rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). Embedded raster images are not drawn (they would bring second copies of every decoder) |
+| SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
 | Resampling | `fast_image_resize` | 3-channel, sRGB space for the first frame (§4.3) |
 | Errors | `thiserror` | |
@@ -922,7 +922,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
 - **M3: the remaining still formats,** each proving the drop-in rule.
   **Status (2026-12-13): done.** GIF, WebP and TIFF through
   image-rs crates; BMP, ICO/CUR, TGA, QOI and PNM through our own decoders; SVG and SVGZ
-  through resvg. Every format: conformance fixtures against independent encoders and
+  through resvg (paranoid-svg since 2026-12-23). Every format: conformance fixtures against independent encoders and
   renderers (most decode exactly; lossy WebP matches libwebp bit for bit; SVG against librsvg
   within measured anti-aliasing tolerances), fuzz seeds and fuzzing (a real JPEG bug found and
   fixed), a peak-memory ceiling, and plants. SVG text is drawn (owner, 2026-12-13).
@@ -1347,6 +1347,18 @@ Added 2026-12-12 (requirements for later milestones):
   (the owner's 16.8 MP photo 235 to 670 ms slower); `a8d3312` is faster than `tiff` on every
   compressed photo and at most 9 ms slower on an uncompressed one. GIF gains as much from the same LZW: the 12 MP
   photo 253 to 145 ms (docs/perf-baseline.md).
+
+- **paranoid-svg adopted (owner, 2026-12-23):** "Yes, switch." At `a48ff2b`, which every paranoid
+  crate here moves to. 44 crates go, `resvg`, `usvg` and `tiny-skia` among them. Of 14,489 drawings
+  under /usr/share, 113 differ from resvg in more than 1% of pixels; when 117 did, librsvg was
+  nearer to the new one in 101 and to the old in 2. 115 large ones take a quarter less time in all;
+  the owner accepted 6 that take over 20 ms longer, 34 ms at most (docs/perf-baseline.md). Embedded
+  images are now drawn. **Left out is not damaged (`Extent`):** a sound drawing can lack something,
+  a linked file (never opened) or a character no font has. It is shown, even if empty, and the title
+  says "shown in part". Taken as damaged, 11 of Inkscape's own icons would have been refused. The
+  two are told apart by a type, not a flag (Eliminate). A cut-short SVG says the same, since the
+  renderer does not say which it was.
+
 Open: none.
 
 ## 12. Known risks

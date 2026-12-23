@@ -10,7 +10,7 @@ cartouche-format-jpeg 4
 cartouche-format-png 9
 cartouche-format-pnm 6
 cartouche-format-qoi 3
-cartouche-format-svg 6
+cartouche-format-svg 14
 cartouche-format-tga 7
 cartouche-format-tiff 3
 cartouche-format-webp 1

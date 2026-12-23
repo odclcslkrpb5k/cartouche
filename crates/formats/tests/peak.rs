@@ -170,7 +170,7 @@ fn svg_render_peak_stays_within_its_ceiling() {
     let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='3000'>\
         <rect width='4000' height='3000' fill='#336699'/>\
         <circle cx='2000' cy='1500' r='1200' fill='#ffcc00' fill-opacity='0.5'/></svg>";
-    // Measured 4 (M3).
+    // Measured 4 (M3; and with paranoid-svg, 2026-12-22).
     let per = peak_of("large.svg", svg);
     assert!(per <= 5, "{per} bytes a pixel");
 }

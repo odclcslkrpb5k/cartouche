@@ -55,20 +55,21 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 png = { version = "=0.18.1", default-features = false }
 # JPEG: paranoid-jpeg (owner, 2026-12-20; docs/plan.md §11), from git at a full commit: no
 # unsafe, output equal to libjpeg-turbo's, its work metered. `threads` only when we ask for them.
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a8d3312bdaf11f86ec5580d61051ca748b6bbdbf", features = ["threads"] }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a48ff2b76e0c2fafd1e44115aeb551e0531bd33c", features = ["threads"] }
 # GIF: paranoid-gif (owner, 2026-12-20; §11), the same repository and commit (one commit of each
 # git crate: tools/check-structure §7b).
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a8d3312bdaf11f86ec5580d61051ca748b6bbdbf" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a48ff2b76e0c2fafd1e44115aeb551e0531bd33c" }
 # PNG and APNG: paranoid-png (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a8d3312bdaf11f86ec5580d61051ca748b6bbdbf" }
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a48ff2b76e0c2fafd1e44115aeb551e0531bd33c" }
 image-webp = { version = "=0.2.5", default-features = false }
 # TIFF: paranoid-tiff (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-tiff = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a8d3312bdaf11f86ec5580d61051ca748b6bbdbf" }
-# SVG (docs/plan.md §5): text with system fonts (owner, 2026-12-13), memory-mapped (a scan of
-# 659 fonts took 350-780 ms reading them whole, 43-170 ms mapped), scanned only for an SVG with
-# text; no raster images (they would bring zune-jpeg
-# and second copies of our decoders), no svgz (we inflate SVGZ ourselves, with a cap).
-resvg = { version = "=0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+paranoid-tiff = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a48ff2b76e0c2fafd1e44115aeb551e0531bd33c" }
+# SVG: paranoid-svg and paranoid-font (owner, 2026-12-21; docs/plan.md §11), the same repository and
+# commit. The system's fonts are found by fontdb, memory-mapped (a scan of 659 took 350-780 ms
+# reading them whole, 43-170 ms mapped), and only for an SVG with text.
+paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a48ff2b76e0c2fafd1e44115aeb551e0531bd33c" }
+paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "a48ff2b76e0c2fafd1e44115aeb551e0531bd33c" }
+fontdb = { version = "=0.24.0", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 # Already shipped through png; used directly to inflate SVGZ with a size cap.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 # Resampling (SIMD, unsafe inside: reviewed in docs/dependencies.md) and colour management.

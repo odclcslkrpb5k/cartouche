@@ -265,6 +265,26 @@ plant_svgz_uncapped() {
     crates/format-svg/src/lib.rs
 }
 
+# A sound SVG that links to another file is refused as damaged (11 of Inkscape's icons, 2026-12-23).
+plant_svg_left_out_refused() {
+  sed -i 's/^        Ok(if image.complete { raster } else { raster.left_out() })$/        if image.complete { Ok(raster) } else { raster.cut_short() }/' crates/format-svg/src/lib.rs
+}
+
+# And one shown is called damaged in the title.
+plant_svg_left_out_called_damaged() {
+  sed -i 's/^const LEFT_OUT: \&str = "shown in part";$/const LEFT_OUT: \&str = "damaged, in part";/' crates/app/src/decode.rs
+}
+
+# The search for characters no font has goes on for as long as the file asks: a minute for 9 kB.
+plant_svg_font_search_unbounded() {
+  sed -i 's/filter(|&n| n <= MAX_OPENED)/filter(|\&n| n > 0 || n <= MAX_OPENED)/' crates/format-svg/src/fonts.rs
+}
+
+# A character the asked font lacks is looked for in no other.
+plant_svg_no_other_font() {
+  sed -i 's/^        read(found?)$/        read(found.filter(|_| asked.weight == 0)?)/' crates/format-svg/src/fonts.rs
+}
+
 # The error frame without its logo (plan §4.6): no logo ever fits.
 plant_error_logo_missing() {
   sed -i 's/^    let room = window.width().min(window.height()).saturating_sub(32);$/    let room = window.width().min(window.height()).saturating_sub(100_000);/' \
@@ -430,7 +450,7 @@ plant_png_partial_unmarked() {
 
 # The title does not say that an image is shown in part.
 plant_damage_not_said() {
-  sed -i 's/^            note = notes(pyramid.base().complete, why);$/            note = notes(pyramid.base().size.pixels() > 0, why);/' crates/app/src/decode.rs
+  sed -i 's/^        Extent::Damaged => DAMAGED,$/        Extent::Damaged => return note.filter(|n| n.as_str() != DAMAGED),/' crates/app/src/decode.rs
 }
 
 # PNG: paranoid-png's work not charged to the caller's meter (an ICO's PNG entry runs free).

@@ -1,15 +1,16 @@
-//! SVG and SVGZ (docs/plan.md §5), parsed by `usvg` and drawn by `resvg` (tiny-skia).
+//! SVG and SVGZ (docs/plan.md §5), drawn by paranoid-svg: our owner's own renderer (plan §11), no
+//! `unsafe`, its work metered and its memory bounded.
 //!
 //! A vector image is drawn at the size it will show: `decode` renders at the hint, never above
 //! the intrinsic size the probe reported (fit never upscales). An intrinsic size beyond the
 //! limits is scaled down to fit them, not refused: an SVG can always be drawn smaller.
 //!
-//! SVGZ is inflated here, with a cap, before usvg sees it (usvg's own inflate has none). Text is
-//! drawn with the system's fonts (owner, 2026-12-13), loaded once per helper process and only
-//! when an SVG's text needs a font, in `decode`: the probe parses without fonts, since the
-//! size never depends on them, so the font scan overlaps the window manager's map. Not drawn:
-//! embedded raster images (they would bring a second copy of every raster decoder). External
-//! files are never read. Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
+//! SVGZ is inflated here, with a cap. Text is drawn with the system's fonts (owner, 2026-12-13),
+//! found once per helper process and only when an SVG's text needs one, in `decode`: the size never
+//! depends on them, so the scan overlaps the window manager's map. paranoid-svg opens no file:
+//! images are drawn from `data:` addresses only, and fonts are the bytes handed to it (`fonts`).
+//! What it cannot draw it leaves out, and the raster says so. Reads outside data, so
+//! it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
@@ -24,9 +25,12 @@
 
 use cartouche_format::{
     Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    TOO_MUCH_WORK,
 };
-use resvg::{tiny_skia, usvg};
+use fonts::{FONTS, SystemFonts};
 use std::io::Read as _;
+
+mod fonts;
 
 #[derive(Debug)]
 pub struct Svg;
@@ -117,26 +121,6 @@ fn looks_like_svg(head: &[u8]) -> bool {
     root_is_svg(window)
 }
 
-/// The system's fonts, scanned once per process (memory-mapped: only their headers are read).
-/// Measured on the owner's desktop (659 fonts, 2026-12-13): 43-170 ms warm to cold, against
-/// 350-780 ms reading every file whole; so the scan starts on a thread as soon as the probe sees
-/// text, and runs while the window manager maps the window.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SVG text is drawn with the system's fonts (owner, 2026-12-13; plan §2)"
-)]
-static FONTS: std::sync::LazyLock<std::sync::Arc<usvg::fontdb::Database>> =
-    std::sync::LazyLock::new(|| {
-        let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        installed_generics(&mut db);
-        std::sync::Arc::new(db)
-    });
-
-/// The resolver over [`FONTS`]; it waits for the scan if it is still running.
-static SYSTEM_FONTS: std::sync::LazyLock<usvg::FontdbResolver> =
-    std::sync::LazyLock::new(|| usvg::FontdbResolver::new(|| std::sync::Arc::clone(&*FONTS)));
-
 /// Whether the SVG may have text: a `text` element, with any prefix (`<text` or `:text`, then a
 /// space, `>` or `/`). Only decides whether to start the font scan early; a false positive
 /// (the word in a comment) costs a scan, never a wrong image.
@@ -146,65 +130,31 @@ fn has_text(svg: &[u8]) -> bool {
     })
 }
 
-/// Generic families (`sans-serif`, `serif`, `monospace`) mapped to installed fonts. fontdb takes
-/// the first name in fontconfig's preference list even when that font is not installed, which
-/// left generic text undrawn (M3: zero glyphs with `DejaVu` installed). Its choice stays if
-/// installed; otherwise the first installed of the usual Linux preferences; otherwise any.
-fn installed_generics(db: &mut usvg::fontdb::Database) {
-    use usvg::fontdb::Family;
-    type Set = fn(&mut usvg::fontdb::Database, String);
-    let installed = |db: &usvg::fontdb::Database, name: &str| {
-        db.faces().any(|f| f.families.iter().any(|(family, _)| family.eq_ignore_ascii_case(name)))
-    };
-    let any = db.faces().find_map(|f| f.families.first().map(|(name, _)| name.clone()));
-    let generics: [(Family<'_>, &[&str], Set); 3] = [
-        (
-            Family::SansSerif,
-            &["DejaVu Sans", "Noto Sans", "Liberation Sans", "Cantarell", "Arial", "FreeSans"],
-            usvg::fontdb::Database::set_sans_serif_family::<String>,
-        ),
-        (
-            Family::Serif,
-            &["DejaVu Serif", "Noto Serif", "Liberation Serif", "Times New Roman", "FreeSerif"],
-            usvg::fontdb::Database::set_serif_family::<String>,
-        ),
-        (
-            Family::Monospace,
-            &["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Courier New", "FreeMono"],
-            usvg::fontdb::Database::set_monospace_family::<String>,
-        ),
-    ];
-    for (generic, preferred, set) in generics {
-        let current = db.family_name(&generic).to_owned();
-        if installed(db, &current) {
-            continue;
-        }
-        let choice = preferred
-            .iter()
-            .find(|name| installed(db, name))
-            .map(|name| (*name).to_owned())
-            .or_else(|| any.clone());
-        if let Some(name) = choice {
-            set(db, name);
-        }
+/// Our limits, in paranoid-svg's terms, work included, for a picture of at most `max_pixels`.
+fn their_limits(limits: Limits, max_pixels: u64) -> paranoid_svg::Limits {
+    paranoid_svg::Limits {
+        max_side: limits.max_side,
+        max_pixels,
+        max_work: limits.max_work,
+        ..paranoid_svg::Limits::default()
     }
 }
 
-/// Parses `svg`, with the system's fonts for its text if `fonts`, or none (sizes only).
-fn parse(svg: &[u8], fonts: bool) -> Result<usvg::Tree, FormatError> {
-    let options = usvg::Options::default();
-    let mut resolvers = usvg::Resolvers::default();
-    if fonts {
-        resolvers.font = &*SYSTEM_FONTS;
+fn error(e: paranoid_svg::Error) -> FormatError {
+    match e {
+        paranoid_svg::Error::NotSvg => FormatError::Corrupt("not a valid SVG"),
+        paranoid_svg::Error::NoSize => FormatError::Corrupt("an SVG without a size"),
+        paranoid_svg::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
+        paranoid_svg::Error::WorkLimit => TOO_MUCH_WORK,
+        paranoid_svg::Error::OutOfMemory => FormatError::TooLarge { width: 0, height: 0 },
+        paranoid_svg::Error::Encoding => FormatError::Unsupported("an SVG in this encoding"),
+        paranoid_svg::Error::NoFont => FormatError::Unsupported("an SVG font"),
     }
-    usvg::Tree::from_data(svg, &options, &resolvers)
-        .map_err(|_e| FormatError::Corrupt("not a valid SVG"))
 }
 
 /// The intrinsic size, rounded up, scaled down to fit `limits` if it exceeds them.
-fn intrinsic(tree: &usvg::Tree, limits: Limits) -> Result<Size, FormatError> {
-    let s = tree.size();
-    let (w, h) = (f64::from(s.width()), f64::from(s.height()));
+fn intrinsic(info: paranoid_svg::Info, limits: Limits) -> Result<Size, FormatError> {
+    let (w, h) = (info.width, info.height);
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return Err(FormatError::Corrupt("an SVG without a size"));
     }
@@ -244,7 +194,8 @@ impl Format for Svg {
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
         let svg = text(data, MAX_INFLATED)?;
-        let tree = parse(&svg, false)?;
+        let own = paranoid_svg::probe(&svg, their_limits(limits, limits.max_pixels), &mut 0)
+            .map_err(error)?;
         if has_text(&svg) {
             // Detached: the scan's result is a static, and decode waits for it if needed. A thread
             // that cannot be had (the helper's address-space cap) is not an error: decode scans
@@ -255,7 +206,7 @@ impl Format for Svg {
             )]
             drop(std::thread::Builder::new().spawn(|| std::sync::LazyLock::force(&FONTS)));
         }
-        let stored = intrinsic(&tree, limits)?;
+        let stored = intrinsic(own, limits)?;
         limits.check(stored)?;
         Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None })
     }
@@ -268,7 +219,6 @@ impl Format for Svg {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         let svg = text(data, MAX_INFLATED)?;
-        let tree = parse(&svg, true)?;
         // Drawn at the hint, within the intrinsic size; the aspect comes from the hint, which
         // the planner made from the intrinsic size.
         let size = Size::new(
@@ -277,27 +227,23 @@ impl Format for Svg {
         )
         .ok_or(FormatError::Corrupt("zero-sized SVG target"))?;
         limits.check(size)?;
-        let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height())
-            .ok_or(FormatError::TooLarge { width: size.width(), height: size.height() })?;
-        let s = tree.size();
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_precision_loss,
-            reason = "pixel sizes far below 2^24"
-        )]
-        let transform = tiny_skia::Transform::from_scale(
-            size.width() as f32 / s.width(),
-            size.height() as f32 / s.height(),
-        );
-        resvg::render(&tree, transform, &mut pixmap.as_mut());
-        Raster::new(size, Channels::Rgba, pixmap.take_demultiplied())
+        let target = paranoid_svg::Size::new(size.width(), size.height())
+            .ok_or(FormatError::Corrupt("zero-sized SVG target"))?;
+        // Each layer of a drawing is as large as the picture: that, and no more, is allowed.
+        let theirs = their_limits(limits, size.pixels());
+        let image = paranoid_svg::render(&svg, target, &SystemFonts::default(), theirs, &mut 0)
+            .map_err(error)?;
+        let raster = Raster::new(size, Channels::Rgba, image.raster.into_samples())?;
+        // Incomplete is not damaged: Inkscape's own icons link to a file beside them, which is not
+        // opened, and 11 of them hold nothing else (2026-12-23).
+        Ok(if image.complete { raster } else { raster.left_out() })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Svg, looks_like_svg, root_is_svg};
-    use cartouche_format::{Channels, Format, Limits, Size};
+    use super::{Svg, looks_like_svg, root_is_svg, their_limits};
+    use cartouche_format::{Channels, Extent, Format, Limits, Size};
 
     const RED_SQUARE: &[u8] =
         b"<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='20' height='20' fill='red'/></svg>";
@@ -387,5 +333,34 @@ mod tests {
         assert!(Svg.magic().matches(&gz[..gz.len() / 2]));
         assert!(!Svg.magic().matches(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]));
         assert_eq!(Svg.probe(&gz, Limits::default()).unwrap().stored, Size::new(40, 20).unwrap());
+    }
+
+    #[test]
+    fn a_sound_drawing_that_links_to_a_file_is_shown_without_it() {
+        for (beside, dark) in [("", 0), ("<rect width='5' height='10'/>", 50)] {
+            let svg = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>{beside}<image width='9' height='9' href='beside.svg'/></svg>"
+            );
+            let info = Svg.probe(svg.as_bytes(), Limits::default()).unwrap();
+            let r = Svg.decode(svg.as_bytes(), &info, info.stored, Limits::default()).unwrap();
+            let opaque = r.pixels.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
+            assert_eq!((r.extent, opaque), (Extent::LeftOut, dark));
+        }
+    }
+
+    #[test]
+    fn a_character_the_asked_font_lacks_comes_from_another() {
+        // Arabic: in DejaVu Sans, not in DejaVu Serif.
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><text x='5' y='40' font-size='40' font-family='DejaVu Serif'>\u{639}</text></svg>".as_bytes();
+        let info = Svg.probe(svg, Limits::default()).unwrap();
+        let r = Svg.decode(svg, &info, info.stored, Limits::default()).unwrap();
+        assert_eq!(r.extent, Extent::Whole);
+    }
+
+    #[test]
+    fn every_limit_is_handed_on() {
+        let ours = Limits { max_side: 11, max_pixels: 22, max_bytes: 33, max_work: 44 };
+        let theirs = their_limits(ours, 7);
+        assert_eq!((theirs.max_side, theirs.max_pixels, theirs.max_work), (11, 7, 44));
     }
 }

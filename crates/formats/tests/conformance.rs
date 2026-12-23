@@ -9,7 +9,7 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, Limits, Meter, Orientation, Raster, Size, TOO_MUCH_WORK,
+    Channels, Extent, Format, FormatError, Limits, Meter, Orientation, Raster, Size, TOO_MUCH_WORK,
 };
 use cartouche_formats::{ALL, sniff};
 use std::path::{Path, PathBuf};
@@ -376,8 +376,8 @@ fn shown_in_part(whole: &[u8], cut: &[u8], name: &str) {
         r.pixels.chunks(r.channels.count()).take(pixels).flat_map(|p| [p[0], p[1], p[2]]).collect()
     };
     let (all, part) = (decode(whole), decode(cut));
-    assert!(all.complete, "{name}: whole");
-    assert!(!part.complete, "{name}: cut short");
+    assert_eq!(all.extent, Extent::Whole, "{name}");
+    assert_eq!(part.extent, Extent::Damaged, "{name}");
     assert_eq!(part.size, all.size, "{name}: the image's own size");
     let row = all.size.width() as usize;
     assert_eq!(rgb(&part, row), rgb(&all, row), "{name}: the first row is there");
@@ -405,7 +405,7 @@ fn a_file_cut_short_is_shown_as_far_as_it_goes() {
         let format = sniff(data).unwrap();
         let info = format.probe(data, Limits::default()).unwrap();
         let part = format.decode(data, &info, info.stored, Limits::default()).unwrap();
-        assert!(!part.complete, "{name}");
+        assert_eq!(part.extent, Extent::Damaged, "{name}");
     }
 }
 
@@ -422,7 +422,7 @@ fn bytes_corrupted_in_the_middle_leave_a_picture() {
     let mut png = std::fs::read(dir.join("png/rgb8.png")).unwrap();
     let iend = png.windows(4).position(|w| w == b"IEND").unwrap();
     png[iend - 5] ^= 1; // the data block's CRC
-    assert!(!decode(&png).expect("shown").complete, "png");
+    assert_eq!(decode(&png).expect("shown").extent, Extent::Damaged, "png");
     for name in ["jpeg/baseline-420.jpg", "jpeg/progressive.jpg"] {
         let whole = std::fs::read(dir.join(name)).unwrap();
         let sos = whole.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
@@ -451,7 +451,7 @@ fn a_damaged_tiff_strip_costs_only_itself() {
     let mut data = whole.clone();
     data[last + 12] ^= 0xff;
     let (all, part) = (decode(&whole), decode(&data));
-    assert!(all.complete && !part.complete);
+    assert_eq!((all.extent, part.extent), (Extent::Whole, Extent::Damaged));
     let two_strips = 64 * 32 * 3;
     assert_eq!(part.pixels[..two_strips], all.pixels[..two_strips]);
 }
@@ -471,7 +471,7 @@ fn an_animation_cut_short_plays_its_whole_frames_and_a_first_frame_in_part() {
             let mut frames = Vec::new();
             let end = loop {
                 match animation.next_frame() {
-                    Ok(Some(f)) => frames.push(f.raster.complete),
+                    Ok(Some(f)) => frames.push(f.raster.extent == Extent::Whole),
                     other => break other.err(),
                 }
             };

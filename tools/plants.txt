@@ -64,6 +64,10 @@ tiff_partial_unmarked|tests|a_damaged_tiff_strip_costs_only_itself
 jpeg_partial_unmarked|tests|cut short
 svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype
 svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused
+svg_left_out_refused|tests|a_sound_drawing_that_links_to_a_file_is_shown_without_it
+svg_left_out_called_damaged|tests|a_damaged_file_is_shown_in_part_and_the_title_says_so
+svg_font_search_unbounded|tests|looking_for_characters_no_font_has_ends
+svg_no_other_font|tests|a_character_the_asked_font_lacks_comes_from_another
 error_logo_missing|tests|the_error_frame_centres_the_largest_logo_that_fits
 rotate_wrong_way|display (Xvfb flicker gate)|pixel \(.*\) run 0: VIOLATION: .*differs from the reference
 view_never_presented|display (Xvfb flicker gate)|VIOLATION: the image after the action was never shown

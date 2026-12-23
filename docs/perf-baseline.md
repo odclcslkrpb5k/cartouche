@@ -457,3 +457,17 @@ In process, interleaved, n=9, median ms, identical pixels. **The machine was in 
 | 12 MP photo GIF | 252.6 → 144.8 | 1554 → 831 |
 | 800×600 animation GIF, all 60 frames | 520.3 → 280.5 | |
 | 4K screenshot GIF | 38.5 → 19.7 | |
+
+## SVG: paranoid-svg against `resvg` 0.51.0 (2026-12-23)
+
+In process, alternating, 1800 px on the longer side, no fonts, the best of 3, over the 115 drawings
+above 60 kB under /usr/share that both draw alike. **The machine was in use** both times.
+
+| | `acc5c7f`, load about 3 | `a48ff2b` (adopted), load about 9 |
+|---|---|---|
+| Total, resvg → paranoid-svg | 12942 → 9519 ms | 19265 → 14465 ms |
+| Median | 50 → 44 ms | 72 → 60 ms |
+| Over 20 ms faster / slower | 34 / 6 | 34 / 8 |
+| Most lost by one | 34 ms (97 → 131) | 142 ms (1995 → 2137), which gained 118 at load 3 |
+
+The one with the least to spare is greybird.svg, a wallpaper of wide blurs: 575 → 601 ms.

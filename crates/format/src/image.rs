@@ -125,15 +125,25 @@ impl Channels {
     }
 }
 
+/// How much of its image a [`Raster`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extent {
+    Whole,
+    /// The readable part of a damaged file: what could not be read is whatever the format's decoder
+    /// leaves there (grey, black or transparent). See [`Raster::cut_short`].
+    Damaged,
+    /// A drawing without something it asks for: a linked file (none is ever opened), a character no
+    /// font here has, more work than is allowed. The file itself may be sound.
+    LeftOut,
+}
+
 /// Decoded pixels in stored axes, possibly at a reduced size (a JPEG decoded at 1/2, 1/4, 1/8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Raster {
     pub size: Size,
     pub channels: Channels,
     pub pixels: Vec<u8>,
-    /// False for a damaged file shown in part: what could not be read is whatever the format's
-    /// decoder leaves there (grey, black or transparent). See [`Raster::cut_short`].
-    pub complete: bool,
+    pub extent: Extent,
 }
 
 impl Raster {
@@ -145,7 +155,7 @@ impl Raster {
         if want != Some(pixels.len()) {
             return Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"));
         }
-        Ok(Self { size, channels, pixels, complete: true })
+        Ok(Self { size, channels, pixels, extent: Extent::Whole })
     }
 
     /// This raster as the readable part of a damaged file (owner, 2026-12-21: half a picture is
@@ -160,8 +170,16 @@ impl Raster {
         if pixels.all(|p| Some(p) == first) {
             return Err(FormatError::Truncated);
         }
-        self.complete = false;
+        self.extent = Extent::Damaged;
         Ok(self)
+    }
+
+    /// This raster as a drawing with something left out ([`Extent::LeftOut`]). Never an error, even
+    /// with nothing in it: the file may be sound, and empty but for what is missing.
+    #[must_use]
+    pub fn left_out(mut self) -> Self {
+        self.extent = Extent::LeftOut;
+        self
     }
 }
 
@@ -236,7 +254,7 @@ pub trait Format: Send + Sync + fmt::Debug {
 
 #[cfg(test)]
 mod tests {
-    use super::{Channels, FormatError, Limits, Magic, Raster};
+    use super::{Channels, Extent, FormatError, Limits, Magic, Raster};
     use crate::Size;
 
     #[test]
@@ -244,9 +262,9 @@ mod tests {
         let size = Size::new(3, 1).unwrap();
         let of = |px: &[u8]| Raster::new(size, Channels::Rgb, px.to_vec()).unwrap();
         let part = of(&[1, 2, 3, 0, 0, 0, 0, 0, 0]);
-        assert!(part.complete, "whole unless said otherwise");
+        assert_eq!(part.extent, Extent::Whole, "unless said otherwise");
         let shown = part.clone().cut_short().unwrap();
-        assert_eq!((shown.complete, &shown.pixels), (false, &part.pixels));
+        assert_eq!((shown.extent, &shown.pixels), (Extent::Damaged, &part.pixels));
         assert_eq!(of(&[128; 9]).cut_short(), Err(FormatError::Truncated), "all grey");
         let same = of(&[1, 2, 3, 1, 2, 3, 1, 2, 3]);
         assert_eq!(same.cut_short(), Err(FormatError::Truncated), "one colour, not one value");

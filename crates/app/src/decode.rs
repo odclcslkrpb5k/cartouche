@@ -5,8 +5,8 @@
 use crate::config::Transparency;
 use cartouche_display::FrameMemory;
 use cartouche_format::{
-    Animation, Channels, Format, FormatError, Frame as AnimFrame, ImageInfo, Limits, Orientation,
-    Passes, PixelLayout, Raster, Size,
+    Animation, Channels, Extent, Format, FormatError, Frame as AnimFrame, ImageInfo, Limits,
+    Orientation, Passes, PixelLayout, Raster, Size,
 };
 use cartouche_pipeline::{
     Backdrop, Plan, Pyramid, RenderError, Rendered, Underlay, Viewport, contain, render_image,
@@ -279,14 +279,17 @@ impl FrameSlot for FrameMemory {
 
 // The title's note for a damaged file whose readable part is showing (owner, 2026-12-21).
 const DAMAGED: &str = "damaged, shown in part";
+// And for a drawing with something left out, in a file that may be sound.
+const LEFT_OUT: &str = "shown in part";
 
 /// The title's notes for a raster: that it is only part of the image, then `note`.
-fn notes(raster_complete: bool, note: Option<String>) -> Option<String> {
-    match (raster_complete, note) {
-        (true, note) => note,
-        (false, None) => Some(DAMAGED.to_owned()),
-        (false, Some(note)) => Some(format!("{DAMAGED} — {note}")),
-    }
+fn notes(extent: Extent, note: Option<String>) -> Option<String> {
+    let part = match extent {
+        Extent::Whole => return note,
+        Extent::Damaged => DAMAGED,
+        Extent::LeftOut => LEFT_OUT,
+    };
+    Some(note.map_or_else(|| part.to_owned(), |note| format!("{part} — {note}")))
 }
 
 // The error when the shared frame (a memfd) cannot be mapped into this process.
@@ -399,7 +402,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let icc = info.icc.as_deref();
             let target = slot.frame().ok_or(NO_FRAME)?;
             let (drawn, why) = finish(&composed.raster, icc, orientation, params, under, target);
-            note = notes(composed.raster.complete, why);
+            note = notes(composed.raster.extent, why);
             micros[1..].copy_from_slice(&drawn?);
             Ok(())
         }
@@ -442,7 +445,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let icc = info.icc.as_deref();
             let target = slot.frame().ok_or(NO_FRAME)?;
             let (drawn, why) = finish(raster, icc, orientation, params, under, target);
-            note = notes(pyramid.base().complete, why);
+            note = notes(pyramid.base().extent, why);
             let drawn = drawn.map(|m| micros[1..].copy_from_slice(&m));
             *cache = Some(pyramid);
             drawn
@@ -701,7 +704,7 @@ mod tests {
         use super::{JobParams, Source, load, render};
         use crate::config::Transparency;
         use cartouche_display::FrameMemory;
-        use cartouche_format::PixelLayout;
+        use cartouche_format::{Extent, PixelLayout};
         use cartouche_pipeline::Plan;
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures");
         // A still, and a GIF (which is drawn as an animation of one frame).
@@ -738,8 +741,10 @@ mod tests {
             }
             std::fs::remove_file(&cut).unwrap();
         }
-        let both = super::notes(false, Some("no such file".into()));
+        let both = super::notes(Extent::Damaged, Some("no such file".into()));
         assert_eq!(both.as_deref(), Some("damaged, shown in part — no such file"));
+        // A drawing with something left out may be sound: it is not called damaged.
+        assert_eq!(super::notes(Extent::LeftOut, None).as_deref(), Some("shown in part"));
     }
 
     #[test]
