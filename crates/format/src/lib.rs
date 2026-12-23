@@ -15,17 +15,15 @@
 )]
 
 mod animation;
-mod bytes;
 mod image;
 mod layout;
-mod meter;
 mod orientation;
 mod size;
 
 pub use animation::{Animation, Frame, Passes, clamp_delay};
-pub use bytes::ByteReader;
-pub use image::{Channels, Extent, Format, FormatError, ImageInfo, Limits, Magic, Raster};
+pub use image::{
+    Channels, Extent, Format, FormatError, ImageInfo, Limits, Magic, Raster, TOO_MUCH_WORK,
+};
 pub use layout::PixelLayout;
-pub use meter::{Meter, TOO_MUCH_WORK, fits, reserved, units, zeroed};
 pub use orientation::Orientation;
 pub use size::Size;

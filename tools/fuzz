@@ -2,8 +2,8 @@
 # Fuzzes Cartouche's decoders (docs/plan.md §9, TS-16) for SECONDS a target, in the build
 # container:
 #   ./dev tools/fuzz SECONDS [TARGET...]
-# Targets: decode (every registered format through the registry), and bmp, ico, pnm, qoi and tga
-# (the decoders Cartouche wrote, alone, their work metered). All of them unless some are named.
+# Targets: decode, every registered format through the registry. (paranoid-codecs fuzzes each
+# decoder alone, its work metered.)
 # New inputs go to .cache/fuzz-corpus/TARGET; the committed corpus (fuzz/corpus/decode, every
 # format's fixtures) seeds every target read-only, so a run never dirties the tree. Crashes land
 # in .cache/fuzz-artifacts.
@@ -19,7 +19,7 @@ if ! [[ "$seconds" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 shift
-all=(decode bmp ico pnm qoi tga)
+all=(decode)
 targets=("$@")
 ((${#targets[@]} > 0)) || targets=("${all[@]}")
 for t in "${targets[@]}"; do

@@ -60,8 +60,8 @@ pub struct Limits {
     pub max_pixels: u64,
     /// The largest file read at all (docs/plan.md §5): checked against its size before reading.
     pub max_bytes: u64,
-    /// The most work one decode may do, in [`crate::Meter`] units (about a nanosecond each),
-    /// charged before it is done (BD-10).
+    /// The most work one decode may do, in units of about a nanosecond, charged before it is done
+    /// (BD-10): every decoder meters its own.
     pub max_work: u64,
 }
 
@@ -158,6 +158,31 @@ impl Raster {
         Ok(Self { size, channels, pixels, extent: Extent::Whole })
     }
 
+    /// A decoder's 8-bit samples, `count` a pixel, as RGB or RGBA: grey is widened, with its alpha
+    /// if it has one; the others are kept as they are.
+    ///
+    /// # Errors
+    /// [`FormatError`] if there is no such image, or `samples` is not exactly one.
+    pub fn from_samples(
+        width: u32,
+        height: u32,
+        count: usize,
+        samples: Vec<u8>,
+    ) -> Result<Self, FormatError> {
+        let size = Size::new(width, height).ok_or(FormatError::Corrupt("a zero-sized image"))?;
+        let (channels, pixels) = match count {
+            3 => (Channels::Rgb, samples),
+            4 => (Channels::Rgba, samples),
+            1 => (Channels::Rgb, samples.iter().flat_map(|&l| [l, l, l]).collect()),
+            2 => (
+                Channels::Rgba,
+                samples.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
+            ),
+            _ => return Err(FormatError::Unsupported("a layout of more than four samples")),
+        };
+        Self::new(size, channels, pixels)
+    }
+
     /// This raster as the readable part of a damaged file (owner, 2026-12-21: half a picture is
     /// better than none). One with nothing in it, every pixel the same, is still an error: a
     /// blank window would say less than the reason does.
@@ -196,6 +221,10 @@ pub enum FormatError {
     /// The bytes are not a valid image of this format.
     Corrupt(&'static str),
 }
+
+/// What a decode that would pass [`Limits::max_work`] reports, before any of that work is done.
+pub const TOO_MUCH_WORK: FormatError =
+    FormatError::Corrupt("an image that takes too much work to decode");
 
 impl fmt::Display for FormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -268,6 +297,20 @@ mod tests {
         assert_eq!(of(&[128; 9]).cut_short(), Err(FormatError::Truncated), "all grey");
         let same = of(&[1, 2, 3, 1, 2, 3, 1, 2, 3]);
         assert_eq!(same.cut_short(), Err(FormatError::Truncated), "one colour, not one value");
+    }
+
+    #[test]
+    fn samples_become_rgb_or_rgba() {
+        let of = |count, samples: &[u8]| {
+            Raster::from_samples(1, 1, count, samples.to_vec()).map(|r| (r.channels, r.pixels))
+        };
+        assert_eq!(of(1, &[7]), Ok((Channels::Rgb, vec![7, 7, 7])));
+        assert_eq!(of(2, &[7, 9]), Ok((Channels::Rgba, vec![7, 7, 7, 9])));
+        assert_eq!(of(3, &[1, 2, 3]), Ok((Channels::Rgb, vec![1, 2, 3])));
+        assert_eq!(of(4, &[1, 2, 3, 4]), Ok((Channels::Rgba, vec![1, 2, 3, 4])));
+        assert!(of(5, &[0; 5]).is_err() && of(0, &[]).is_err());
+        assert!(of(3, &[0; 4]).is_err(), "not exactly one image");
+        assert!(Raster::from_samples(0, 1, 3, Vec::new()).is_err());
     }
 
     #[test]

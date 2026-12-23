@@ -19,6 +19,7 @@
 
 use cartouche_format::{
     Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
+    TOO_MUCH_WORK,
 };
 use paranoid_jpeg::{ColorSpace, Scale, Transform};
 use std::num::NonZeroUsize;
@@ -53,9 +54,7 @@ fn error(e: paranoid_jpeg::Error, stored: Option<Size>) -> FormatError {
         paranoid_jpeg::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
         // Its work is capped (about 17 s) below the helper's deadline: a file built to make a
         // decoder spin, such as thousands of tiny progressive scans.
-        paranoid_jpeg::Error::WorkLimit => {
-            FormatError::Corrupt("a JPEG that takes too much work to decode")
-        }
+        paranoid_jpeg::Error::WorkLimit => TOO_MUCH_WORK,
         paranoid_jpeg::Error::OutOfMemory => match stored {
             Some(s) => FormatError::TooLarge { width: s.width(), height: s.height() },
             None => FormatError::Corrupt("a JPEG too large to decode"),

@@ -487,3 +487,17 @@ decoding is unchanged at `8e39b5c`, which was adopted.
 | 3.7 MP wallpaper, lossless | 29 → 40 |
 | 5.2 MP wallpaper, q95 (the most lost) | 36 → 48 |
 | 80 icons and small pictures, together | 59 → 44 |
+
+## The five small formats: paranoid-codecs `eda0191` against our own decoders (2026-12-23)
+
+In process, alternating, best of 7, load about 4, equal pixels from both. In ms. A 9 MP photo with
+grain unless it says otherwise; the new figures leave out widening grey to RGB, about 7 ms here.
+
+| File | old → new |
+|---|---|
+| PPM, PGM, PBM | 186 → 13, 81 → 4, 58 → 6 |
+| TGA: 24 bits, run-length, 256 colours, 32 bits | 128 → 24, 129 → 23, 122 → 14, 132 → 40 |
+| BMP: 24 bits, 256 colours, 32 bits | 67 → 10, 69 → 27, 188 → 36 |
+| QOI, 3 MP | 44 → 11 |
+| 1080p screenshot: BMP, PPM, QOI, TGA run-length | 15 → 2, 49 → 3, 29 → 7, 28 → 5 |
+| Icon to 256 px, of PNGs and of bitmaps | 2.1 → 1.0, 2.5 → 0.4 |

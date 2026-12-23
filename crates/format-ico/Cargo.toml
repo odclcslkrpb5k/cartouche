@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-ico"
-description = "ICO and CUR for Cartouche: our own decoder, no dependencies (docs/plan.md §5)."
+description = "ICO and CUR for Cartouche, through paranoid-ico (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,7 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
-cartouche-format-bmp.workspace = true
-cartouche-format-png.workspace = true
+paranoid-ico.workspace = true
 
 [lints]
 workspace = true

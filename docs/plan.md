@@ -93,7 +93,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | GIF | `paranoid-gif` (from 2026-12-20; §11) | No `unsafe`, indices equal to giflib's, work metered. It replaced `gif` |
 | WebP | `paranoid-webp` (from 2026-12-23; §11) | No `unsafe`, pixels equal to libwebp's, work metered. Animation frames are blended and cleared by us, in libwebp's arithmetic. It replaced `image-webp` |
 | TIFF | `paranoid-tiff` (from 2026-12-22; §11) | No `unsafe`, samples equal to libtiff's, work metered. Uncompressed, PackBits, LZW, Deflate, fax (Group 3, Group 4, modified Huffman) and JPEG; strips and tiles; grey and palettes of 1 to 16 bits, RGB, CMYK, YCbCr; the full-resolution page. Refused by name: old-style JPEG, Lab, signed and floating-point samples. It replaced `tiff` |
-| BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
+| BMP, ICO and CUR, TGA, QOI, PNM | `paranoid-bmp`, `-ico`, `-tga`, `-qoi`, `-pnm` (from 2026-12-23; §11) | No `unsafe`, work metered, a file cut short shown as far as it goes. An icon's picture past showing gives way to its next best. Refused by name: a JPEG or PNG inside a BMP, fax packing, 64 bits a pixel. They replaced our own decoders (M3), which gave the same pixels |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
 | Resampling | `fast_image_resize` | 3-channel, sRGB space for the first frame (§4.3) |
@@ -685,18 +685,12 @@ Changes since `beefb80` and where Cartouche stands. Six came from this project's
     system fonts.
   - CD-9's check (met 2026-12-20; rust-checks since 2026-12-21): a constant set from a literal
     with no comment on it or its group is refused (plant `constant_unexplained`).
-  - BD-10 for every decoder (2026-12-20; PNG 2026-12-21). JPEG, GIF and PNG meter in
-    paranoid-codecs, under
-    our `Limits::max_work` (2^34 units, about 17 s). BMP, TGA, PNM, QOI and ICO charge a
-    `Meter` before working; where a format bounds the pixels a byte can give (QOI 62, TGA runs
-    64, raw rows), a file whose data cannot hold its pixels is refused before a buffer is made,
-    and buffers come from `try_reserve`. Held by `crates/formats/tests/meter.rs` (every class
-    of input within 16x per unit, under 4 ns; a gate step in release), a conformance test (every
-    fixture refused one unit short), a peak test (a short file claiming 64 MP allocates nothing),
-    and a fuzz target per decoder (`tools/fuzz`). Deviation: buffers are sized by the image,
-    within the limits, not by the target, since these formats have no reduced decode; the
-    pipeline resamples after. PNG is lent what is left of a meter's allowance, so an ICO's PNG
-    entry is charged with its directory (`cartouche_format_png::decode_metered`).
+  - BD-10 for every decoder (2026-12-20; the last five 2026-12-23): each meters its own work in
+    paranoid-codecs, whose gate holds its cost per unit, under our `Limits::max_work` (2^34 units,
+    about 17 s). Here a conformance test holds that the limit reaches every decoder (plant
+    `png_work_uncharged`), and a peak test that a few bytes claiming a large image cost no more
+    than that image's one buffer. Deviation: buffers are sized by the image, within the limits, not
+    by the target, except where a format has a reduced decode; the pipeline resamples after.
 
 ### Lints (Galley's set, plus what this project needs)
 
@@ -921,7 +915,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   `powersave` machine, not the viewer).
 - **M3: the remaining still formats,** each proving the drop-in rule.
   **Status (2026-12-13): done.** GIF, WebP and TIFF through
-  image-rs crates; BMP, ICO/CUR, TGA, QOI and PNM through our own decoders; SVG and SVGZ
+  image-rs crates; BMP, ICO/CUR, TGA, QOI and PNM through our own decoders (paranoid-codecs since 2026-12-23); SVG and SVGZ
   through resvg (paranoid-svg since 2026-12-23). Every format: conformance fixtures against independent encoders and
   renderers (most decode exactly; lossy WebP matches libwebp bit for bit; SVG against librsvg
   within measured anti-aliasing tolerances), fuzz seeds and fuzzing (a real JPEG bug found and
@@ -1326,9 +1320,9 @@ Added 2026-12-12 (requirements for later milestones):
   stops at the damaged one; a damaged first frame is shown in part. Goal 2 stands: a frame is
   still presented once, whole and at the right size. Data corrupted in the middle is shown too
   since paranoid-codecs `6422739`, but a JPEG whose changed bytes happen to be valid codes
-  decodes as whole, so the title does not always say so. **Not yet:** BMP, TGA, PNM, QOI, ICO's
-  own bitmaps still refuse a file cut short (TIFF joined on 2026-12-22, strip by strip; WebP and
-  SVG on 2026-12-23).
+  decodes as whole, so the title does not always say so. TIFF
+  joined on 2026-12-22, strip by strip; WebP, SVG and the five small formats on 2026-12-23, so it
+  now holds for every format.
 
 - **paranoid-codecs at `6422739` (2026-12-21):** fixes wrong pixels in three kinds of file
   (a JPEG quantisation table redefined after a component's first scan, JFIF with an Adobe
@@ -1365,6 +1359,15 @@ Added 2026-12-12 (requirements for later milestones):
   decoder. Most files open faster than with `image-webp`, none more than 13 ms slower
   (docs/perf-baseline.md). `image-webp`, `byteorder-lite` and `quick-error` go. A WebP cut short is
   shown as far as it goes.
+
+- **The five small formats adopted (2026-12-23),** BMP, ICO, TGA, QOI and PNM at `eda0191`, which
+  ends the moves: every format is now decoded by paranoid-codecs. 187 files (BMP, ICO and PNM found
+  on the owner's machine, and our fixtures) decode to the same pixels as with our own decoders; so
+  do all of BMP Suite's that both read but one with odd bit fields, which ours read wrong, and 13
+  more open. They take a tenth to a half of the time (docs/perf-baseline.md). A file cut short is
+  shown as far as it goes, and a BMP's ICC profile is used. The work meter, byte reader and buffer
+  helpers go from `crates/format`, with nothing left to use them (Eliminate); their tests, the
+  per-decoder fuzz targets and the timing step are paranoid-codecs' own.
 
 Open: none.
 

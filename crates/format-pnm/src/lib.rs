@@ -1,8 +1,8 @@
 //! PNM (docs/plan.md §5): PBM, PGM and PPM in ASCII (P1–P3) and binary (P4–P6), and PAM (P7),
-//! to Netpbm's specifications. Our own decoder, no dependencies.
+//! through paranoid-pnm: our owner's own decoder (plan §11, 2026-12-23), no `unsafe`, its work
+//! metered. Samples of any maxval come as 8 bits. A file cut short is shown as far as it goes.
 //!
-//! Samples of any maxval up to 65 535 are scaled to 8 bits, rounded to nearest. Reads outside
-//! data, so it carries the no-panic lint block (docs/plan.md §7).
+//! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
@@ -16,40 +16,11 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, ImageInfo, Limits, Magic, Meter, Orientation, Raster, Size,
-    reserved, units,
+    Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size, TOO_MUCH_WORK,
 };
 
 #[derive(Debug)]
 pub struct Pnm;
-
-/// What the samples mean.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// 1 is black (PBM), or BLACKANDWHITE in PAM where 1 is white.
-    Bits {
-        one_is_black: bool,
-    },
-    Grey,
-    Rgb,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Header {
-    size: Size,
-    kind: Kind,
-    alpha: bool,
-    maxval: u32,
-    ascii: bool,
-    /// Where the raster starts.
-    data_at: usize,
-}
-
-// The answer for any file whose structure is wrong for a PNM, where no more is worth saying.
-const BAD: FormatError = FormatError::Corrupt("not a valid PNM header");
-// Work per pixel written and per byte of data read, in Meter units (crates/formats/tests/meter.rs).
-const PIXEL_WORK: u64 = 4;
-const BYTE_WORK: u64 = 2;
 
 fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
@@ -60,274 +31,23 @@ fn looks_like_pnm(head: &[u8]) -> bool {
     matches!(head, [b'P', b'1'..=b'7', next, ..] if is_space(*next))
 }
 
-/// Whitespace- and comment-separated tokens of a P1–P6 header, from `pos`.
-struct Tokens<'a> {
-    data: &'a [u8],
-    pos: usize,
-}
-
-impl Tokens<'_> {
-    fn skip_space_and_comments(&mut self) {
-        while let Some(&b) = self.data.get(self.pos) {
-            if is_space(b) {
-                self.pos = self.pos.saturating_add(1);
-            } else if b == b'#' {
-                while self.data.get(self.pos).is_some_and(|&c| c != b'\n') {
-                    self.pos = self.pos.saturating_add(1);
-                }
-            } else {
-                break;
-            }
-        }
-    }
-
-    /// The next unsigned decimal number.
-    fn number(&mut self) -> Result<u32, FormatError> {
-        self.skip_space_and_comments();
-        let start = self.pos;
-        let mut value: u32 = 0;
-        while let Some(&b) = self.data.get(self.pos).filter(|b| b.is_ascii_digit()) {
-            value = value
-                .checked_mul(10)
-                .and_then(|v| v.checked_add(u32::from(b.wrapping_sub(b'0'))))
-                .ok_or(BAD)?;
-            self.pos = self.pos.saturating_add(1);
-        }
-        if self.pos == start {
-            return Err(if self.pos >= self.data.len() { FormatError::Truncated } else { BAD });
-        }
-        Ok(value)
+/// Our limits, in paranoid-pnm's terms, work included.
+fn their_limits(limits: Limits) -> paranoid_pnm::Limits {
+    paranoid_pnm::Limits {
+        max_side: limits.max_side,
+        max_pixels: limits.max_pixels,
+        max_work: limits.max_work,
     }
 }
 
-fn header(data: &[u8]) -> Result<Header, FormatError> {
-    if !looks_like_pnm(data) {
-        return Err(FormatError::Corrupt("not a PNM file"));
+fn error(e: paranoid_pnm::Error) -> FormatError {
+    match e {
+        paranoid_pnm::Error::Truncated => FormatError::Truncated,
+        paranoid_pnm::Error::Corrupt(what) => FormatError::Corrupt(what),
+        paranoid_pnm::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
+        paranoid_pnm::Error::WorkLimit => TOO_MUCH_WORK,
+        paranoid_pnm::Error::OutOfMemory => FormatError::TooLarge { width: 0, height: 0 },
     }
-    let digit = data.get(1).copied().unwrap_or(0);
-    if digit == b'7' {
-        return pam_header(data);
-    }
-    let mut t = Tokens { data, pos: 2 };
-    let (width, height) = (t.number()?, t.number()?);
-    let (kind, ascii) = match digit {
-        b'1' => (Kind::Bits { one_is_black: true }, true),
-        b'2' => (Kind::Grey, true),
-        b'3' => (Kind::Rgb, true),
-        b'4' => (Kind::Bits { one_is_black: true }, false),
-        b'5' => (Kind::Grey, false),
-        _ => (Kind::Rgb, false),
-    };
-    let maxval = if matches!(kind, Kind::Bits { .. }) { 1 } else { t.number()? };
-    // Exactly one whitespace byte ends the header of a binary file.
-    if !t.data.get(t.pos).copied().is_some_and(is_space) {
-        return Err(if t.pos >= data.len() { FormatError::Truncated } else { BAD });
-    }
-    let data_at = t.pos.saturating_add(1);
-    finish(width, height, kind, false, maxval, ascii, data_at)
-}
-
-/// PAM: `KEY value` lines up to `ENDHDR`.
-fn pam_header(data: &[u8]) -> Result<Header, FormatError> {
-    let mut pos = 3; // "P7\n"
-    let (mut width, mut height, mut depth, mut maxval) = (None, None, None, None);
-    let mut tupltype = String::new();
-    loop {
-        let rest = data.get(pos..).ok_or(FormatError::Truncated)?;
-        let len = rest.iter().position(|&b| b == b'\n').ok_or(FormatError::Truncated)?;
-        let line = std::str::from_utf8(rest.get(..len).unwrap_or_default()).map_err(|_e| BAD)?;
-        pos = pos.saturating_add(len).saturating_add(1);
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let number = || value.trim().parse::<u32>().map_err(|_e| BAD);
-        match key {
-            "ENDHDR" => break,
-            "WIDTH" => width = Some(number()?),
-            "HEIGHT" => height = Some(number()?),
-            "DEPTH" => depth = Some(number()?),
-            "MAXVAL" => maxval = Some(number()?),
-            "TUPLTYPE" => value.trim().clone_into(&mut tupltype),
-            _ => return Err(BAD),
-        }
-    }
-    let (width, height, depth, maxval) =
-        (width.ok_or(BAD)?, height.ok_or(BAD)?, depth.ok_or(BAD)?, maxval.ok_or(BAD)?);
-    let (kind, alpha) = match (tupltype.as_str(), depth) {
-        ("BLACKANDWHITE", 1) => (Kind::Bits { one_is_black: false }, false),
-        ("BLACKANDWHITE_ALPHA", 2) => (Kind::Bits { one_is_black: false }, true),
-        ("GRAYSCALE", 1) => (Kind::Grey, false),
-        ("GRAYSCALE_ALPHA", 2) => (Kind::Grey, true),
-        ("RGB", 3) => (Kind::Rgb, false),
-        ("RGB_ALPHA", 4) => (Kind::Rgb, true),
-        _ => return Err(FormatError::Unsupported("a PAM tuple type other than the standard six")),
-    };
-    // PAM's black-and-white samples are whole bytes (maxval 1), not packed bits.
-    finish(
-        width,
-        height,
-        if matches!(kind, Kind::Bits { .. }) { Kind::Grey } else { kind },
-        alpha,
-        maxval,
-        false,
-        pos,
-    )
-}
-
-fn finish(
-    width: u32,
-    height: u32,
-    kind: Kind,
-    alpha: bool,
-    maxval: u32,
-    ascii: bool,
-    data_at: usize,
-) -> Result<Header, FormatError> {
-    if maxval == 0 || maxval > 65_535 {
-        return Err(FormatError::Corrupt("a PNM maxval outside 1..65535"));
-    }
-    let size = Size::new(width, height).ok_or(FormatError::Corrupt("zero-sized PNM"))?;
-    Ok(Header { size, kind, alpha, maxval, ascii, data_at })
-}
-
-/// Bytes per binary sample: one up to a maxval of 255, two (big-endian) above (Netpbm).
-fn wide(maxval: u32) -> usize {
-    if maxval < 256 { 1 } else { 2 }
-}
-
-/// `v` of `maxval` as 8 bits, rounded to nearest.
-fn scale(v: u32, maxval: u32) -> u8 {
-    let scaled = v
-        .min(maxval)
-        .saturating_mul(255)
-        .saturating_add(maxval / 2)
-        .checked_div(maxval)
-        .unwrap_or(0);
-    u8::try_from(scaled).unwrap_or(u8::MAX)
-}
-
-/// Feeds every sample of the raster, in order, as its raw value (not yet scaled), to `push`:
-/// streamed, so no buffer of samples is held (M3 measurement: a `Vec<u32>` of them cost 12 bytes
-/// a pixel).
-fn samples(
-    data: &[u8],
-    h: &Header,
-    count: usize,
-    push: &mut dyn FnMut(u32),
-) -> Result<(), FormatError> {
-    let fed = std::cell::Cell::new(0usize);
-    let mut out = |v: u32| {
-        push(v);
-        fed.set(fed.get().saturating_add(1));
-    };
-    if h.ascii {
-        let mut t = Tokens { data, pos: h.data_at };
-        while fed.get() < count {
-            if matches!(h.kind, Kind::Bits { .. }) {
-                // P1 digits need no separators: each 0 or 1 is one sample.
-                t.skip_space_and_comments();
-                match data.get(t.pos) {
-                    Some(b'0') => out(0),
-                    Some(b'1') => out(1),
-                    Some(_) => return Err(BAD),
-                    None => return Err(FormatError::Truncated),
-                }
-                t.pos = t.pos.saturating_add(1);
-            } else {
-                out(t.number()?);
-            }
-        }
-        return Ok(());
-    }
-    let raster = data.get(h.data_at..).ok_or(FormatError::Truncated)?;
-    if matches!(h.kind, Kind::Bits { .. }) {
-        // P4: rows of packed bits, each row padded to a whole byte, most significant bit first.
-        let width = usize::try_from(h.size.width()).map_err(|_e| BAD)?;
-        let row_bytes = width.div_ceil(8);
-        for row in raster.chunks(row_bytes.max(1)) {
-            for x in 0..width {
-                if fed.get() >= count {
-                    break;
-                }
-                let byte = row.get(x / 8).ok_or(FormatError::Truncated)?;
-                out(u32::from((byte >> 7usize.saturating_sub(x % 8)) & 1));
-            }
-        }
-    } else if wide(h.maxval) == 1 {
-        raster.iter().take(count).for_each(|&b| out(u32::from(b)));
-    } else {
-        let pairs = raster.as_chunks::<2>().0.iter().take(count);
-        pairs.for_each(|&p| out(u32::from(u16::from_be_bytes(p))));
-    }
-    if fed.get() < count {
-        return Err(FormatError::Truncated);
-    }
-    Ok(())
-}
-
-/// Decodes a PNM or PAM file, its work charged to `meter` before it is done.
-///
-/// # Errors
-/// [`FormatError`] for a malformed, truncated or too costly file.
-pub fn decode_metered(
-    data: &[u8],
-    limits: Limits,
-    meter: &mut Meter,
-) -> Result<Raster, FormatError> {
-    let h = header(data)?;
-    limits.check(h.size)?;
-    let colours: usize = if h.kind == Kind::Rgb { 3 } else { 1 };
-    let depth = colours.saturating_add(usize::from(h.alpha));
-    let pixels = usize::try_from(h.size.pixels()).map_err(|_e| BAD)?;
-    let count = pixels.checked_mul(depth).ok_or(BAD)?;
-    let channels = if h.alpha { Channels::Rgba } else { Channels::Rgb };
-    // The data must hold every sample before a buffer is made for them: a byte a sample at
-    // least in ASCII, packed bits in P4, one or two bytes in binary.
-    let rest = data.get(h.data_at..).unwrap_or_default();
-    let need = if h.ascii {
-        Some(count)
-    } else if matches!(h.kind, Kind::Bits { .. }) {
-        usize::try_from(h.size.width())
-            .ok()
-            .map(|w| w.div_ceil(8))
-            .and_then(|row| row.checked_mul(usize::try_from(h.size.height()).ok()?))
-    } else {
-        count.checked_mul(wide(h.maxval))
-    };
-    if need.is_none_or(|n| n > rest.len()) {
-        return Err(FormatError::Truncated);
-    }
-    meter.charge(units(pixels, PIXEL_WORK).saturating_add(units(data.len(), BYTE_WORK)))?;
-    let mut out = reserved(pixels.saturating_mul(channels.count()), h.size)?;
-    let (mut px, mut filled) = ([0u32; 4], 0usize);
-    samples(data, &h, count, &mut |v| {
-        if let Some(slot) = px.get_mut(filled) {
-            *slot = v;
-        }
-        filled = filled.saturating_add(1);
-        if filled < depth {
-            return;
-        }
-        filled = 0;
-        let [r, g, b] = match h.kind {
-            Kind::Bits { one_is_black: true } => {
-                let v = if px[0] == 1 { 0 } else { 255 };
-                [v, v, v]
-            }
-            Kind::Bits { one_is_black: false } | Kind::Grey => {
-                let v = scale(px[0], h.maxval);
-                [v, v, v]
-            }
-            Kind::Rgb => [scale(px[0], h.maxval), scale(px[1], h.maxval), scale(px[2], h.maxval)],
-        };
-        out.extend_from_slice(&[r, g, b]);
-        if h.alpha {
-            out.push(scale(px.get(colours).copied().unwrap_or(0), h.maxval));
-        }
-    })?;
-    Raster::new(h.size, channels, out)
 }
 
 impl Format for Pnm {
@@ -350,9 +70,11 @@ impl Format for Pnm {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let h = header(data)?;
-        limits.check(h.size)?;
-        Ok(ImageInfo { stored: h.size, orientation: Orientation::Identity, icc: None })
+        let info = paranoid_pnm::probe(data, their_limits(limits)).map_err(error)?;
+        let stored =
+            Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized PNM"))?;
+        limits.check(stored)?;
+        Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: None })
     }
 
     fn decode(
@@ -362,11 +84,16 @@ impl Format for Pnm {
         _hint: Size,
         limits: Limits,
     ) -> Result<Raster, FormatError> {
-        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        limits.check(info.stored)?;
+        let image = paranoid_pnm::decode(data, their_limits(limits)).map_err(error)?;
+        let size = image.raster.size();
+        let count = image.raster.channels().count();
+        let raster =
+            Raster::from_samples(size.width(), size.height(), count, image.raster.into_samples())?;
         if raster.size != info.stored {
-            return Err(FormatError::Corrupt("the PNM header changed between probe and decode"));
+            return Err(FormatError::Corrupt("the PNM changed between probe and decode"));
         }
-        Ok(raster)
+        if image.complete { Ok(raster) } else { raster.cut_short() }
     }
 }
 
@@ -385,7 +112,8 @@ mod tests {
         // 256 of 256 is white; read as one byte a sample it would be 1 of 256, then 0.
         let (_, px) = decode(b"P5\n2 1\n256\n\x01\x00\x00\x80").unwrap();
         assert_eq!(px, [255, 255, 255, 128, 128, 128]);
-        assert_eq!(decode(b"P5\n2 1\n256\n\x01\x00"), Err(FormatError::Truncated));
+        let (_, half) = decode(b"P5\n2 1\n256\n\x01\x00").unwrap();
+        assert_eq!(half[..3], [255, 255, 255], "two bytes are one sample, not two");
     }
 
     #[test]
@@ -442,8 +170,10 @@ mod tests {
 
     #[test]
     fn short_or_bad_files_are_errors() {
-        assert_eq!(decode(b"P6 2 2 255\n\x01\x02"), Err(FormatError::Truncated));
-        assert_eq!(decode(b"P2 2 1 255\n7"), Err(FormatError::Truncated));
+        let shown = decode(b"P6 2 1 255\n\x01\x02\x03\x04").map(|(_, pixels)| pixels);
+        assert_eq!(shown.map(|p| p[..3].to_vec()), Ok(vec![1, 2, 3]), "as far as it goes");
+        assert_eq!(decode(b"P6 2 2 255\n"), Err(FormatError::Truncated), "nothing to show");
+        assert_eq!(decode(b"P2 2 1 255\n7").unwrap().1[..3], [7, 7, 7]);
         assert!(decode(b"P5 1 1 0\n\x00").is_err());
         assert!(decode(b"P5 1 1 70000\n\x00").is_err());
         assert!(decode(b"P5 99999999999 1 255\n").is_err());

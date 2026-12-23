@@ -179,26 +179,9 @@ plant_tga_by_content() {
   sed -i 's/^            Self::Extension(..) => false,$/            Self::Extension(_, check) => check(head),/' crates/format/src/image.rs
 }
 
-# BMP rows taken top-down always: every bottom-up file shows upside down.
-plant_bmp_rows_never_flipped() {
-  sed -i 's/^        let stored_row = if dib.top_down { y } else { height.saturating_sub(1).saturating_sub(y) };$/        let stored_row = if dib.top_down || height > 0 { y } else { height.saturating_sub(1).saturating_sub(y) };/' \
-    crates/format-bmp/src/lib.rs
-  cargo fmt --all
-}
-
-# 16-bit PNM samples read as bytes.
-plant_pnm_16bit_as_bytes() {
-  sed -i 's/^    if maxval < 256 { 1 } else { 2 }$/    if maxval <= 65_535 { 1 } else { 2 }/' crates/format-pnm/src/lib.rs
-}
-
-# ICO trusts its directory's sizes for DIB entries (an entry decodes larger than the window planned).
-plant_ico_dib_size_claimed() {
-  sed -i 's/^    cartouche_format_bmp::dib_size(image)$/    cartouche_format_bmp::dib_size(image).filter(|_s| image.is_empty())/' crates/format-ico/src/lib.rs
-}
-
 # ICO ignores the size hint and decodes the largest entry.
 plant_ico_ignores_hint() {
-  sed -i 's/^    let Some(hint) = hint else { return largest };$/    let Some(hint) = hint.filter(|_h| largest.is_none()) else { return largest };/' \
+  sed -i 's/^        picture(data, Some(hint), limits)$/        picture(data, Some(hint).filter(|_h| data.is_empty()), limits)/' \
     crates/format-ico/src/lib.rs
 }
 
@@ -226,16 +209,6 @@ plant_decoder_lint_unlinked() {
 # A literal constant with no comment saying what it is (CD-9).
 plant_constant_unexplained() {
   sed -i 's/^#\[cfg(test)\]$/pub const PLANTED: u32 = 12_345;\n\n#[cfg(test)]/' crates/format-qoi/src/lib.rs
-}
-
-# QOI's pixels go unpaid: the meter's unit stops meaning time (BD-10).
-plant_qoi_pixels_unpaid() {
-  sed -i 's/^const PIXEL_WORK: u64 = 4;$/const PIXEL_WORK: u64 = 4 >> 3;/' crates/format-qoi/src/lib.rs
-}
-
-# BMP fills a buffer for every claimed pixel before finding the rows are not there.
-plant_bmp_buffer_before_rows() {
-  sed -i 's/is_none_or(|need| need > raster.len())/is_none_or(|need| need > raster.len().saturating_mul(1 << 30))/' crates/format-bmp/src/lib.rs
 }
 
 # GIF: a frame cut short is refused, though part of it can be read.
@@ -445,7 +418,7 @@ plant_apng_over_as_source() {
 
 # PNG: a damaged image shown part black, and nothing saying so.
 plant_png_partial_unmarked() {
-  sed -i 's/^    if image.complete { Ok(raster) } else { raster.cut_short() }$/    if raster.size.pixels() > 0 { Ok(raster) } else { raster.cut_short() }/' crates/format-png/src/lib.rs
+  sed -i 's/if image.complete { Ok(raster) }/if image.complete || count > 0 { Ok(raster) }/' crates/format-png/src/lib.rs
 }
 
 # The title does not say that an image is shown in part.
@@ -453,9 +426,9 @@ plant_damage_not_said() {
   sed -i 's/^        Extent::Damaged => DAMAGED,$/        Extent::Damaged => return note.filter(|n| n.as_str() != DAMAGED),/' crates/app/src/decode.rs
 }
 
-# PNG: paranoid-png's work not charged to the caller's meter (an ICO's PNG entry runs free).
+# PNG: our limit on work never reaches paranoid-png.
 plant_png_work_uncharged() {
-  sed -i 's/^    meter.charge(spent)?;$/    meter.charge(spent >> 40)?;/' crates/format-png/src/lib.rs
+  sed -i 's/^        max_work: limits.max_work,$/        max_work: limits.max_work.max(1 << 34),/' crates/format-png/src/lib.rs
 }
 
 # M6b: animated WebP treated as a still.
@@ -470,7 +443,7 @@ plant_webp_partial_unmarked() {
 
 # A WebP frame that asks to be cleared stays under the next.
 plant_webp_frame_not_cleared() {
-  sed -i 's/^            self.rows(rect).for_each(|row| row.fill(\[0; 4\]));$/            self.rows(rect).for_each(|row| row.reverse());/' crates/format-webp/src/lib.rs
+  sed -i 's/^            self.rows(rect).for_each(|row| row.fill(\[0; 4\]));$/            self.rows(rect).for_each(|row| row.fill([1; 4]));/' crates/format-webp/src/lib.rs
 }
 
 # M6b: APNG "over" alpha scaled wrongly.
@@ -742,11 +715,27 @@ plant_floor_left_behind() { sed -i 's/^cartouche-format-qoi [0-9]*$/cartouche-fo
 # An allocation that aborts when it fails, in a function whose list already has one: by function and
 # entry point alone, the inventory would not change.
 plant_allocation_beside_reviewed() {
-  sed -i 's/^    let mut out = reserved(len, size)?;$/    let mut out = reserved(0, size)?;\n    out.reserve_exact(len);/' crates/format-qoi/src/lib.rs
+  sed -i 's/^        let size = Size::new(width, height).ok_or(FormatError::Corrupt("a zero-sized image"))?;$/&\n        let mut samples = samples;\n        samples.reserve_exact(count);/' \
+    crates/format/src/image.rs
 }
 
 # A pipe whose reader stops at the first line: it kills the writer now and then, and the script with it.
 plant_pipe_stops_early() {
   # shellcheck disable=SC2016 # the planted text, not ours to expand
   sed -i 's/^set -euo pipefail$/&\nfirst=$(ls | head -1)\n: "$first"/' tools/wait-for
+}
+
+# A QOI cut short is shown as if all of it were there.
+plant_qoi_partial_unmarked() {
+  sed -i 's/if image.complete { Ok(raster) }/if image.complete || count > 0 { Ok(raster) }/' crates/format-qoi/src/lib.rs
+}
+
+# Grey with alpha, from any decoder, loses its alpha.
+plant_grey_alpha_opaque() {
+  sed -i 's/flat_map(|&\[l, a\]| \[l, l, l, a\])/flat_map(|\&[l, a]| [l, l, l, a | 255])/' crates/format/src/image.rs
+}
+
+# OS/2's short headers are not recognised as a BMP's.
+plant_bmp_os2_header_unknown() {
+  sed -i 's/Some(12 | 16..=64 | 108 | 124)/Some(12 | 40..=64 | 108 | 124)/' crates/format-bmp/src/lib.rs
 }

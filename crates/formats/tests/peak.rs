@@ -11,7 +11,7 @@
     reason = "test helpers fail loudly; clippy's test allowances reach only #[test] functions"
 )]
 
-use cartouche_format::Limits;
+use cartouche_format::{Extent, Limits};
 use std::path::Path;
 
 // Ceilings in bytes per output pixel, from measurements on the 12 MP fixtures (2026-12-13), with
@@ -176,10 +176,10 @@ fn svg_render_peak_stays_within_its_ceiling() {
 }
 
 #[test]
-fn a_short_file_claiming_a_large_image_is_refused_before_a_buffer_is_made() {
-    // BD-10: a few bytes claiming 8000 by 8000 pixels (64 MP, within the limits) are refused as
-    // truncated before any of its 192 MB or more is filled.
-    let side: u32 = 8000;
+fn a_short_file_claiming_a_large_image_costs_no_more_than_that_image() {
+    // BD-10: a few bytes claiming 3000 by 3000 pixels give what they
+    // hold, marked as damaged, in the one buffer of such an image: 3 bytes a pixel. (Refused before 2026-12-23; half a picture is better than none.)
+    let side: u32 = 3000;
     let mut bmp = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
     bmp.extend_from_slice(&side.to_le_bytes());
     bmp.extend_from_slice(&side.to_le_bytes());
@@ -200,6 +200,7 @@ fn a_short_file_claiming_a_large_image_is_refused_before_a_buffer_is_made() {
     qoi.extend_from_slice(&side.to_be_bytes());
     qoi.extend_from_slice(&side.to_be_bytes());
     qoi.extend_from_slice(&[3, 0]);
+    qoi.extend_from_slice(&[0xfe, 1, 2, 3]);
     qoi.extend_from_slice(&[0xfd; 64]);
     for (name, data) in [
         ("short.bmp", bmp),
@@ -215,7 +216,7 @@ fn a_short_file_claiming_a_large_image_is_refused_before_a_buffer_is_made() {
         let before = peak_resident_bytes();
         let result = format.decode(&data, &info, info.stored, Limits::default());
         let used = peak_resident_bytes().saturating_sub(before);
-        assert_eq!(result.err(), Some(cartouche_format::FormatError::Truncated), "{name}");
-        assert!(used < SLACK, "{name}: {used} bytes before it was refused");
+        assert!(result.is_ok_and(|r| r.extent == Extent::Damaged), "{name}");
+        assert!(used < u64::from(side).pow(2) * 3 + SLACK, "{name}: {used} bytes");
     }
 }

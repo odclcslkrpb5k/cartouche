@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-tga"
-description = "TGA for Cartouche: our own decoder, no dependencies (docs/plan.md §5)."
+description = "TGA for Cartouche, through paranoid-tga (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
+paranoid-tga.workspace = true
 
 [lints]
 workspace = true

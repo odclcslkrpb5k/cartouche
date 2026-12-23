@@ -18,50 +18,10 @@ cargo-fuzz = true
 libfuzzer-sys = "=0.4.13"
 cartouche-format = { path = "../crates/format" }
 cartouche-formats = { path = "../crates/formats" }
-cartouche-format-bmp = { path = "../crates/format-bmp" }
-cartouche-format-ico = { path = "../crates/format-ico" }
-cartouche-format-pnm = { path = "../crates/format-pnm" }
-cartouche-format-qoi = { path = "../crates/format-qoi" }
-cartouche-format-tga = { path = "../crates/format-tga" }
 
 [[bin]]
 name = "decode"
 path = "fuzz_targets/decode.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "bmp"
-path = "fuzz_targets/bmp.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "ico"
-path = "fuzz_targets/ico.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pnm"
-path = "fuzz_targets/pnm.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "qoi"
-path = "fuzz_targets/qoi.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "tga"
-path = "fuzz_targets/tga.rs"
 test = false
 doc = false
 bench = false

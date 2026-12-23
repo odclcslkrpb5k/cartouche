@@ -17,8 +17,6 @@ new_panic_site|panic sites (reviewed inventory)|format-qoi: cartouche_format_qoi
 decoder_reads_env|clippy|use of a disallowed method .std::env::var.
 decoder_lint_unlinked|structure|crates/format-qoi/clippy.toml: not a link to tools/decoder-clippy.toml
 constant_unexplained|constants explained|crates/format-qoi/src/lib.rs:[0-9]+: PLANTED has no comment
-qoi_pixels_unpaid|work meters (release)|qoi .*: [0-9.]+ ns/unit
-bmp_buffer_before_rows|tests|short.bmp: [0-9]+ bytes before it was refused
 unsafe_exception|structure|expected [0-9]+ unsafe_code exception\(s\), found [0-9]+: crates/app/src/args.rs
 git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels
 no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block
@@ -55,9 +53,7 @@ helper_codec_accepts_trailing_bytes|tests|truncated_padded_and_garbage_messages_
 placement_uses_stored_axes|tests|one_pixel_wide_and_tall_rasters_land_correctly_in_every_orientation
 jpeg_one_axis_scale|tests|at hint [0-9]+x1 decoded [0-9]+x[0-9]+
 tga_by_content|tests|never by content alone
-bmp_rows_never_flipped|tests|rows_are_bottom_up_unless_the_height_is_negative
-pnm_16bit_as_bytes|tests|grey_and_colour_scale_to_eight_bits
-ico_ignores_hint|tests|the_smallest_entry_covering_the_hint_wins
+ico_ignores_hint|tests|entries_are_chosen_by_their_own_size_not_the_directorys
 gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas
 webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff
 tiff_partial_unmarked|tests|a_damaged_tiff_strip_costs_only_itself
@@ -103,8 +99,7 @@ webp_frame_not_cleared|tests|animations_compose_every_frame_like_the_reference
 apng_over_alpha|tests|over_composes_straight_alpha_as_apng_says
 png_partial_unmarked|tests|a_png_cut_short_is_shown_as_far_as_it_goes
 damage_not_said|tests|a_damaged_file_is_shown_in_part_and_the_title_says_so
-ico_dib_size_claimed|tests|entries_are_chosen_by_their_own_size_not_the_directorys
-png_work_uncharged|tests|its_work_reaches_our_meter_exactly
+png_work_uncharged|tests|the_work_limit_reaches_every_decoder
 animation_never_plays|display (Xvfb flicker gate)|VIOLATION: the reference image was never shown
 deadline_without_delay|tests|deadlines_are_absolute_and_a_stall_resyncs
 pause_ignored|tests|pause_steps_and_the_title
@@ -158,5 +153,8 @@ floor_of_zero|structure|tools/test-floor.txt: a floor of 0
 test_file_asleep|tests|cartouche-format::asleep has 0 tests and no floor
 tool_moved_unreviewed|tool reviews|has no "## 58aea6b
 floor_left_behind|tests|cartouche-format-qoi has [0-9]+ tests: raise its floor of 2
-allocation_beside_reviewed|panic sites (reviewed inventory)|new:  cartouche-format-qoi: cartouche_format_qoi::decode_pixels -> alloc::raw_vec::handle_error [(]through <alloc::vec::Vec>::reserve_exact
+allocation_beside_reviewed|panic sites (reviewed inventory)|new:  cartouche-format: <cartouche_format::image::Raster>::from_samples -> alloc::raw_vec::handle_error [(]through <alloc::vec::Vec>::reserve_exact
 pipe_stops_early|structure|a pipe into a reader that stops early [(]SH-11[)]: tools/wait-for
+qoi_partial_unmarked|tests|a_file_cut_short_is_shown_as_far_as_it_goes
+grey_alpha_opaque|tests|samples_become_rgb_or_rgba
+bmp_os2_header_unknown|tests|every_header_length_there_is_is_recognised_and_no_other

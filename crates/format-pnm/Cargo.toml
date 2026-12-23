@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-pnm"
-description = "PNM (PBM, PGM, PPM, PAM) for Cartouche: our own decoder, no dependencies (docs/plan.md §5)."
+description = "PNM (PBM, PGM, PPM, PAM) for Cartouche, through paranoid-pnm (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
+paranoid-pnm.workspace = true
 
 [lints]
 workspace = true

@@ -19,8 +19,8 @@
 )]
 
 use cartouche_format::{
-    Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Meter, Orientation,
-    Passes, Raster, Size, TOO_MUCH_WORK, clamp_delay,
+    Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
+    Raster, Size, TOO_MUCH_WORK, clamp_delay,
 };
 use std::sync::Arc;
 
@@ -35,11 +35,6 @@ fn their_limits(limits: Limits) -> paranoid_png::Limits {
         max_pixels: limits.max_pixels,
         max_work: limits.max_work,
     }
-}
-
-/// Our limits, with only what is left of `meter`'s allowance to spend.
-fn lent(limits: Limits, meter: &Meter) -> paranoid_png::Limits {
-    paranoid_png::Limits { max_work: meter.left(), ..their_limits(limits) }
 }
 
 fn error(e: paranoid_png::Error) -> FormatError {
@@ -58,30 +53,6 @@ fn whole(image: paranoid_png::Image) -> Result<paranoid_png::Raster, FormatError
     if image.complete { Ok(image.raster) } else { Err(FormatError::Truncated) }
 }
 
-/// The raster's size in our terms.
-fn size_of(raster: &paranoid_png::Raster) -> Result<Size, FormatError> {
-    let s = raster.size();
-    Size::new(s.width(), s.height()).ok_or(FormatError::Corrupt("zero-sized PNG"))
-}
-
-/// The decoded samples as RGB or RGBA: grey is widened, RGB and RGBA are kept as they are.
-fn ours(raster: paranoid_png::Raster) -> Result<Raster, FormatError> {
-    let size = size_of(&raster)?;
-    let count = raster.channels().count();
-    let samples = raster.into_samples();
-    let (channels, pixels) = match count {
-        3 => (Channels::Rgb, samples),
-        4 => (Channels::Rgba, samples),
-        1 => (Channels::Rgb, samples.iter().flat_map(|&l| [l, l, l]).collect()),
-        2 => (
-            Channels::Rgba,
-            samples.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
-        ),
-        _ => return Err(FormatError::Unsupported("a PNG sample layout")),
-    };
-    Raster::new(size, channels, pixels)
-}
-
 /// A frame's samples as RGBA.
 fn rgba(raster: paranoid_png::Raster) -> Result<Vec<u8>, FormatError> {
     let count = raster.channels().count();
@@ -93,25 +64,6 @@ fn rgba(raster: paranoid_png::Raster) -> Result<Vec<u8>, FormatError> {
         2 => samples.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
         _ => return Err(FormatError::Unsupported("a PNG sample layout")),
     })
-}
-
-/// Decodes `data`, its work charged to `meter`: paranoid-png is lent what is left of the
-/// allowance and charges its work before it does it, so a decode that would pass the limit
-/// fails before it starts (BD-10). For ICO's PNG entries too.
-///
-/// # Errors
-/// Why the PNG cannot be shown; [`TOO_MUCH_WORK`] past the meter's limit.
-pub fn decode_metered(
-    data: &[u8],
-    limits: Limits,
-    meter: &mut Meter,
-) -> Result<Raster, FormatError> {
-    let mut spent = 0;
-    let decoded = paranoid_png::decode_metered(data, lent(limits, meter), &mut spent);
-    meter.charge(spent)?;
-    let image = decoded.map_err(error)?;
-    let raster = ours(image.raster)?;
-    if image.complete { Ok(raster) } else { raster.cut_short() }
 }
 
 impl Format for Png {
@@ -148,11 +100,15 @@ impl Format for Png {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let raster = decode_metered(data, limits, &mut Meter::new(limits))?;
+        let image = paranoid_png::decode(data, their_limits(limits)).map_err(error)?;
+        let size = image.raster.size();
+        let count = image.raster.channels().count();
+        let raster =
+            Raster::from_samples(size.width(), size.height(), count, image.raster.into_samples())?;
         if raster.size != info.stored {
             return Err(FormatError::Corrupt("the PNG changed between probe and decode"));
         }
-        Ok(raster)
+        if image.complete { Ok(raster) } else { raster.cut_short() }
     }
 
     fn animation(
@@ -346,7 +302,7 @@ impl Animation for ApngAnimation {
 #[cfg(test)]
 mod tests {
     use super::Png;
-    use cartouche_format::{Extent, Format, FormatError, Limits, Meter, TOO_MUCH_WORK};
+    use cartouche_format::{Extent, Format, FormatError, Limits};
 
     /// An 8-bit RGB PNG from the conformance fixtures.
     const RGB8: &[u8] = include_bytes!("../../formats/tests/fixtures/png/rgb8.png");
@@ -422,31 +378,6 @@ mod tests {
             \xda\x00\x00\x00\x00IEND\xaeB`\x82";
         let info = Png.probe(raw, Limits::default()).unwrap();
         assert!(Png.decode(raw, &info, info.stored, Limits::default()).is_err());
-    }
-
-    #[test]
-    fn its_work_reaches_our_meter_exactly_and_is_charged_before_it_is_done() {
-        let mut theirs = 0;
-        let limits = Limits::default();
-        paranoid_png::decode_metered(RGB8, super::their_limits(limits), &mut theirs).unwrap();
-        assert!(theirs > 0);
-        let mut meter = Meter::new(limits);
-        meter.charge(7).unwrap();
-        super::decode_metered(RGB8, limits, &mut meter).unwrap();
-        assert_eq!(meter.spent(), theirs + 7, "all of it, added to what was spent before");
-        let short = Limits { max_work: theirs + 6, ..limits };
-        let mut meter = Meter::new(short);
-        meter.charge(7).unwrap();
-        assert_eq!(super::decode_metered(RGB8, short, &mut meter), Err(TOO_MUCH_WORK));
-    }
-
-    #[test]
-    fn a_meters_allowance_is_lent_and_the_rest_of_our_limits_kept() {
-        let limits = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 50 };
-        let mut meter = Meter::new(limits);
-        meter.charge(20).unwrap();
-        let lent = super::lent(limits, &meter);
-        assert_eq!((lent.max_side, lent.max_pixels, lent.max_work), (100, 5000, 30));
     }
 
     #[test]

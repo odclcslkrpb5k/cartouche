@@ -23,6 +23,7 @@ name = "cartouche-format-bmp"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
+ "paranoid-bmp",
 ]
 
 [[package]]
@@ -38,8 +39,7 @@ name = "cartouche-format-ico"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
- "cartouche-format-bmp",
- "cartouche-format-png",
+ "paranoid-ico",
 ]
 
 [[package]]
@@ -65,6 +65,7 @@ name = "cartouche-format-pnm"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
+ "paranoid-pnm",
 ]
 
 [[package]]
@@ -72,6 +73,7 @@ name = "cartouche-format-qoi"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
+ "paranoid-qoi",
 ]
 
 [[package]]
@@ -90,6 +92,7 @@ name = "cartouche-format-tga"
 version = "0.1.0"
 dependencies = [
  "cartouche-format",
+ "paranoid-tga",
 ]
 
 [[package]]
@@ -132,11 +135,6 @@ name = "cartouche-fuzz"
 version = "0.0.0"
 dependencies = [
  "cartouche-format",
- "cartouche-format-bmp",
- "cartouche-format-ico",
- "cartouche-format-pnm",
- "cartouche-format-qoi",
- "cartouche-format-tga",
  "cartouche-formats",
  "libfuzzer-sys",
 ]
@@ -282,14 +280,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-bmp"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-ccitt"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 
 [[package]]
 name = "paranoid-font"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-unicode",
 ]
@@ -297,21 +303,31 @@ dependencies = [
 [[package]]
 name = "paranoid-gif"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
 
 [[package]]
+name = "paranoid-ico"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
+dependencies = [
+ "paranoid-bmp",
+ "paranoid-pixels",
+ "paranoid-png",
+]
+
+[[package]]
 name = "paranoid-inflate"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 
 [[package]]
 name = "paranoid-jpeg"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-pixels",
 ]
@@ -319,26 +335,42 @@ dependencies = [
 [[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 
 [[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 
 [[package]]
 name = "paranoid-png"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-inflate",
  "paranoid-pixels",
 ]
 
 [[package]]
+name = "paranoid-pnm"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-qoi"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-svg"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-font",
  "paranoid-gif",
@@ -353,9 +385,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-tga"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-tiff"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-ccitt",
  "paranoid-inflate",
@@ -367,12 +407,12 @@ dependencies = [
 [[package]]
 name = "paranoid-unicode"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 
 [[package]]
 name = "paranoid-vector"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-unicode",
 ]
@@ -380,7 +420,7 @@ dependencies = [
 [[package]]
 name = "paranoid-webp"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 dependencies = [
  "paranoid-pixels",
 ]
@@ -388,7 +428,7 @@ dependencies = [
 [[package]]
 name = "paranoid-xml"
 version = "0.1.0"
-source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=8e39b5c07bf8d433b3b897941b4880efe96ac01f#8e39b5c07bf8d433b3b897941b4880efe96ac01f"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=eda01917426162e24b3589ac3002de6f3a5d61ff#eda01917426162e24b3589ac3002de6f3a5d61ff"
 
 [[package]]
 name = "r-efi"

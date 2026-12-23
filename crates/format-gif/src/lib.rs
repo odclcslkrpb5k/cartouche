@@ -22,7 +22,7 @@
 
 use cartouche_format::{
     Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
-    Raster, Size, clamp_delay,
+    Raster, Size, TOO_MUCH_WORK, clamp_delay,
 };
 use std::sync::Arc;
 
@@ -44,9 +44,7 @@ fn error(e: paranoid_gif::Error) -> FormatError {
         paranoid_gif::Error::Unsupported(what) => FormatError::Unsupported(what),
         paranoid_gif::Error::Corrupt(what) => FormatError::Corrupt(what),
         paranoid_gif::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
-        paranoid_gif::Error::WorkLimit => {
-            FormatError::Corrupt("a GIF that takes too much work to decode")
-        }
+        paranoid_gif::Error::WorkLimit => TOO_MUCH_WORK,
         paranoid_gif::Error::OutOfMemory => FormatError::TooLarge { width: 0, height: 0 },
     }
 }

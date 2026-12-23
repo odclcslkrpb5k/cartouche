@@ -62,10 +62,10 @@ Licence: MIT.
   `./dev tools/gen-bench-fixtures` (into `.cache/bench`). It flashes windows: say so first, and
   ask for an idle machine for baselines.
 - `./dev tools/fuzz SECONDS [TARGET...]`: fuzzes for SECONDS a target (cargo-fuzz, pinned
-  nightly): `decode` (every format through the registry), and `bmp`, `ico`, `pnm`, `qoi`, `tga`
-  (our own decoders alone, their work metered); all unless named. New inputs go to
-  `.cache/fuzz-corpus/TARGET`, crashes to `.cache/fuzz-artifacts`; `fuzz/corpus/decode` seeds
-  them all. Not in the gate; part of each milestone's definition of done.
+  nightly). One target: `decode`, every format through the registry (paranoid-codecs fuzzes each
+  decoder alone). New inputs go to `.cache/fuzz-corpus/TARGET`, crashes to
+  `.cache/fuzz-artifacts`; `fuzz/corpus/decode` seeds it. Not in the gate; part of each
+  milestone's definition of done.
 - `./dev tools/mutants [--since REF] [FILE...]`: cargo-mutants on the core files, crate by
   crate, each crate's mutants tested only by the suites that cover it; `--since REF` mutates
   only the lines changed since REF (a milestone passes the commit it started from). Results in

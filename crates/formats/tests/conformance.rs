@@ -9,7 +9,7 @@
 )]
 
 use cartouche_format::{
-    Channels, Extent, Format, FormatError, Limits, Meter, Orientation, Raster, Size, TOO_MUCH_WORK,
+    Channels, Extent, Format, FormatError, Limits, Orientation, Raster, Size, TOO_MUCH_WORK,
 };
 use cartouche_formats::{ALL, sniff};
 use std::path::{Path, PathBuf};
@@ -228,41 +228,19 @@ fn truncated_files_never_panic() {
 }
 
 #[test]
-fn our_decoders_charge_all_their_work_before_they_succeed() {
-    // BD-10: a decode that succeeded had paid for it, so one unit less is refused, through the
-    // Format interface too. The decoders Cartouche wrote; the paranoid-codecs ones test their own.
-    type Decode = fn(&[u8], Limits, &mut Meter) -> Result<Raster, FormatError>;
-    fn ico(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Raster, FormatError> {
-        cartouche_format_ico::decode_metered(data, None, limits, meter)
-    }
-    let ours: [(&str, Decode); 5] = [
-        ("bmp", cartouche_format_bmp::decode_metered),
-        ("tga", cartouche_format_tga::decode_metered),
-        ("pnm", cartouche_format_pnm::decode_metered),
-        ("qoi", cartouche_format_qoi::decode_metered),
-        ("ico", ico),
-    ];
-    for (name, decode) in ours {
-        let format = *ALL.iter().find(|f| f.name() == name).unwrap();
-        let (dir, expects) = fixtures(format);
+fn the_work_limit_reaches_every_decoder() {
+    // BD-10: the decoders meter their own work, and test that; here, that each is told our limit.
+    // (A drawing that is out of work is shown without the rest: crates/format-svg tests it.)
+    for format in ALL.iter().filter(|f| !VECTOR.contains(&f.name())) {
+        let (dir, expects) = fixtures(*format);
         for e in expects {
             let data = std::fs::read(dir.join(&e.name)).unwrap();
-            let mut meter = Meter::new(Limits::default());
-            let raster = decode(&data, Limits::default(), &mut meter).unwrap();
-            let spent = meter.spent();
-            assert!(spent > 0, "{} charged nothing", e.name);
-            let short = Limits { max_work: spent - 1, ..Limits::default() };
-            assert_eq!(
-                decode(&data, short, &mut Meter::new(short)).err(),
-                Some(TOO_MUCH_WORK),
-                "{}: unit short",
-                e.name
-            );
             let info = format.probe(&data, Limits::default()).unwrap();
+            let short = Limits { max_work: 1, ..Limits::default() };
             assert_eq!(
-                format.decode(&data, &info, raster.size, short).err(),
+                format.decode(&data, &info, info.stored, short).err(),
                 Some(TOO_MUCH_WORK),
-                "{} through Format",
+                "{}",
                 e.name
             );
         }
@@ -298,6 +276,13 @@ fn oversized_dimensions_are_refused_at_probe() {
                 format.name(),
                 info.stored
             );
+            continue;
+        }
+        if format.name() == "ico" {
+            // An icon gives a smaller picture it holds, if that one is within the limits.
+            assert!(tiny.check(format.probe(&data, tiny).unwrap().stored).is_ok());
+            let none = Limits { max_side: 1, ..tiny };
+            assert!(matches!(format.probe(&data, none), Err(FormatError::TooLarge { .. })));
             continue;
         }
         assert!(
@@ -394,6 +379,8 @@ fn a_file_cut_short_is_shown_as_far_as_it_goes() {
         ("gif/palette.gif", b"GIF8"),
         ("webp/lossy.webp", b"VP8 "),
         ("webp/lossless-rgb.webp", b"VP8L"),
+        ("qoi/rgb.qoi", b"qoif"),
+        ("pnm/p6.ppm", b"P6"),
     ] {
         let whole = std::fs::read(dir.join(name)).unwrap();
         let at = whole.windows(start.len()).position(|w| w == start).expect("image data");
