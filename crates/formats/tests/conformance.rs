@@ -385,13 +385,15 @@ fn shown_in_part(whole: &[u8], cut: &[u8], name: &str) {
 
 #[test]
 fn a_file_cut_short_is_shown_as_far_as_it_goes() {
-    // Half a picture is better than none (owner, 2026-12-21): JPEG, GIF and PNG give what
+    // Half a picture is better than none (owner, 2026-12-21): each gives what
     // decoded, marked incomplete. Cut halfway through the image data.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     for (name, start) in [
         ("jpeg/baseline-420.jpg", &[0xff, 0xda][..]),
         ("png/rgb8.png", b"IDAT"),
         ("gif/palette.gif", b"GIF8"),
+        ("webp/lossy.webp", b"VP8 "),
+        ("webp/lossless-rgb.webp", b"VP8L"),
     ] {
         let whole = std::fs::read(dir.join(name)).unwrap();
         let at = whole.windows(start.len()).position(|w| w == start).expect("image data");

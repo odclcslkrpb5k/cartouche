@@ -471,3 +471,19 @@ above 60 kB under /usr/share that both draw alike. **The machine was in use** bo
 | Most lost by one | 34 ms (97 → 131) | 142 ms (1995 → 2137), which gained 118 at load 3 |
 
 The one with the least to spare is greybird.svg, a wallpaper of wide blurs: 575 → 601 ms.
+
+## WebP: paranoid-webp `875e052` against `image-webp` 0.2.5 (2026-12-22)
+
+In process, alternating, best of 7, load about 1, pixels equal to libwebp's from both. In ms. The
+decoding is unchanged at `8e39b5c`, which was adopted.
+
+| File | old → new |
+|---|---|
+| 24 MP, q80 | 656 → 557 |
+| 12 MP, q80 | 337 → 301 |
+| 12 MP with grain, q95 | 624 → 630 |
+| 12 MP, lossless | 279 → 260 |
+| 1080p screenshot, lossless | 39 → 31 |
+| 3.7 MP wallpaper, lossless | 29 → 40 |
+| 5.2 MP wallpaper, q95 (the most lost) | 36 → 48 |
+| 80 icons and small pictures, together | 59 → 44 |

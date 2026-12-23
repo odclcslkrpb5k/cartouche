@@ -91,7 +91,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | JPEG (baseline and progressive) | `paranoid-jpeg` with DCT scaling, four threads (from 2026-12-20; §11) | No `unsafe`, output equal to libjpeg-turbo's, work metered. It replaced `jpeg-decoder`, which M0b had chosen over zune by instruction count |
 | PNG and APNG | `paranoid-png` (from 2026-12-21; §11) | No `unsafe`, samples equal to libpng's, work metered. It replaced `png`, which stays for encoding only (copy) |
 | GIF | `paranoid-gif` (from 2026-12-20; §11) | No `unsafe`, indices equal to giflib's, work metered. It replaced `gif` |
-| WebP | `image-webp` | |
+| WebP | `paranoid-webp` (from 2026-12-23; §11) | No `unsafe`, pixels equal to libwebp's, work metered. Animation frames are blended and cleared by us, in libwebp's arithmetic. It replaced `image-webp` |
 | TIFF | `paranoid-tiff` (from 2026-12-22; §11) | No `unsafe`, samples equal to libtiff's, work metered. Uncompressed, PackBits, LZW, Deflate, fax (Group 3, Group 4, modified Huffman) and JPEG; strips and tiles; grey and palettes of 1 to 16 bits, RGB, CMYK, YCbCr; the full-resolution page. Refused by name: old-style JPEG, Lab, signed and floating-point samples. It replaced `tiff` |
 | BMP, ICO and CUR, TGA, QOI, PNM | **our own decoders** (M3) | simple, fully specified formats: one dependency-free crate each, under the no-panic lints, against Pillow and ImageMagick references, fuzzed. Removes the `image` crate's dependencies and their `unsafe` (Eliminate) |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
@@ -1327,7 +1327,8 @@ Added 2026-12-12 (requirements for later milestones):
   still presented once, whole and at the right size. Data corrupted in the middle is shown too
   since paranoid-codecs `6422739`, but a JPEG whose changed bytes happen to be valid codes
   decodes as whole, so the title does not always say so. **Not yet:** BMP, TGA, PNM, QOI, ICO's
-  own bitmaps and WebP still refuse a file cut short (TIFF joined on 2026-12-22, strip by strip).
+  own bitmaps still refuse a file cut short (TIFF joined on 2026-12-22, strip by strip; WebP and
+  SVG on 2026-12-23).
 
 - **paranoid-codecs at `6422739` (2026-12-21):** fixes wrong pixels in three kinds of file
   (a JPEG quantisation table redefined after a component's first scan, JFIF with an Adobe
@@ -1356,8 +1357,14 @@ Added 2026-12-12 (requirements for later milestones):
   images are now drawn. **Left out is not damaged (`Extent`):** a sound drawing can lack something,
   a linked file (never opened) or a character no font has. It is shown, even if empty, and the title
   says "shown in part". Taken as damaged, 11 of Inkscape's own icons would have been refused. The
-  two are told apart by a type, not a flag (Eliminate). A cut-short SVG says the same, since the
-  renderer does not say which it was.
+  two are told apart by a type, not a flag (Eliminate), and since `8e39b5c` the renderer says which
+  it was, so an SVG cut short is called damaged.
+
+- **paranoid-webp adopted (2026-12-23),** the next of the moves, at `8e39b5c`. 97 files made with
+  libwebp decode exactly, and 6 hand-built animation frames within one level of its own animation
+  decoder. Most files open faster than with `image-webp`, none more than 13 ms slower
+  (docs/perf-baseline.md). `image-webp`, `byteorder-lite` and `quick-error` go. A WebP cut short is
+  shown as far as it goes.
 
 Open: none.
 

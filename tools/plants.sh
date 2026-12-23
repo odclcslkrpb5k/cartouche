@@ -267,7 +267,7 @@ plant_svgz_uncapped() {
 
 # A sound SVG that links to another file is refused as damaged (11 of Inkscape's icons, 2026-12-23).
 plant_svg_left_out_refused() {
-  sed -i 's/^        Ok(if image.complete { raster } else { raster.left_out() })$/        if image.complete { Ok(raster) } else { raster.cut_short() }/' crates/format-svg/src/lib.rs
+  sed -i 's/^        if image.missing.damaged {$/        if !image.complete {/' crates/format-svg/src/lib.rs
 }
 
 # And one shown is called damaged in the title.
@@ -460,7 +460,17 @@ plant_png_work_uncharged() {
 
 # M6b: animated WebP treated as a still.
 plant_webp_never_animated() {
-  sed -i 's/^        if !d.is_animated() || d.num_frames() < 2 {$/        if !d.is_animated() || d.num_frames() < 99 {/' crates/format-webp/src/lib.rs
+  sed -i 's/^            Some(a) if a.frames > 1 => {$/            Some(a) if a.frames > 99 => {/' crates/format-webp/src/lib.rs
+}
+
+# A WebP cut short is shown, and nothing says so.
+plant_webp_partial_unmarked() {
+  sed -i 's/^        if image.complete { Ok(raster) } else { raster.cut_short() }$/        if raster.size.pixels() > 0 { Ok(raster) } else { raster.cut_short() }/' crates/format-webp/src/lib.rs
+}
+
+# A WebP frame that asks to be cleared stays under the next.
+plant_webp_frame_not_cleared() {
+  sed -i 's/^            self.rows(rect).for_each(|row| row.fill(\[0; 4\]));$/            self.rows(rect).for_each(|row| row.reverse());/' crates/format-webp/src/lib.rs
 }
 
 # M6b: APNG "over" alpha scaled wrongly.

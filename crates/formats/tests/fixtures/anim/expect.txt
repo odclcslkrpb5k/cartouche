@@ -4,3 +4,4 @@ blend.apng 4 2 100,20,100,100 1
 default-image.apng 2 0 50,50 0
 alpha.webp 3 3 40,100,120 0
 two-frames.webp 2 3 40,100 0
+compose.webp 6 1 70,30,40,50,60,20 1

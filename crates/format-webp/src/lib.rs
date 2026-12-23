@@ -1,8 +1,9 @@
-//! WebP (docs/plan.md §5): lossy, lossless and extended, through the `image-webp` crate
-//! (`forbid(unsafe_code)`). An animation's first frame is shown until M6 animates.
+//! WebP (docs/plan.md §5): lossy, lossless and extended, still and animated, through
+//! paranoid-webp, our owner's own decoder (plan §11): no `unsafe`, libwebp's pixels, work metered.
 //!
-//! EXIF orientation and the ICC profile come from the extended format's chunks. Reads outside
-//! data, so it carries the no-panic lint block (docs/plan.md §7).
+//! It gives each frame of an animation as stored; blending and disposal are here, as libwebp's
+//! own animation decoder does them. Reads outside data, so it carries the no-panic lint block
+//! (docs/plan.md §7).
 #![deny(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
@@ -17,40 +18,30 @@
 
 use cartouche_format::{
     Animation, Channels, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
-    Raster, Size, clamp_delay,
+    Raster, Size, TOO_MUCH_WORK, clamp_delay,
 };
-use image_webp::{DecodingError, WebPDecoder};
-use std::io::Cursor;
 use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Webp;
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "a non-exhaustive upstream enum of ~30 variants: truncation and limits are told \
-              apart, every other one is a corrupt file"
-)]
-fn error(e: &DecodingError) -> FormatError {
-    match e {
-        DecodingError::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
-            FormatError::Truncated
-        }
-        DecodingError::ImageTooLarge | DecodingError::MemoryLimitExceeded => {
-            FormatError::TooLarge { width: 0, height: 0 }
-        }
-        _ => FormatError::Corrupt("not a valid WebP"),
+/// Our limits, in paranoid-webp's terms, work included (for `Frames`, it covers one pass).
+fn their_limits(limits: Limits) -> paranoid_webp::Limits {
+    paranoid_webp::Limits {
+        max_side: limits.max_side,
+        max_pixels: limits.max_pixels,
+        max_work: limits.max_work,
     }
 }
 
-/// A decoder whose own allocations are capped by `limits` (as RGBA of the largest image).
-fn decoder<R: std::io::BufRead + std::io::Seek>(
-    input: R,
-    limits: Limits,
-) -> Result<WebPDecoder<R>, FormatError> {
-    let mut d = WebPDecoder::new(input).map_err(|e| error(&e))?;
-    d.set_memory_limit(usize::try_from(limits.max_pixels.saturating_mul(4)).unwrap_or(usize::MAX));
-    Ok(d)
+fn error(e: paranoid_webp::Error) -> FormatError {
+    match e {
+        paranoid_webp::Error::Truncated => FormatError::Truncated,
+        paranoid_webp::Error::Corrupt(what) => FormatError::Corrupt(what),
+        paranoid_webp::Error::TooLarge { width, height } => FormatError::TooLarge { width, height },
+        paranoid_webp::Error::WorkLimit => TOO_MUCH_WORK,
+        paranoid_webp::Error::OutOfMemory => FormatError::TooLarge { width: 0, height: 0 },
+    }
 }
 
 /// `RIFF....WEBP`: the container, then the format's own tag.
@@ -73,20 +64,16 @@ impl Format for Webp {
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
-        let mut d = decoder(Cursor::new(data), limits)?;
-        let (w, h) = d.dimensions();
-        let stored = Size::new(w, h).ok_or(FormatError::Corrupt("zero-sized WebP"))?;
+        let info = paranoid_webp::probe(data, their_limits(limits)).map_err(error)?;
+        let stored =
+            Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized WebP"))?;
         limits.check(stored)?;
-        // Metadata that cannot be read is metadata absent, not a failed image.
-        let orientation = d
-            .exif_metadata()
-            .ok()
-            .flatten()
+        let orientation = info
+            .exif
             .as_deref()
             .and_then(cartouche_metadata::exif_orientation)
             .unwrap_or(Orientation::Identity);
-        let icc = d.icc_profile().ok().flatten();
-        Ok(ImageInfo { stored, orientation, icc })
+        Ok(ImageInfo { stored, orientation, icc: info.icc })
     }
 
     fn decode(
@@ -97,17 +84,15 @@ impl Format for Webp {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let mut d = decoder(Cursor::new(data), limits)?;
-        let (w, h) = d.dimensions();
-        let size = Size::new(w, h).ok_or(FormatError::Corrupt("zero-sized WebP"))?;
-        if size != info.stored {
+        let image = paranoid_webp::decode(data, their_limits(limits)).map_err(error)?;
+        let size = image.raster.size();
+        if (size.width(), size.height()) != (info.stored.width(), info.stored.height()) {
             return Err(FormatError::Corrupt("the WebP changed between probe and decode"));
         }
-        let len = d.output_buffer_size().ok_or(FormatError::TooLarge { width: w, height: h })?;
-        let mut buf = vec![0u8; len];
-        d.read_image(&mut buf).map_err(|e| error(&e))?;
-        let channels = if d.has_alpha() { Channels::Rgba } else { Channels::Rgb };
-        Raster::new(size, channels, buf)
+        let channels =
+            if image.raster.channels().count() == 4 { Channels::Rgba } else { Channels::Rgb };
+        let raster = Raster::new(info.stored, channels, image.raster.into_samples())?;
+        if image.complete { Ok(raster) } else { raster.cut_short() }
     }
 
     fn animation(
@@ -117,56 +102,150 @@ impl Format for Webp {
         limits: Limits,
     ) -> Result<Option<Box<dyn Animation>>, FormatError> {
         limits.check(info.stored)?;
-        let d = decoder(Cursor::new(Arc::clone(&data)), limits)?;
-        // `read_frame` panics on a still image: only an animation with frames to play gets here.
-        if !d.is_animated() || d.num_frames() < 2 {
-            return Ok(None);
+        let found = paranoid_webp::probe(&data, their_limits(limits)).map_err(error)?;
+        match found.animation {
+            Some(a) if a.frames > 1 => {
+                // WebP's loop count is passes in all; 0 plays forever.
+                let passes = match a.plays {
+                    0 => Passes::Forever,
+                    n => Passes::Times(u32::from(n)),
+                };
+                Ok(Some(Box::new(WebpAnimation::new(data, info.stored, passes, limits)?)))
+            }
+            Some(_) | None => Ok(None),
         }
-        Ok(Some(Box::new(WebpAnimation::new(data, info.stored, limits)?)))
     }
 }
 
-/// An animated WebP played: `image-webp` composes each frame on its canvas (blend and dispose
-/// included) and gives its duration.
+/// `src` over `dst`, straight alpha, in libwebp's own arithmetic (`BlendPixelNonPremult` in its
+/// `anim_decode.c`), but for a pixel put over nothing: libwebp rounds its colour down by 1.
+fn over(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
+    let sa = u32::from(src[3]);
+    // As they are, not through arithmetic that rounds down.
+    if sa == 255 || dst[3] == 0 {
+        return src;
+    }
+    if sa == 0 {
+        return dst;
+    }
+    let kept = u32::from(dst[3]).saturating_mul(256u32.saturating_sub(sa)) >> 8;
+    let alpha = sa.saturating_add(kept);
+    let scale = (1u32 << 24).checked_div(alpha).unwrap_or(0);
+    let channel = |s: u8, d: u8| {
+        let sum = u32::from(s).saturating_mul(sa).saturating_add(u32::from(d).saturating_mul(kept));
+        u8::try_from(sum.saturating_mul(scale) >> 24).unwrap_or(u8::MAX)
+    };
+    [
+        channel(src[0], dst[0]),
+        channel(src[1], dst[1]),
+        channel(src[2], dst[2]),
+        u8::try_from(alpha).unwrap_or(u8::MAX),
+    ]
+}
+
+/// A frame's rectangle on the canvas.
+#[derive(Clone, Copy)]
+struct Rect {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+}
+
+/// An animated WebP played: each frame blended onto the canvas, then disposed of as it asks.
 struct WebpAnimation {
     data: Arc<[u8]>,
     limits: Limits,
     canvas: Size,
-    decoder: WebPDecoder<Cursor<Arc<[u8]>>>,
-    buf: Vec<u8>,
-    channels: Channels,
+    /// The frames of this pass; its work allowance covers the pass.
+    frames: paranoid_webp::Frames<Arc<[u8]>>,
+    /// The first frame of the pass is still to come.
+    first: bool,
+    /// The canvas, RGBA, transparent black at the start of each pass. The file's background colour
+    /// is not used, as in browsers and libwebp's decoder.
+    image: Vec<u8>,
+    /// What to clear before the next frame.
+    clear: Option<Rect>,
     passes: Passes,
 }
 
 impl WebpAnimation {
-    fn new(data: Arc<[u8]>, canvas: Size, limits: Limits) -> Result<Self, FormatError> {
-        let decoder = decoder(Cursor::new(Arc::clone(&data)), limits)?;
+    fn new(
+        data: Arc<[u8]>,
+        canvas: Size,
+        passes: Passes,
+        limits: Limits,
+    ) -> Result<Self, FormatError> {
         let too_large = FormatError::TooLarge { width: canvas.width(), height: canvas.height() };
-        let buf = vec![0; decoder.output_buffer_size().ok_or(too_large)?];
-        let channels = if decoder.has_alpha() { Channels::Rgba } else { Channels::Rgb };
-        // WebP's loop count is passes in all; 0 plays forever.
-        let passes = match decoder.loop_count() {
-            image_webp::LoopCount::Forever => Passes::Forever,
-            image_webp::LoopCount::Times(n) => Passes::Times(u32::from(n.get())),
-        };
-        Ok(Self { data, limits, canvas, decoder, buf, channels, passes })
+        let len = usize::try_from(canvas.pixels())
+            .ok()
+            .and_then(|p| p.checked_mul(4))
+            .ok_or(too_large)?;
+        let frames =
+            paranoid_webp::Frames::new(Arc::clone(&data), their_limits(limits)).map_err(error)?;
+        let image = vec![0; len];
+        Ok(Self { data, limits, canvas, frames, first: true, image, clear: None, passes })
+    }
+
+    /// The part of each row of `rect` that lies on the canvas.
+    fn rows(&mut self, rect: Rect) -> impl Iterator<Item = &mut [[u8; 4]]> {
+        let width = usize::try_from(self.canvas.width()).unwrap_or(1).max(1);
+        let right = rect.left.saturating_add(rect.width).min(width);
+        self.image
+            .as_chunks_mut::<4>()
+            .0
+            .chunks_exact_mut(width)
+            .skip(rect.top)
+            .take(rect.height)
+            .map(move |row| row.get_mut(rect.left..right).unwrap_or_default())
     }
 }
 
 impl Animation for WebpAnimation {
     fn next_frame(&mut self) -> Result<Option<Frame>, FormatError> {
-        match self.decoder.read_frame(&mut self.buf) {
-            Ok(ms) => {
-                let raster = Raster::new(self.canvas, self.channels, self.buf.clone())?;
-                Ok(Some(Frame { raster, delay_ms: clamp_delay(ms) }))
-            }
-            Err(DecodingError::NoMoreFrames) => Ok(None),
-            Err(e) => Err(error(&e)),
+        // The previous frame's disposal, now that it has been shown.
+        if let Some(rect) = self.clear.take() {
+            self.rows(rect).for_each(|row| row.fill([0; 4]));
         }
+        let Some(frame) = self.frames.next_frame().map_err(error)? else {
+            return Ok(None);
+        };
+        // The first frame is shown as far as it goes, as a still is; a later one in part ends the
+        // animation before it.
+        let first = std::mem::replace(&mut self.first, false);
+        let complete = frame.image.complete;
+        if !first && !complete {
+            return Err(FormatError::Truncated);
+        }
+        let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
+        let size = frame.image.raster.size();
+        let rect = Rect {
+            left: to(frame.x),
+            top: to(frame.y),
+            width: to(size.width()),
+            height: to(size.height()),
+        };
+        let own = frame.image.raster.samples().as_chunks::<4>().0;
+        for (own, row) in own.chunks_exact(rect.width.max(1)).zip(self.rows(rect)) {
+            for (d, s) in row.iter_mut().zip(own) {
+                *d = match frame.blend {
+                    paranoid_webp::Blend::Source => *s,
+                    paranoid_webp::Blend::Over => over(*s, *d),
+                };
+            }
+        }
+        self.clear = (frame.dispose == paranoid_webp::Dispose::Background).then_some(rect);
+        let raster = Raster::new(self.canvas, Channels::Rgba, self.image.clone())?;
+        let raster = if complete { raster } else { raster.cut_short()? };
+        Ok(Some(Frame { raster, delay_ms: clamp_delay(frame.duration) }))
     }
 
     fn restart(&mut self) -> Result<(), FormatError> {
-        *self = Self::new(Arc::clone(&self.data), self.canvas, self.limits)?;
+        self.frames = paranoid_webp::Frames::new(Arc::clone(&self.data), their_limits(self.limits))
+            .map_err(error)?;
+        self.first = true;
+        self.image.fill(0);
+        self.clear = None;
         Ok(())
     }
 

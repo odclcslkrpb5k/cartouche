@@ -1,6 +1,6 @@
 [package]
 name = "cartouche-format-webp"
-description = "WebP for Cartouche, through the `image-webp` crate (docs/plan.md §5)."
+description = "WebP for Cartouche, through paranoid-webp (docs/plan.md §5)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 cartouche-format.workspace = true
-image-webp.workspace = true
+paranoid-webp.workspace = true
 cartouche-metadata.workspace = true
 
 [lints]

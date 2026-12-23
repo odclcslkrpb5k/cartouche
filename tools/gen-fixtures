@@ -364,7 +364,7 @@ def webp_fixtures():
     exif[0x0112] = 6
     w.add("exif6.webp", encode(rgb, "WEBP", lossless=True, exif=exif.tobytes()), rgb, orientation=6)
     second = rgb.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    w.add("animated.webp", encode(rgb, "WEBP", lossless=True, save_all=True, append_images=[second], duration=100), rgb)
+    w.add("animated.webp", encode(rgb, "WEBP", lossless=True, save_all=True, append_images=[second], duration=100), rgb.convert("RGBA"))
     w.finish()
 
 
@@ -725,6 +725,40 @@ def anim_fixtures():
         f.write(first_frames(2))
     write_frames("two-frames", frames_of(os.path.join(d, "two-frames.webp")))
     lines.append("two-frames.webp 2 3 40,100 0")
+    # Animated WebP put together by hand, so that every blend (over, in place) meets every disposal
+    # (keep, clear) at odd places, lossless and lossy, with alpha of every strength over alpha of
+    # every strength. Referenced by libwebp's own animation decoder, through Pillow.
+    ramp = Image.new("RGBA", (40, 30))
+    ramp.putdata([(x * 6, 255 - y * 8, 90, (x * 7 + y * 3) % 256) for y in range(30) for x in range(40)])
+    frames = [
+        # image, lossless, at (even places only), ms, clear after, in place
+        (pattern(64, 48, alpha=True), True, (0, 0), 70, False, True),
+        (ramp, True, (4, 6), 30, False, False),
+        (ramp.transpose(Image.Transpose.ROTATE_180), True, (24, 18), 40, True, False),
+        (ramp, False, (12, 2), 50, True, True),
+        (ramp.transpose(Image.Transpose.FLIP_LEFT_RIGHT), False, (8, 16), 60, False, False),
+        (ramp, True, (20, 10), 20, False, True),
+    ]
+    u24 = lambda v: struct.pack("<I", v)[:3]
+    chunk = lambda kind, body: kind + struct.pack("<I", len(body)) + body + b"\0" * (len(body) & 1)
+    body = b"WEBP" + chunk(b"VP8X", bytes([0x12, 0, 0, 0]) + u24(63) + u24(47))
+    body += chunk(b"ANIM", bytes([10, 20, 30, 255]) + struct.pack("<H", 1))
+    for img, lossless, at, ms, clear, in_place in frames:
+        still = encode(img, "WEBP", lossless=lossless, exact=True, quality=80)[12:]
+        parts, i = b"", 0
+        while i < len(still):  # its picture, without the VP8X of a still
+            size = struct.unpack("<I", still[i + 4:i + 8])[0]
+            size += 8 + (size & 1)
+            parts += still[i:i + size] if still[i:i + 4] in (b"ALPH", b"VP8 ", b"VP8L") else b""
+            i += size
+        head = u24(at[0] // 2) + u24(at[1] // 2) + u24(img.width - 1) + u24(img.height - 1) + u24(ms)
+        body += chunk(b"ANMF", head + bytes([clear | in_place << 1]) + parts)
+    path = os.path.join(d, "compose.webp")
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
+    write_frames("compose", frames_of(path))
+    # Within 1: libwebp rounds a colour down where a frame is put over nothing, and we keep it.
+    lines.append("compose.webp 6 1 70,30,40,50,60,20 1")
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 

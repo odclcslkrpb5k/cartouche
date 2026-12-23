@@ -234,9 +234,15 @@ impl Format for Svg {
         let image = paranoid_svg::render(&svg, target, &SystemFonts::default(), theirs, &mut 0)
             .map_err(error)?;
         let raster = Raster::new(size, Channels::Rgba, image.raster.into_samples())?;
-        // Incomplete is not damaged: Inkscape's own icons link to a file beside them, which is not
-        // opened, and 11 of them hold nothing else (2026-12-23).
-        Ok(if image.complete { raster } else { raster.left_out() })
+        // Something missing is not always damage: Inkscape's own icons link to a file beside them,
+        // which is not opened, and 11 of them hold nothing else (2026-12-23).
+        if image.missing.damaged {
+            raster.cut_short()
+        } else if image.missing.is_nothing() {
+            Ok(raster)
+        } else {
+            Ok(raster.left_out())
+        }
     }
 }
 
@@ -362,5 +368,22 @@ mod tests {
         let ours = Limits { max_side: 11, max_pixels: 22, max_bytes: 33, max_work: 44 };
         let theirs = their_limits(ours, 7);
         assert_eq!((theirs.max_side, theirs.max_pixels, theirs.max_work), (11, 7, 44));
+    }
+
+    #[test]
+    fn a_drawing_cut_short_is_damaged_and_one_past_its_work_is_not() {
+        let mut svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='20' height='20'/>".to_vec();
+        let draw = |svg: &[u8], limits| {
+            let info = Svg.probe(svg, limits).unwrap();
+            Svg.decode(svg, &info, info.stored, limits).unwrap().extent
+        };
+        assert_eq!(draw(&svg, Limits::default()), Extent::Damaged, "its end is not there");
+        for _ in 0..2000 {
+            svg.extend_from_slice(b"<circle r='20' fill-opacity='.1'/>");
+        }
+        svg.extend_from_slice(b"</svg>");
+        assert_eq!(draw(&svg, Limits::default()), Extent::Whole);
+        let little = Limits { max_work: 12_000_000, ..Limits::default() };
+        assert_eq!(draw(&svg, little), Extent::LeftOut);
     }
 }
