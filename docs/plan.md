@@ -1371,6 +1371,13 @@ Added 2026-12-12 (requirements for later milestones):
   Since `33efd57`, an icon cut off before the first pixel of its largest picture gives a smaller
   one, where it was refused.
 
+- **Text of more scripts in SVG (2026-12-24),** at `42dc6c7`: the nine main scripts of India,
+  Sinhala, Thai, Lao, Tibetan, Burmese and Khmer are set as HarfBuzz sets them, where such text was
+  left out. Of the 14,489 drawings under /usr/share one changes, Inkscape's i18n.svg, now whole; the
+  time is the same. A sample of each script was looked at, and Thai set beside Pango's in four
+  fonts: alike, the marks lost in Noto Looped Thai included, which is that font's own fault. CMYK
+  JPEGs inside a drawing have their colours.
+
 Open: none.
 
 ## 12. Known risks
