@@ -51,7 +51,7 @@ pub(super) struct Opened {
 /// (owner's test, 2026-12-16: paste, then `t`, said "the decoder crashed").
 pub(super) fn open(request: Request, mut decoder: Decoder) -> Option<Opened> {
     let (image, animated, mut failed) = match decoder.probed() {
-        Probed::Image { shown, animated } => (Some(shown), animated, None),
+        Probed::Image { shown, animated, .. } => (Some(shown), animated, None),
         Probed::Failed(reason) => (None, false, Some(reason)),
     };
     let window = request.window;

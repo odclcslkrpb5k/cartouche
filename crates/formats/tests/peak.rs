@@ -61,7 +61,10 @@ fn peak_of(name: &str, data: &[u8]) -> u64 {
     let used = peak_resident_bytes().saturating_sub(before);
     let pixels = raster.size.pixels();
     assert_eq!(pixels, info.stored.pixels(), "{name} decoded at full size");
-    used.saturating_sub(SLACK).div_ceil(pixels)
+    let per = used.saturating_sub(SLACK).div_ceil(pixels);
+    let said = u64::from(format.peak_bytes_a_pixel());
+    assert!(per <= said, "{name}: {per} bytes a pixel, and the viewer budgets {said}");
+    per
 }
 
 #[test]
@@ -181,6 +184,13 @@ fn avif_decode_peak_stays_within_its_ceiling() {
     // Measured 6 (2026-12-24): the frame as AV1 has it, 4:2:0 in 16 bits a sample, and the raster.
     let per = peak_per_pixel("large.avif");
     assert!(per <= 7, "{per} bytes a pixel");
+}
+
+#[test]
+fn jxl_decode_peak_stays_within_its_ceiling() {
+    // Measured 28 (2026-12-24), transparent and with noise; 15 to 17 for ordinary photos.
+    let per = peak_per_pixel("large.jxl");
+    assert!(per <= 30, "{per} bytes a pixel");
 }
 
 #[test]

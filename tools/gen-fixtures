@@ -540,6 +540,14 @@ def psd_fixtures():
     w.finish()
 
 
+def rounded(path: str, mode: str, size: tuple[int, int]) -> Image.Image:
+    """A picture file of 16 bits a sample, rounded to 8."""
+    wide = subprocess.run(["magick", path, "-depth", "16", "-endian", "MSB", f"{mode.lower()}:-"],
+                          capture_output=True, check=True).stdout
+    values = struct.unpack(f">{len(wide) // 2}H", wide)
+    return Image.frombytes(mode, size, bytes((v + 128) // 257 for v in values))
+
+
 def avif(img: Image.Image, *args: str) -> tuple[bytes, Image.Image]:
     """`img` as AVIF by libavif's avifenc, and what its avifdec makes of that. In 16 bits, and
     rounded to 8 here: for 8 it takes libyuv's way to make colours, faster and less exact (2 levels
@@ -553,11 +561,7 @@ def avif(img: Image.Image, *args: str) -> tuple[bytes, Image.Image]:
                        capture_output=True, check=True)
         with open(out, "rb") as f:
             data = f.read()
-        mode = "RGBA" if img.mode == "RGBA" else "RGB"
-        wide = subprocess.run(["magick", back, "-depth", "16", "-endian", "MSB", f"{mode.lower()}:-"],
-                              capture_output=True, check=True).stdout
-        values = struct.unpack(f">{len(wide) // 2}H", wide)
-        return data, Image.frombytes(mode, img.size, bytes((v + 128) // 257 for v in values))
+        return data, rounded(back, "RGBA" if img.mode == "RGBA" else "RGB", img.size)
 
 
 def avif_fixtures():
@@ -592,6 +596,64 @@ def avif_fixtures():
         data, back = avif(img, *args)
         # (A value just between two may go either way.)
         w.add(f"{name}.avif", data, back, max_diff=1, mean_milli=10)
+    w.finish()
+
+
+def jxl(img: Image.Image, *args: str, icc: bytes | None = None) -> tuple[bytes, Image.Image]:
+    """`img` as JPEG XL by libjxl's cjxl, and what its djxl makes of that: in 16 bits, and rounded to 8
+    here, for in 8 it dithers (a fifth of all values 1 off, 2026-12-24)."""
+    with tempfile.TemporaryDirectory() as d:
+        src, out, back = (os.path.join(d, n) for n in ("in.png", "x.jxl", "back.png"))
+        img.save(src, icc_profile=icc)
+        subprocess.run(["cjxl", "--quiet", "--num_threads=0", src, out, *args], capture_output=True, check=True)
+        subprocess.run(["djxl", "--quiet", "--num_threads=0", "--bits_per_sample=16", out, back],
+                       capture_output=True, check=True)
+        with open(out, "rb") as f:
+            data = f.read()
+        mode = "RGBA" if img.mode in ("RGBA", "LA") else "RGB"
+        return data, rounded(back, mode, img.size)
+
+
+def jxl_fixtures():
+    w = Writer("jxl")
+    rgb, rgba = pattern(64, 48), pattern(64, 48, alpha=True)
+    for name, img, args in (
+        ("lossless", rgb, ("-d", "0")),
+        ("lossless-alpha", rgba, ("-d", "0")),
+        ("lossless-grey", rgb.convert("L"), ("-d", "0")),
+        ("boxes", rgb, ("-d", "0", "--container=1")),
+    ):
+        data, back = jxl(img, *args)
+        assert back.tobytes() == img.convert(back.mode).tobytes()
+        w.add(f"{name}.jxl", data, back)
+    # With a profile: the colours are as stored, for it to be applied to.
+    data, back = jxl(rgb, "-d", "0", icc=icc_adobe_like())
+    assert back.tobytes() == rgb.tobytes()
+    w.add("profile.jxl", data, rgb)
+    # Turned by the file's own header, which cjxl fills in from a JPEG's Exif: clockwise once. The
+    # reference is made of the JPEG by Pillow.
+    with tempfile.TemporaryDirectory() as d:
+        src, out, back = (os.path.join(d, n) for n in ("in.jpg", "x.jxl", "back.png"))
+        rgb.save(src, quality=95, subsampling=0, exif=exif_orientation(6))
+        subprocess.run(["cjxl", "--quiet", src, out, "-d", "0", "--lossless_jpeg=0"], capture_output=True, check=True)
+        subprocess.run(["djxl", "--quiet", "--bits_per_sample=8", out, back], capture_output=True, check=True)
+        turned = Image.open(back).convert("RGB")
+        assert turned.tobytes() == Image.open(src).transpose(Image.Transpose.ROTATE_270).tobytes()
+        with open(out, "rb") as f:
+            w.add("turned.jxl", f.read(), turned)
+    for name, img, args in (
+        ("lossy", rgb, ("-d", "1")),
+        ("lossy-alpha", rgba, ("-d", "1")),
+        ("progressive", pattern(192, 128), ("-d", "1", "-p")),
+    ):
+        data, back = jxl(img, *args)
+        w.add(f"{name}.jxl", data, back, max_diff=1, mean_milli=10)
+    # An eighth of the size: the means of eight by eight pixels, here of djxl's whole picture. The
+    # decoder takes them before the filters that soften edges, so of a picture without any.
+    smooth = Image.new("RGB", (512, 384))
+    smooth.putdata([(x * 255 // 511, y * 255 // 383, (x + y) * 255 // 894) for y in range(384) for x in range(512)])
+    data, back = jxl(smooth, "-d", "1")
+    w.add("eighth@64x48.jxl", data, back.reduce(8), max_diff=3, mean_milli=100)
     w.finish()
 
 
@@ -661,6 +723,11 @@ def large_fixtures():
         f.write(encode(img, "WEBP", quality=80))
     with open(os.path.join(out, "large.avif"), "wb") as f:
         f.write(avif(img, "-s", "8", "-q", "60", "-y", "420")[0])
+    # Transparent and with noise, which takes the most memory.
+    with open(os.path.join(out, "large.jxl"), "wb") as f:
+        see_through = img.copy()
+        see_through.putalpha(Image.linear_gradient("L").resize(img.size))
+        f.write(jxl(see_through, "-d", "2", "-e", "4", "--photon_noise_iso=800")[0])
     with open(os.path.join(out, "large.tif"), "wb") as f:
         f.write(encode(img, "TIFF", compression="tiff_lzw"))
     # 24 MP, for the same ceiling at twice the size.
@@ -740,6 +807,17 @@ def apng_compose(size, frames):
         out.putdata(canvas)
         shown.append(out)
     return shown
+
+
+def jxl_plays(data: bytes, plays: int) -> bytes:
+    """An animated 64x48 JPEG XL of cjxl's with how often it plays, which cjxl leaves out. That is a
+    choice of 2 bits, 0 for "for ever", 37 bits in: after the mark (16), the size (9), five flags and
+    the orientation (8), and the length of a tick (4). Choice 3 is of 32 bits
+    more, so that all after it moves by whole bytes."""
+    bits = int.from_bytes(data, "little")
+    assert data[:2] == b"\xff\x0a" and bits >> 37 & 3 == 0
+    low, high = bits & (1 << 37) - 1, bits >> 39
+    return (low | 3 << 37 | plays << 39 | high << 71).to_bytes(len(data) + 4, "little")
 
 
 def anim_fixtures():
@@ -903,6 +981,24 @@ def anim_fixtures():
     write_frames("compose", frames_of(path))
     # Within 1: libwebp rounds a colour down where a frame is put over nothing, and we keep it.
     lines.append("compose.webp 6 1 70,30,40,50,60,20 1")
+    # JPEG XL, lossless, made by cjxl of an APNG like the one above but for the frame that is undone
+    # after showing, which cjxl may refuse. Referenced by apng_compose; and one frame alone, a still.
+    jxl_frames = [dict(fr, dispose=0) if fr["dispose"] == 2 else fr for fr in apng]
+    for stem, made in (("compose-jxl", jxl_frames), ("one-frame", jxl_frames[:1])):
+        src, out = os.path.join(d, "src.apng"), os.path.join(d, f"{stem}.jxl")
+        with open(src, "wb") as f:
+            f.write(apng_bytes((64, 48), made, plays=0))
+        subprocess.run(["cjxl", "--quiet", src, out, "-d", "0"], capture_output=True, check=True)
+        os.remove(src)
+    out = os.path.join(d, "compose-jxl.jxl")
+    with open(out, "rb") as f:
+        data = jxl_plays(f.read(), 3)
+    with open(out, "wb") as f:
+        f.write(data)
+    says = subprocess.run(["jxlinfo", "-v", out], capture_output=True, check=True, text=True).stdout
+    assert "num_loops: 3\n" in says, says
+    write_frames("compose-jxl", apng_compose((64, 48), jxl_frames))
+    lines.append("compose-jxl.jxl 4 3 100,20,100,100 1")
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 
@@ -923,6 +1019,7 @@ if __name__ == "__main__":
     raw_fixtures()
     psd_fixtures()
     avif_fixtures()
+    jxl_fixtures()
     svg_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

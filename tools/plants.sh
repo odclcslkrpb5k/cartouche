@@ -785,3 +785,23 @@ plant_avif_layer_unsaid() {
 plant_avif_version_as_brand() {
   sed -i 's/\[own, _version, others @ ..\]/[own, others @ .., _version]/' crates/format-avif/src/lib.rs
 }
+
+# The whole of an animated JPEG XL gets the work that is meant for each of its frames.
+plant_jxl_work_for_the_film() {
+  sed -i 's/theirs.max_work.saturating_mul(count.into())/theirs.max_work/' crates/format-jxl/src/lib.rs
+}
+
+# An animated JPEG XL that stopped at a damaged frame goes on after it when asked again.
+plant_jxl_goes_on_after_damage() {
+  sed -i 's/self.stopped = own.as_ref().err().cloned();/self.stopped = None;/' crates/format-jxl/src/lib.rs
+}
+
+# A JPEG XL is always decoded whole, however small it is wanted.
+plant_jxl_never_an_eighth() {
+  sed -i 's/(least != (width, height)).then_some(least)/(least == (0, 0)).then_some(least)/' crates/format-jxl/src/lib.rs
+}
+
+# A neighbour is charged what other formats take, whatever its own does.
+plant_neighbour_charged_as_any_format() {
+  sed -i 's/helper_bytes(shown, pixel_bytes)/helper_bytes(shown, pixel_bytes.min(9))/' crates/app/src/view/prefetch.rs
+}

@@ -30,10 +30,12 @@ pub(crate) enum Source {
 /// The first answer: what the window must hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Probed {
-    /// The image's size as shown, and whether it animates.
+    /// The image's size as shown, whether it animates, and the most memory its decode takes, in
+    /// bytes a pixel ([`Format::peak_bytes_a_pixel`]).
     Image {
         shown: Size,
         animated: bool,
+        pixel_bytes: u8,
     },
     Failed(String),
 }
@@ -200,7 +202,9 @@ pub(crate) fn read_limited(path: &std::path::Path, max_bytes: u64) -> Result<Vec
 
 pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
     match source {
-        Source::Pattern(size) => (Loaded::Pattern, Probed::Image { shown: *size, animated: false }),
+        Source::Pattern(size) => {
+            (Loaded::Pattern, Probed::Image { shown: *size, animated: false, pixel_bytes: 0 })
+        }
         Source::Nothing => (Loaded::Failed, Probed::Failed("nothing to show".into())),
         Source::Refused(why) => (Loaded::Failed, Probed::Failed(why.clone())),
         Source::File(path) => {
@@ -224,7 +228,11 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
                             .and_then(Result::ok)
                             .flatten()
                             .map(|anim| Box::new(Animated { anim, at: None, count: None }));
-                    let probed = Probed::Image { shown, animated: animated.is_some() };
+                    let probed = Probed::Image {
+                        shown,
+                        animated: animated.is_some(),
+                        pixel_bytes: format.peak_bytes_a_pixel(),
+                    };
                     let image =
                         Loaded::Image { format, data, info, cache: None, under: None, animated };
                     (image, probed)
@@ -562,7 +570,7 @@ mod tests {
         let gif = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/anim/disposal.gif");
         let (mut loaded, probed) = load(&Source::File(gif));
-        let Probed::Image { shown, animated: true } = probed else { panic!("an animation") };
+        let Probed::Image { shown, animated: true, .. } = probed else { panic!("an animation") };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
         let mut draw = |n: u32| {
@@ -607,7 +615,7 @@ mod tests {
         let apng = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../formats/tests/fixtures/anim/default-image.apng");
         let (mut loaded, probed) = load(&Source::File(apng));
-        let Probed::Image { shown, animated: true } = probed else { panic!("an animation") };
+        let Probed::Image { shown, animated: true, .. } = probed else { panic!("an animation") };
         let (mut frame, _fd) =
             FrameMemory::new(usize::try_from(shown.pixels() * 4).unwrap()).unwrap();
         let mut corner = |n: Option<u32>| {
@@ -721,7 +729,7 @@ mod tests {
             ] {
                 std::fs::write(&cut, data).unwrap();
                 let (mut loaded, probed) = load(&Source::File(cut.clone()));
-                let super::Probed::Image { shown, animated } = probed else { panic!("{name}") };
+                let super::Probed::Image { shown, animated, .. } = probed else { panic!("{name}") };
                 let params = JobParams {
                     plan: Plan { window: shown, image: shown },
                     layout: PixelLayout::Bgrx,

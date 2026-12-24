@@ -77,6 +77,11 @@ RUN apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libavif-bin \
  && rm -rf /var/lib/apt/lists/*
 
+# cjxl and djxl, for the JPEG XL fixtures (tools/gen-fixtures), as avifenc.
+RUN apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libjxl-tools \
+ && rm -rf /var/lib/apt/lists/*
+
 # rustup's default above is the pinned toolchain, so tools run outside /work (cargo deny's
 # version check here) find it too; inside /work, rust-toolchain.toml selects the same one.
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host

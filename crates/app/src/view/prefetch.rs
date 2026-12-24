@@ -24,11 +24,6 @@ pub(super) const BUDGET: usize = 64 << 20;
 /// neighbours of a 24 MP photo fit; an image of 50 MP or more is decoded when it is reached.
 pub(super) const HELPER_BUDGET: usize = 512 << 20;
 
-/// What a helper takes per image pixel, at most: the largest of the ceilings
-/// `formats/tests/peak.rs` holds the decoders to (progressive JPEG's 9 bytes an output pixel).
-/// The image's own pixels are counted, not the hint's, so a JPEG decoded smaller is overcounted.
-const HELPER_PIXEL_BYTES: usize = 9;
-
 /// A helper's own memory before it reads the file: 3.5 MiB measured (maximum resident size of
 /// `cartouche --decode-helper pattern 10x10`, 2026-12-21).
 const HELPER_BASE: usize = 4 << 20;
@@ -88,8 +83,9 @@ impl Drop for Charge {
 }
 
 /// What a helper takes at most for an image of `image` pixels, besides its file, base and frame.
-fn helper_bytes(image: Size) -> usize {
-    usize::try_from(image.pixels()).unwrap_or(usize::MAX).saturating_mul(HELPER_PIXEL_BYTES)
+/// The image's own pixels are counted, not the hint's, so one decoded smaller is overcounted.
+fn helper_bytes(image: Size, pixel_bytes: u8) -> usize {
+    usize::try_from(image.pixels()).unwrap_or(usize::MAX).saturating_mul(pixel_bytes.into())
 }
 
 /// What a frame drawn ahead needs besides its file: the window and the frame's look.
@@ -200,8 +196,8 @@ fn draw_ahead(
     // given back.
     let mut charge = spend.charge(HELPER_BASE.saturating_add(file))?;
     let mut decoder = start(Source::File(path.to_path_buf()));
-    let Probed::Image { shown, animated } = decoder.probed() else { return None };
-    if !charge.grow(helper_bytes(shown)) {
+    let Probed::Image { shown, animated, pixel_bytes } = decoder.probed() else { return None };
+    if !charge.grow(helper_bytes(shown, pixel_bytes)) {
         return None;
     }
     let plan = Plan { window: look.window, image: fit(shown, look.window) };
@@ -304,7 +300,7 @@ mod tests {
     #[test]
     fn a_24_mp_photos_two_neighbours_fit_but_not_a_50_mp_ones() {
         let need = |w, h, file: usize| {
-            super::HELPER_BASE + file + super::helper_bytes(Size::new(w, h).unwrap())
+            super::HELPER_BASE + file + super::helper_bytes(Size::new(w, h).unwrap(), 9)
         };
         let spend = Spend::default();
         let next = spend.charge(need(6000, 4000, 30 << 20)).expect("24 MP next");
@@ -327,10 +323,18 @@ mod tests {
 
     #[test]
     fn a_neighbour_is_drawn_only_if_its_pixels_fit_too() {
+        // Each by its own format's figure: JPEG XL takes far more than PNG.
+        for (name, pixel_bytes) in [("png/grey16.png", 9), ("jxl/lossless.jxl", 30)] {
+            fits_exactly(name, pixel_bytes);
+        }
+    }
+
+    fn fits_exactly(name: &str, pixel_bytes: u8) {
         let file =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/grey16.png");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures").join(name);
         let len = usize::try_from(std::fs::metadata(&file).unwrap().len()).unwrap();
-        let need = super::HELPER_BASE + len + super::helper_bytes(Size::new(64, 48).unwrap());
+        let size = Size::new(64, 48).unwrap();
+        let need = super::HELPER_BASE + len + super::helper_bytes(size, pixel_bytes);
         let thread = super::Decoder::thread;
         let spend = Spend::default();
         let others = spend.charge(HELPER_BUDGET - need + 1).expect("fits");

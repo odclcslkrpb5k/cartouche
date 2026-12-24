@@ -31,7 +31,7 @@ step() {
 text_files() {
   local info path
   while IFS=$'\t' read -r -d '' info path; do
-    if [[ "$info" == "i/-text"* && "$path" =~ \.(png|apng|jpe?g|pam|pnm|ppm|pgm|pbm|gif|webp|avif|tiff?|bmp|ico|cur|tga|qoi|svgz|psd|psb|xcf|cr3|crw|dng|nef|raf|rgba|argb)$ ]]; then
+    if [[ "$info" == "i/-text"* && "$path" =~ \.(png|apng|jpe?g|pam|pnm|ppm|pgm|pbm|gif|webp|avif|jxl|tiff?|bmp|ico|cur|tga|qoi|svgz|psd|psb|xcf|cr3|crw|dng|nef|raf|rgba|argb)$ ]]; then
       continue
     fi
     printf '%s\0' "$path"
@@ -43,7 +43,7 @@ text_files() {
 # as an image is still read.
 hidden_characters() {
   local ext binary=()
-  for ext in png apng jpg jpeg pam pnm ppm pgm pbm gif webp avif tif tiff bmp ico cur tga qoi svgz psd psb xcf cr3 crw dng nef raf rgba argb; do
+  for ext in png apng jpg jpeg pam pnm ppm pgm pbm gif webp avif jxl tif tiff bmp ico cur tga qoi svgz psd psb xcf cr3 crw dng nef raf rgba argb; do
     binary+=(--binary "*.$ext")
   done
   # Left out by its exact name: an image whose every byte happens to be valid UTF-8, so it looks

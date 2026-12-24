@@ -1,0 +1,11 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+lossless.jxl 1 64 48 0 0
+lossless-alpha.jxl 1 64 48 0 0
+lossless-grey.jxl 1 64 48 0 0
+boxes.jxl 1 64 48 0 0
+profile.jxl 1 64 48 0 0
+turned.jxl 1 48 64 0 0
+lossy.jxl 1 64 48 1 10
+lossy-alpha.jxl 1 64 48 1 10
+progressive.jxl 1 192 128 1 10
+eighth@64x48.jxl 1 64 48 3 100

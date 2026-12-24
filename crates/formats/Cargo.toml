@@ -21,6 +21,7 @@ cartouche-format-xcf.workspace = true
 cartouche-format-ico.workspace = true
 cartouche-format-tga.workspace = true
 cartouche-format-avif.workspace = true
+cartouche-format-jxl.workspace = true
 cartouche-format-bmp.workspace = true
 cartouche-format-pnm.workspace = true
 cartouche-format-qoi.workspace = true

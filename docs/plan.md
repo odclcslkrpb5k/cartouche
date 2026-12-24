@@ -97,6 +97,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
 | AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. An animation shows its still picture; a layered one its first layer, and the title says "shown in part" |
+| JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture shown at an eighth of its size or less is decoded at an eighth |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
@@ -520,7 +521,7 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 
 JPEG, PNG and APNG, GIF, WebP (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI, PNM, and
 SVG and SVGZ. Not in v1: AVIF, HEIC and JPEG XL. AVIF came on 2026-12-24, by a decoder of our own (§11). HEIC needs a C
-library, so it would go in a helper process. JPEG XL has `jxl-oxide`.
+library, so it would go in a helper process. JPEG XL came the same day as AVIF, by our own too.
 
 ### The interface (draft 3)
 
@@ -568,7 +569,7 @@ pub struct ImageInfo {
   allocation. Third-party decoders don't all honour the limits they're given, so what they use
   is measured: `formats/tests/peak.rs` decodes a 12 MP file per format and holds its peak
   resident memory under a measured ceiling per output pixel (PNG 4, baseline JPEG 6,
-  progressive JPEG 9 bytes). It reads `VmHWM` after resetting it through
+  progressive JPEG 9, JPEG XL 30 bytes). It reads `VmHWM` after resetting it through
   `/proc/self/clear_refs`, so it needs no `unsafe`: a counting allocator would be a second
   exception. Each new format adds a large fixture and a ceiling. In the viewer, the helper's
   `RLIMIT_AS` (8 GiB) absorbs a decoder that runs away anyway (Protect).
@@ -1047,8 +1048,9 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   **The helpers' memory (2026-12-21):** the helpers drawing neighbours are charged, within 512
   MiB (§11), from before each starts until it has gone, including those the viewer has moved
   past (Engineer). Each is charged its file and 4 MiB (3.5 MiB measured) before it starts, and
-  9 bytes an image pixel once probed (the largest ceiling `peak.rs` holds a decoder to; measured
-  peaks 1.7-5.9 bytes a pixel besides the file). One that does not fit is not drawn ahead. An
+  its format's own figure an image pixel once probed (`Format::peak_bytes_a_pixel`, which `peak.rs`
+  holds the decoder to: JPEG XL 30 bytes, the others 9; measured peaks of those 1.7-5.9 bytes a
+  pixel besides the file). One that does not fit is not drawn ahead. An
   overestimate, deliberately: a JPEG decoded smaller and an SVG drawn at the window are charged
   as if decoded whole.
 - **M6: animation:** composition, checkpoints, deadlines, pause and step.
@@ -1414,6 +1416,21 @@ Added 2026-12-12 (requirements for later milestones):
 - **AVIF, faster (2026-12-24), at `f1cd4ba`:** every one of 238 files gives the same samples as
   before. The decoder alone, best of three, the old and the new by turns: 12 MP 1.1 to 0.6 s (4:2:0)
   and 1.8 to 0.9 s (4:4:4), 48 MP 6.2 to 3.9 s, a grid of 18 MP 3.5 to 1.2 s.
+
+- **JPEG XL (owner, 2026-12-24: "Add JPEG XL"), at `82f951e`:** the other decoders are unchanged since
+  `f1cd4ba`. libjxl's exact output, rounded, on lossy fixtures (values just between two may go either
+  way); lossless ones, one turned by the file, equal what they were made of. The 40 files of libjxl's
+  conformance suite open whole, stills and animations; the first pictures are within 2 levels of
+  djxl's, but for four inks (made RGB without their profile) and curves djxl leaves as stored.
+  - **Work:** the decoder's limit is for a whole pass. It is given the limit of one picture for each
+    frame, or 720p at 160 ms a frame would stop after 107. The render deadline still ends one frame
+    that takes it all (Protect, until the decoder can limit each frame).
+  - **Memory:** its samples are floats: 15 to 17 bytes a pixel for photos, 28 with transparency and
+    noise, up to 84 in small files of many layers. So each format now says its own figure for the
+    helpers' budget (Engineer; plant neighbour_charged_as_any_format), and a JPEG XL past about 17 MP
+    is decoded when it is reached, not ahead.
+  - **Speed,** the decoder alone on talos: a lossy photo 1.1 s for 12 MP and 2.3 s for 24 MP, 0.08 and
+    0.17 s at an eighth; lossless 2.4 s for 12 MP; a JPEG stored anew 0.5 s for 12 MP.
 
 Open: none.
 

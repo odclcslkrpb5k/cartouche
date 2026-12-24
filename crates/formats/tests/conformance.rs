@@ -578,9 +578,14 @@ fn still_formats_have_no_animation() {
     // A plain PNG and WebP, and the single-frame APNG and animated WebP containers: one frame
     // is a still image.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    for name in
-        ["png/rgb8.png", "webp/lossless-rgb.webp", "anim/one-frame.apng", "anim/one-frame.webp"]
-    {
+    for name in [
+        "png/rgb8.png",
+        "webp/lossless-rgb.webp",
+        "jxl/lossy.jxl",
+        "anim/one-frame.apng",
+        "anim/one-frame.webp",
+        "anim/one-frame.jxl",
+    ] {
         let data = std::fs::read(dir.join(name)).unwrap();
         let format = sniff(&data).unwrap();
         let info = format.probe(&data, Limits::default()).unwrap();

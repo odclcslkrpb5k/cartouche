@@ -259,6 +259,12 @@ pub trait Format: Send + Sync + fmt::Debug {
     /// The MIME types the desktop file lists.
     fn mime_types(&self) -> &'static [&'static str];
     fn magic(&self) -> Magic;
+    /// The most memory a decode takes, in bytes a pixel of the image, its raster included: what
+    /// `formats/tests/peak.rs` holds the decoder to. The viewer budgets neighbours by it. The default
+    /// is the largest of the older formats' ceilings (progressive JPEG's).
+    fn peak_bytes_a_pixel(&self) -> u8 {
+        9
+    }
     /// Headers only: size, orientation, colour profile. Checks `limits` before returning.
     ///
     /// # Errors

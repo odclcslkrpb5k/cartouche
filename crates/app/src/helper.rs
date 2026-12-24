@@ -136,10 +136,11 @@ fn get_text(r: &mut Reader<'_>) -> Result<Option<String>, ()> {
 pub(crate) fn encode_probed(p: &Probed) -> Vec<u8> {
     let mut out = Vec::new();
     match p {
-        Probed::Image { shown, animated } => {
+        Probed::Image { shown, animated, pixel_bytes } => {
             out.push(1);
             put_size(&mut out, *shown);
             out.push(u8::from(*animated));
+            out.push(*pixel_bytes);
         }
         Probed::Failed(reason) => {
             out.push(2);
@@ -159,7 +160,7 @@ pub(crate) fn decode_probed(b: &[u8]) -> Option<Probed> {
                 1 => true,
                 _ => return None,
             };
-            Probed::Image { shown, animated }
+            Probed::Image { shown, animated, pixel_bytes: r.u8()? }
         }
         2 => Probed::Failed(r.text()?),
         _ => return None,
@@ -761,7 +762,7 @@ mod tests {
         xrgb.layout = PixelLayout::Xrgb;
         assert_eq!(decode_params(&encode_params(&xrgb)), Some(xrgb));
         for p in [
-            Probed::Image { shown: Size::new(4000, 3000).unwrap(), animated: true },
+            Probed::Image { shown: Size::new(4000, 3000).unwrap(), animated: true, pixel_bytes: 9 },
             Probed::Failed("corrupt: x".into()),
         ] {
             assert_eq!(decode_probed(&encode_probed(&p)), Some(p));
@@ -820,7 +821,7 @@ mod tests {
     fn the_real_helper_side_renders_a_pattern_through_the_shared_frame() {
         let size = Size::new(64, 48).unwrap();
         let mut h = in_process(crate::decode::Source::Pattern(size));
-        assert_eq!(h.probed(), Ok(Probed::Image { shown: size, animated: false }));
+        assert_eq!(h.probed(), Ok(Probed::Image { shown: size, animated: false, pixel_bytes: 0 }));
         let p = params(Transparency::Checker);
         let (mut frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
         let (outcome, _helper) = h.render(&p, &frame).unwrap();
@@ -1045,11 +1046,15 @@ mod tests {
     fn a_helper_that_dies_mid_render_leaves_the_viewer_standing() {
         // A valid probe answer (an image of 64x48), then exit before rendering.
         let mut h = stand_in(
-            "printf '\\012\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000\\000' >&0; exit 0",
+            "printf '\\013\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000\\000\\011' >&0; exit 0",
         );
         assert_eq!(
             h.probed(),
-            Ok(Probed::Image { shown: Size::new(64, 48).unwrap(), animated: false })
+            Ok(Probed::Image {
+                shown: Size::new(64, 48).unwrap(),
+                animated: false,
+                pixel_bytes: 9
+            })
         );
         let (frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
         assert_eq!(

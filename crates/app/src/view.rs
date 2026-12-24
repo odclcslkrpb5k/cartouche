@@ -1679,7 +1679,7 @@ mod tests {
     fn a_helper_that_dies_mid_render_leaves_the_background_not_its_scribbles() {
         // A valid probe answer (64x48), then exit instead of rendering.
         let mut d = stand_in(
-            "printf '\\012\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000\\000' >&0; exit 0",
+            "printf '\\013\\000\\000\\000\\001\\100\\000\\000\\000\\060\\000\\000\\000\\000\\011' >&0; exit 0",
         );
         assert!(matches!(d.probed(), Probed::Image { .. }));
         let (mut frame, outcome) = d.render(params(), garbage_frame()).unwrap();

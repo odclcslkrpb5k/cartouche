@@ -1,0 +1,15 @@
+[package]
+name = "cartouche-format-jxl"
+description = "JPEG XL for Cartouche, through paranoid-jxl (docs/plan.md §5)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+paranoid-jxl.workspace = true
+
+[lints]
+workspace = true

@@ -18,6 +18,7 @@ pub static ALL: &[&dyn Format] = &[
     // Content checks.
     &cartouche_format_webp::Webp,
     &cartouche_format_avif::Avif,
+    &cartouche_format_jxl::Jxl,
     // Before TIFF, which many raw files are by their form.
     &cartouche_format_raw::Raw,
     &cartouche_format_tiff::Tiff,
@@ -96,6 +97,7 @@ mod tests {
             ("xcf", &["image/x-xcf"]),
             ("webp", &["image/webp"]),
             ("avif", &["image/avif"]),
+            ("jxl", &["image/jxl"]),
             (
                 "raw",
                 &[

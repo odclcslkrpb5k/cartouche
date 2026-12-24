@@ -8,6 +8,7 @@ cartouche-format-bmp 2
 cartouche-format-gif 6
 cartouche-format-ico 2
 cartouche-format-jpeg 4
+cartouche-format-jxl 8
 cartouche-format-png 7
 cartouche-format-pnm 6
 cartouche-format-psd 3
@@ -22,7 +23,7 @@ cartouche-format::orientation_props 1
 cartouche-formats 4
 cartouche-formats::conformance 17
 cartouche-formats::corpus 1
-cartouche-formats::peak 16
+cartouche-formats::peak 17
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
 cartouche-pipeline 39

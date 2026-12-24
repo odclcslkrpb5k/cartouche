@@ -6,6 +6,7 @@ cartouche-format-avif
 cartouche-format-bmp
 cartouche-format-gif
 cartouche-format-ico
+cartouche-format-jxl
 cartouche-format-jpeg
 cartouche-format-png
 cartouche-format-pnm

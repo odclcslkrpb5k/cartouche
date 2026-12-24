@@ -32,6 +32,9 @@ cartouche-format-gif: <cartouche_format_gif::GifAnimation>::new -> llvm.trap (th
 cartouche-format-gif: <cartouche_format_gif::GifAnimation>::rows -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
 cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
+cartouche-format-jxl: <cartouche_format_jxl::Jxl as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
+cartouche-format-jxl: <cartouche_format_jxl::JxlAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-jxl: <cartouche_format_jxl::JxlAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error
 cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
 cartouche-format-png: <cartouche_format_png::ApngAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)

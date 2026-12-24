@@ -66,7 +66,7 @@ Drop a file on the window to open it (Left and Right then step through its folde
 shows the name, the size, the zoom, `3/12` within the folder, and `paused 3/17` for a
 paused animation. Nothing is ever drawn over the image.
 
-Formats: JPEG, PNG and APNG, GIF, WebP (still and animated), AVIF, TIFF, BMP, ICO and CUR, TGA, QOI,
+Formats: JPEG, PNG and APNG, GIF, WebP (still and animated), AVIF, JPEG XL (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI,
 PNM, SVG and SVGZ, PSD and PSB, XCF, and camera raw files (the picture the camera put in them). Files are recognised by their content, not their extension.
 
 ### Configuration
