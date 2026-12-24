@@ -19,25 +19,12 @@
 
 use cartouche_format::{
     Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
-    TOO_MUCH_WORK,
+    TOO_MUCH_WORK, threads,
 };
 use paranoid_jpeg::{ColorSpace, Scale, Transform};
-use std::num::NonZeroUsize;
 
 #[derive(Debug)]
 pub struct Jpeg;
-
-/// The most threads a decode uses: four measured as fast as six, two clearly slower
-/// (2026-12-20). Fewer when the machine has fewer.
-const MAX_THREADS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the core count sizes paranoid-jpeg's threads (owner, 2026-12-20; plan §11)"
-)]
-fn threads() -> NonZeroUsize {
-    std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |n| n.min(MAX_THREADS))
-}
 
 /// The smallest DCT scale at which both sides cover `hint`, or the full size where the hint asks
 /// for more.
@@ -166,14 +153,11 @@ mod tests {
     }
 
     #[test]
-    fn our_limits_reach_the_decoder_and_at_most_four_threads_are_used() {
+    fn our_limits_reach_the_decoder() {
         let ours = Limits { max_side: 100, max_pixels: 5000, max_bytes: 0, max_work: 12_345 };
         let theirs = super::their_limits(ours);
         assert_eq!((theirs.max_side, theirs.max_pixels), (100, 5000));
         assert_eq!(theirs.max_work, 12_345);
-        #[expect(clippy::disallowed_methods, reason = "the test checks threads() against it")]
-        let cores = std::thread::available_parallelism().unwrap().get();
-        assert_eq!(super::threads().get(), cores.min(4));
     }
 
     #[test]

@@ -1422,15 +1422,21 @@ Added 2026-12-12 (requirements for later milestones):
   way); lossless ones, one turned by the file, equal what they were made of. The 40 files of libjxl's
   conformance suite open whole, stills and animations; the first pictures are within 2 levels of
   djxl's, but for four inks (made RGB without their profile) and curves djxl leaves as stored.
-  - **Work:** the decoder's limit is for a whole pass. It is given the limit of one picture for each
-    frame, or 720p at 160 ms a frame would stop after 107. The render deadline still ends one frame
-    that takes it all (Protect, until the decoder can limit each frame).
+  - **Work:** each frame of an animation may take what one picture may (`each_within`, from
+    `2c5fdc9`; Engineer), and a pass as much as all of them together.
   - **Memory:** its samples are floats: 15 to 17 bytes a pixel for photos, 28 with transparency and
     noise, up to 84 in small files of many layers. So each format now says its own figure for the
     helpers' budget (Engineer; plant neighbour_charged_as_any_format), and a JPEG XL past about 17 MP
     is decoded when it is reached, not ahead.
   - **Speed,** the decoder alone on talos: a lossy photo 1.1 s for 12 MP and 2.3 s for 24 MP, 0.08 and
     0.17 s at an eighth; lossless 2.4 s for 12 MP; a JPEG stored anew 0.5 s for 12 MP.
+- **AVIF on four threads, and an eighth for more JPEG XL (owner, 2026-12-24: "Yes, please"), at
+  `2c5fdc9`:** 338 AVIF files, on one, three and four threads, and 67 JPEG XL files give the same
+  samples as at `82f951e`; paranoid-font asks for its memory at once, and no other decoder has
+  changed. The decoder alone on talos, best of several, the old and the new by turns: an AVIF stored
+  as a grid 701 to 222 ms (12 MP) and 1264 to 408 ms (18 MP); one of a single frame, whose AV1 is
+  still read on one thread, 690 to 601 ms (4:2:0) and 895 to 833 ms (4:4:4). A JPEG stored anew as
+  JPEG XL, at an eighth: 504 to 32 ms (12 MP), 996 to 66 ms (24 MP); it was read whole before.
 
 Open: none.
 

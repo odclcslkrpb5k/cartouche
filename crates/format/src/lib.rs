@@ -19,6 +19,7 @@ mod image;
 mod layout;
 mod orientation;
 mod size;
+mod threads;
 
 pub use animation::{Animation, Frame, Passes, clamp_delay};
 pub use image::{
@@ -27,3 +28,4 @@ pub use image::{
 pub use layout::PixelLayout;
 pub use orientation::Orientation;
 pub use size::Size;
+pub use threads::threads;

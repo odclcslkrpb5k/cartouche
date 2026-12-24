@@ -2,7 +2,7 @@
 # `./dev rust-checks test-floor --record`; lowering one is a decision recorded in the commit message.
 cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 13
-cartouche-format 19
+cartouche-format 20
 cartouche-format-avif 4
 cartouche-format-bmp 2
 cartouche-format-gif 6

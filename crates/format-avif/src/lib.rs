@@ -1,5 +1,5 @@
 //! AVIF (docs/plan.md §5; owner, 2026-12-24), through paranoid-avif and paranoid-av1: our owner's
-//! own decoders, no `unsafe`, their work metered.
+//! own decoders, no `unsafe`, their work metered, on up to four threads.
 //!
 //! The decoder has already cut, turned and mirrored the picture as the file says, so nothing is
 //! left for an orientation. Colours come as sRGB, those brighter than white toned down, unless the
@@ -22,7 +22,9 @@
 
 use cartouche_format::{
     Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size, TOO_MUCH_WORK,
+    threads,
 };
+use paranoid_avif::Way;
 
 #[derive(Debug)]
 pub struct Avif;
@@ -106,7 +108,14 @@ impl Format for Avif {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let image = paranoid_avif::decode(data, their_limits(limits)).map_err(error)?;
+        let image = paranoid_avif::decode_metered_threads(
+            data,
+            Way::default(),
+            their_limits(limits),
+            &mut 0,
+            threads(),
+        )
+        .map_err(error)?;
         let size = image.raster.size();
         let count = image.raster.channels().count();
         let raster =

@@ -786,6 +786,11 @@ plant_avif_version_as_brand() {
   sed -i 's/\[own, _version, others @ ..\]/[own, others @ .., _version]/' crates/format-avif/src/lib.rs
 }
 
+# One frame of an animated JPEG XL may take the work that is meant for all of them.
+plant_jxl_frame_without_a_limit() {
+  sed -i 's/\.each_within(each)/.each_within(u64::MAX)/' crates/format-jxl/src/lib.rs
+}
+
 # The whole of an animated JPEG XL gets the work that is meant for each of its frames.
 plant_jxl_work_for_the_film() {
   sed -i 's/theirs.max_work.saturating_mul(count.into())/theirs.max_work/' crates/format-jxl/src/lib.rs
@@ -805,3 +810,4 @@ plant_jxl_never_an_eighth() {
 plant_neighbour_charged_as_any_format() {
   sed -i 's/helper_bytes(shown, pixel_bytes)/helper_bytes(shown, pixel_bytes.min(9))/' crates/app/src/view/prefetch.rs
 }
+

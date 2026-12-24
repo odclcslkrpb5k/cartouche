@@ -135,20 +135,23 @@ impl Format for Jxl {
             return Ok(None);
         }
         let passes = if plays == 0 { Passes::Forever } else { Passes::Times(plays) };
-        // Their allowance is for a whole pass: here, what one picture may take, for each.
+        // Each frame may take what one picture may, and a pass as much as all of them together.
         let max_work = theirs.max_work.saturating_mul(count.into());
-        let limits = paranoid_jxl::Limits { max_work, ..theirs };
-        Ok(Some(Box::new(JxlAnimation::new(data, info.stored, passes, limits)?)))
+        let pass = paranoid_jxl::Limits { max_work, ..theirs };
+        let film = JxlAnimation::new(data, info.stored, passes, pass, theirs.max_work)?;
+        Ok(Some(Box::new(film)))
     }
 }
 
 /// An animated JPEG XL played.
 struct JxlAnimation {
     data: Arc<[u8]>,
+    /// What a pass may take, and the work each of its frames may.
     limits: paranoid_jxl::Limits,
+    each: u64,
     canvas: Size,
     passes: Passes,
-    /// The frames of this pass; its work allowance covers the pass.
+    /// The frames of this pass.
     frames: paranoid_jxl::Frames<Arc<[u8]>>,
     /// The first frame of the pass is still to come.
     first: bool,
@@ -162,10 +165,12 @@ impl JxlAnimation {
         canvas: Size,
         passes: Passes,
         limits: paranoid_jxl::Limits,
+        each: u64,
     ) -> Result<Self, FormatError> {
-        let frames =
-            paranoid_jxl::Frames::new(Arc::clone(&data), Way::default(), limits).map_err(error)?;
-        Ok(Self { data, limits, canvas, passes, frames, first: true, stopped: None })
+        let frames = paranoid_jxl::Frames::new(Arc::clone(&data), Way::default(), limits)
+            .map_err(error)?
+            .each_within(each);
+        Ok(Self { data, limits, each, canvas, passes, frames, first: true, stopped: None })
     }
 
     fn read(&mut self) -> Result<Option<Frame>, FormatError> {
@@ -197,7 +202,8 @@ impl Animation for JxlAnimation {
     }
 
     fn restart(&mut self) -> Result<(), FormatError> {
-        *self = Self::new(Arc::clone(&self.data), self.canvas, self.passes, self.limits)?;
+        *self =
+            Self::new(Arc::clone(&self.data), self.canvas, self.passes, self.limits, self.each)?;
         Ok(())
     }
 
@@ -324,16 +330,17 @@ mod tests {
 
     #[test]
     fn the_work_allowed_is_for_each_frame_and_not_for_the_film() {
-        // As much as a frame of this film takes and half as much again: four take more.
-        let mut one = 0;
+        // What the first frame takes, and all four.
         let theirs = super::their_limits(Limits::default());
-        paranoid_jxl::decode_metered(FILM, super::Way::default(), None, theirs, &mut one).unwrap();
-        let tight = Limits { max_work: one * 3 / 2, ..Limits::default() };
-        assert_eq!(play(FILM, tight).0.len(), 4);
-        // But it is not without end.
-        let less = Limits { max_work: one / 8, ..tight };
-        let info = Jxl.probe(FILM, tight).unwrap();
-        let mut film = Jxl.animation(FILM.into(), &info, less).unwrap().expect("animated");
-        assert_eq!(film.next_frame().err(), Some(TOO_MUCH_WORK));
+        let mut film = paranoid_jxl::Frames::new(FILM, super::Way::default(), theirs).unwrap();
+        let begun = film.spent();
+        film.next_frame().unwrap().unwrap();
+        let one = film.spent() - begun;
+        while film.next_frame().unwrap().is_some() {}
+        let within = |max_work| play(FILM, Limits { max_work, ..Limits::default() });
+        assert!(film.spent() > one * 3 / 2);
+        assert_eq!(within(one * 3 / 2).0.len(), 4);
+        // But no frame may take more, though there is as much left for the film.
+        assert_eq!(within(one - 1), (Vec::new(), Some(TOO_MUCH_WORK)));
     }
 }
