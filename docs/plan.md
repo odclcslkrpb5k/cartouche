@@ -1437,6 +1437,15 @@ Added 2026-12-12 (requirements for later milestones):
   as a grid 701 to 222 ms (12 MP) and 1264 to 408 ms (18 MP); one of a single frame, whose AV1 is
   still read on one thread, 690 to 601 ms (4:2:0) and 895 to 833 ms (4:4:4). A JPEG stored anew as
   JPEG XL, at an eighth: 504 to 32 ms (12 MP), 996 to 66 ms (24 MP); it was read whole before.
+- **Inks (owner, 2026-12-24: refusing them "would be user-hostile"):** a CMYK or YCCK JPEG is shown,
+  each ink made light by itself and then darkened by black, as CMYK TIFFs were, and the title says
+  "approximate colors". So it now does for TIFF, and for Photoshop's CMYK, multichannel and duotone.
+  A JPEG's inks are taken as inverted with or without Adobe's marker, as Pillow and ImageMagick do. A
+  profile of inks is dropped, not applied to RGB. JPEG XL with inks is not marked: the decoder does
+  not say. Right colours need the profile's own tables.
+- **Timing on another machine's desktop (owner, 2026-12-24):** the repo is on a server without a
+  screen, so `tools/desktop-bench` packs the gate's build, the probe and the images, and runs them
+  over ssh from a temporary folder. Nothing is built or installed there.
 
 Open: none.
 

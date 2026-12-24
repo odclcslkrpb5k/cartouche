@@ -141,6 +141,14 @@ def png_fixtures():
     w.finish()
 
 
+def light(data: bytes) -> Image.Image:
+    """A CMYK JPEG as Pillow reads it (255 is full cover), and the light its inks leave."""
+    img = Image.open(io.BytesIO(data))
+    assert img.mode == "CMYK", img.mode
+    out = b"".join(bytes((255 - ink) * (255 - k) // 255 for ink in cmy) for *cmy, k in zip(*[iter(img.tobytes())] * 4))
+    return Image.frombytes("RGB", img.size, out)
+
+
 def jpeg_fixtures():
     w = Writer("jpeg")
     base = pattern(64, 48)
@@ -174,6 +182,23 @@ def jpeg_fixtures():
     assert j444[2:4] == b"\xff\xe0" and j444[6:10] == b"JFIF"
     both = j444[:20] + adobe + j444[20:]
     w.add("jfif-and-adobe.jpg", both, decoded(both, "RGB"))
+    # Inks, stored inverted: as such, as YCCK (the same marker with a 2), and with no marker to say
+    # so. The first has a profile, which is of the inks and must not be used. The reference is the
+    # light that libjpeg-turbo's inks leave.
+    inks = Image.merge("CMYK", [*[ch.point(lambda v: 255 - v) for ch in base.split()],
+                                Image.linear_gradient("L").resize(base.size)])
+    cmyk = encode(inks, "JPEG", quality=92, icc_profile=b"\0" * 36 + b"acsp" + b"\0" * 88)
+    w.add("cmyk.jpg", cmyk, light(cmyk))
+    at = cmyk.index(b"\xff\xee")
+    assert cmyk[at + 4:at + 9] == b"Adobe" and cmyk[at + 15] == 0
+    bare = cmyk[:at] + cmyk[at + 16:]
+    w.add("cmyk-no-marker.jpg", bare, light(bare))
+    ycc = Image.merge("RGB", inks.split()[:3]).convert("YCbCr")
+    ycck = Image.merge("CMYK", [*[ch.point(lambda v: 255 - v) for ch in ycc.split()], inks.getchannel("K")])
+    ycck = encode(ycck, "JPEG", quality=92)
+    at = ycck.index(b"\xff\xee")
+    ycck = ycck[:at + 15] + b"\2" + ycck[at + 16:]
+    w.add("ycck.jpg", ycck, light(ycck))
     # A reduced decode against libjpeg-turbo's own DCT-scaled decode at 1/2 (Pillow's draft mode),
     # exactly. (Against a box downscale of the full decode, as with jpeg-decoder, two correct
     # decoders differed by up to 86 levels at the checker edges.)
@@ -438,7 +463,8 @@ def tiff_fixtures():
     w.add("grey-alpha.tif", encode(la, "TIFF"), la.convert("RGBA"))
     # CMYK with no black: every naive conversion agrees there (255 - ink).
     cmy = Image.merge("CMYK", [*[ch.point(lambda v: 255 - v) for ch in rgb.split()], Image.new("L", rgb.size, 0)])
-    w.add("cmyk.tif", encode(cmy, "TIFF"), rgb)
+    # (Its profile is of the inks, and must not be used.)
+    w.add("cmyk.tif", encode(cmy, "TIFF", icc_profile=b"\0" * 36 + b"acsp" + b"\0" * 88), rgb)
     # What paranoid-tiff reads and the tiff crate did not (2026-12-22): fax, as libtiff writes and
     # reads it, and JPEG in TIFF, against libtiff's own decode. A width that ends inside a byte.
     fax = pattern(61, 48).convert("L").point(lambda v: 255 if v > 90 else 0).convert("1")

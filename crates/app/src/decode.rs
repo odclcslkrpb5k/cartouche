@@ -292,15 +292,21 @@ const LEFT_OUT: &str = "shown in part";
 // And for a picture the file carries of itself: a camera's in its raw file, Photoshop's thumbnail.
 const PREVIEW: &str = "preview";
 
-/// The title's notes for a raster: that it is not the whole image, then `note`.
-fn notes(extent: Extent, note: Option<String>) -> Option<String> {
-    let part = match extent {
-        Extent::Whole => return note,
-        Extent::Damaged => DAMAGED,
-        Extent::LeftOut => LEFT_OUT,
-        Extent::Preview => PREVIEW,
+// And for inks shown without their profile: near, and not right (owner, 2026-12-24).
+const APPROXIMATE: &str = "approximate colors";
+
+/// The title's notes for a raster: that it is not the whole image, that its colours are not right,
+/// then `note`.
+fn notes(raster: &Raster, note: Option<&str>) -> Option<String> {
+    let part = match raster.extent {
+        Extent::Whole => None,
+        Extent::Damaged => Some(DAMAGED),
+        Extent::LeftOut => Some(LEFT_OUT),
+        Extent::Preview => Some(PREVIEW),
     };
-    Some(note.map_or_else(|| part.to_owned(), |note| format!("{part} — {note}")))
+    let colours = raster.approximate.then_some(APPROXIMATE);
+    let all: Vec<&str> = [part, colours, note].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| all.join(" — "))
 }
 
 // The error when the shared frame (a memfd) cannot be mapped into this process.
@@ -413,7 +419,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let icc = info.icc.as_deref();
             let target = slot.frame().ok_or(NO_FRAME)?;
             let (drawn, why) = finish(&composed.raster, icc, orientation, params, under, target);
-            note = notes(composed.raster.extent, why);
+            note = notes(&composed.raster, why.as_deref());
             micros[1..].copy_from_slice(&drawn?);
             Ok(())
         }
@@ -456,7 +462,7 @@ pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn Fra
             let icc = info.icc.as_deref();
             let target = slot.frame().ok_or(NO_FRAME)?;
             let (drawn, why) = finish(raster, icc, orientation, params, under, target);
-            note = notes(pyramid.base().extent, why);
+            note = notes(pyramid.base(), why.as_deref());
             let drawn = drawn.map(|m| micros[1..].copy_from_slice(&m));
             *cache = Some(pyramid);
             drawn
@@ -715,18 +721,28 @@ mod tests {
         use super::{JobParams, Source, load, render};
         use crate::config::Transparency;
         use cartouche_display::FrameMemory;
-        use cartouche_format::{Extent, PixelLayout};
+        use cartouche_format::{Channels, Extent, PixelLayout, Raster, Size};
         use cartouche_pipeline::Plan;
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures");
         // A still, and a GIF (which is drawn as an animation of one frame).
-        for name in ["png/rgb8.png", "jpeg/baseline-420.jpg", "gif/palette.gif"] {
+        let damaged = "damaged, shown in part";
+        for (name, sound, cut_short) in [
+            ("png/rgb8.png", None, damaged),
+            ("jpeg/baseline-420.jpg", None, damaged),
+            ("gif/palette.gif", None, damaged),
+            // Inks, without their profile.
+            (
+                "jpeg/cmyk.jpg",
+                Some("approximate colors"),
+                "damaged, shown in part — approximate colors",
+            ),
+        ] {
             let whole = std::fs::read(fixtures.join(name)).unwrap();
             let file = name.replace('/', "-");
             let cut = std::env::temp_dir().join(format!("cartouche-{}-{file}", std::process::id()));
-            for (data, note) in [
-                (&whole[..], None),
-                (&whole[..whole.len() * 7 / 8], Some("damaged, shown in part")),
-            ] {
+            for (data, note) in
+                [(&whole[..], sound), (&whole[..whole.len() * 7 / 8], Some(cut_short))]
+            {
                 std::fs::write(&cut, data).unwrap();
                 let (mut loaded, probed) = load(&Source::File(cut.clone()));
                 let super::Probed::Image { shown, animated, .. } = probed else { panic!("{name}") };
@@ -752,11 +768,21 @@ mod tests {
             }
             std::fs::remove_file(&cut).unwrap();
         }
-        let both = super::notes(Extent::Damaged, Some("no such file".into()));
+        let size = Size::new(1, 1).unwrap();
+        let said = |extent, approximate, note: Option<&str>| {
+            let raster = Raster::new(size, Channels::Rgb, vec![0; 3]).unwrap();
+            let raster = Raster { extent, approximate, ..raster };
+            super::notes(&raster, note)
+        };
+        let both = said(Extent::Damaged, false, Some("no such file"));
         assert_eq!(both.as_deref(), Some("damaged, shown in part — no such file"));
         // A drawing with something left out may be sound: it is not called damaged.
-        assert_eq!(super::notes(Extent::LeftOut, None).as_deref(), Some("shown in part"));
-        assert_eq!(super::notes(Extent::Preview, None).as_deref(), Some("preview"));
+        assert_eq!(said(Extent::LeftOut, false, None).as_deref(), Some("shown in part"));
+        assert_eq!(said(Extent::Preview, false, None).as_deref(), Some("preview"));
+        assert_eq!(said(Extent::Whole, false, None), None);
+        let all = said(Extent::Damaged, true, Some("no such file"));
+        let wanted = "damaged, shown in part — approximate colors — no such file";
+        assert_eq!(all.as_deref(), Some(wanted));
     }
 
     #[test]

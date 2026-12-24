@@ -18,8 +18,8 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
-    TOO_MUCH_WORK, threads,
+    Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size, TOO_MUCH_WORK,
+    threads,
 };
 use paranoid_jpeg::{ColorSpace, Scale, Transform};
 
@@ -57,16 +57,12 @@ fn their_limits(limits: Limits) -> paranoid_jpeg::Limits {
     }
 }
 
-/// The headers, refusing what Cartouche does not show.
+/// The headers.
 fn header(data: &[u8], limits: Limits) -> Result<(paranoid_jpeg::Info, Size), FormatError> {
     let info = paranoid_jpeg::probe(data, their_limits(limits)).map_err(|e| error(e, None))?;
     let stored =
         Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized JPEG"))?;
     limits.check(stored)?;
-    // CMYK needs colour management to show truthfully; refused by name until then.
-    if matches!(info.color_space(), ColorSpace::Cmyk | ColorSpace::Ycck) {
-        return Err(FormatError::Unsupported("CMYK JPEG"));
-    }
     Ok((info, stored))
 }
 
@@ -91,7 +87,10 @@ impl Format for Jpeg {
             .and_then(cartouche_metadata::exif_orientation)
             .or_else(|| info.xmp.as_deref().and_then(cartouche_metadata::xmp_orientation))
             .unwrap_or(Orientation::Identity);
-        Ok(ImageInfo { stored, orientation, icc: info.icc })
+        // A profile of inks is not one of the pixels we get.
+        let inks = matches!(info.color_space(), ColorSpace::Cmyk | ColorSpace::Ycck);
+        let icc = info.icc.filter(|_profile| !inks);
+        Ok(ImageInfo { stored, orientation, icc })
     }
 
     fn decode(
@@ -107,7 +106,8 @@ impl Format for Jpeg {
             data,
             scale_for(stored, hint),
             Transform::Auto,
-            false,
+            // Inks are stored inverted, whether or not a marker says so: every program does it.
+            true,
             their_limits(limits),
             &mut 0,
             threads(),
@@ -117,12 +117,14 @@ impl Format for Jpeg {
         let out = image.raster.size();
         let size = Size::new(out.width(), out.height())
             .ok_or(FormatError::Corrupt("zero-sized JPEG output"))?;
-        let rgb = match image.raster.channels().count() {
-            3 => image.raster.into_samples(),
-            1 => image.raster.samples().iter().flat_map(|&l| [l, l, l]).collect(),
+        let count = image.raster.channels().count();
+        let raster = match count {
+            4 => Raster::from_inks(size, image.raster.samples())?,
+            1 | 3 => {
+                Raster::from_samples(out.width(), out.height(), count, image.raster.into_samples())?
+            }
             _ => return Err(FormatError::Unsupported("a JPEG of this colour space")),
         };
-        let raster = Raster::new(size, Channels::Rgb, rgb)?;
         // A damaged file: the part that decoded, the rest mid-grey, as libjpeg leaves it.
         if complete { Ok(raster) } else { raster.cut_short() }
     }
@@ -170,5 +172,28 @@ mod tests {
     fn a_bare_soi_is_truncated_and_garbage_is_refused() {
         assert_eq!(Jpeg.probe(b"\xff\xd8", Limits::default()), Err(FormatError::Truncated));
         assert!(Jpeg.probe(b"\xff\xd8\xff\xc0junk", Limits::default()).is_err());
+    }
+
+    #[test]
+    fn inks_are_shown_with_approximate_colours_and_without_their_profile() {
+        let shown = |data: &[u8]| {
+            let info = Jpeg.probe(data, Limits::default()).unwrap();
+            let raster = Jpeg.decode(data, &info, info.stored, Limits::default()).unwrap();
+            (raster.approximate, info.icc.is_some())
+        };
+        let inks = include_bytes!("../../formats/tests/fixtures/jpeg/cmyk.jpg");
+        assert!(
+            paranoid_jpeg::probe(inks, super::their_limits(Limits::default()))
+                .unwrap()
+                .icc
+                .is_some()
+        );
+        assert_eq!(shown(inks), (true, false));
+        assert_eq!(
+            shown(include_bytes!("../../formats/tests/fixtures/jpeg/ycck.jpg")),
+            (true, false)
+        );
+        let plain = include_bytes!("../../formats/tests/fixtures/jpeg/baseline-420.jpg");
+        assert_eq!(shown(plain), (false, false));
     }
 }

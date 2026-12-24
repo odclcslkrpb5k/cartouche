@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Layer 3 on a desktop that is another machine: packs the gate's build, the probe and the bench
+# images, copies them to a temporary folder there, times the viewer on its screen, and removes the
+# folder. Nothing is built or installed there. Run on the host (it uses your ssh).
+#
+#   tools/desktop-bench pack                    make .cache/desktop-bench.tar
+#   tools/desktop-bench check HOST              copy it there and run --version; no window opens
+#   tools/desktop-bench run HOST [RUNS]         time it (15 runs a configuration by default)
+#
+# `run` covers the screen of HOST with test windows for some minutes. Ask whoever sits there first,
+# and for an idle machine (docs/perf-baseline.md). The report goes to .cache/desktop-bench/.
+# Every image in .cache/bench is timed. So is the viewer installed on HOST, by turns with this one,
+# for the images in `compared` below.
+{
+set -euo pipefail
+cd "$(dirname "$0")/.."
+die() { printf 'desktop-bench: %s\n' "$*" >&2; exit 1; }
+tar=.cache/desktop-bench.tar
+mode=${1:-}
+host=${2:-}
+runs=${3:-15}
+
+pack() {
+  local dir hash got
+  # The gate's build of HEAD, or the times would be another version's.
+  hash=$(git rev-parse --short=12 HEAD)
+  [[ -e ".cache/gate/$(git rev-parse 'HEAD^{tree}')" ]] || die "the gate has not passed for $hash; run ./check"
+  got=$(.cache/target/release/cartouche --version)
+  [[ "$got" == "cartouche $hash" ]] || die "the build says '$got', not $hash: run ./check"
+  dir=$(mktemp -d)
+  cp .cache/target/release/cartouche .cache/probe-target/release/cartouche-probe "$dir/"
+  mkdir "$dir/images"
+  cp .cache/bench/* "$dir/images/"
+  # (What the others are made from.)
+  rm -f "$dir/images/base-24.png"
+  cat >"$dir/run.sh" <<'RUN'
+#!/usr/bin/env bash
+# run.sh check | run RUNS: from tools/desktop-bench of Cartouche.
+set -euo pipefail
+cd "$(dirname "$0")"
+export DISPLAY=${DISPLAY:-:0} XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}
+printf 'viewer: %s\n' "$(./cartouche --version)"
+installed=$HOME/.local/bin/cartouche
+if [[ -x "$installed" ]]; then printf 'installed: %s\n' "$("$installed" --version)"; fi
+printf 'load: %s\ngovernor: %s\n' "$(cut -d' ' -f1-3 /proc/loadavg)" \
+  "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+if [[ "$1" == check ]]; then exit 0; fi
+compared=' jpeg-12mp.jpg jpeg-24mp.jpg png-1080p.png '
+configs=()
+for image in images/*; do
+  name=${image##*/}
+  configs+=(--config "$name|$PWD/cartouche $PWD/$image")
+  if [[ -x "$installed" && "$compared" == *" $name "* ]]; then
+    configs+=(--config "installed:$name|$installed $PWD/$image")
+  fi
+done
+exec ./cartouche-probe screen --runs "$2" "${configs[@]}"
+RUN
+  chmod +x "$dir/run.sh"
+  tar -C "$dir" -cf "$tar" .
+  rm -r "$dir"
+}
+
+case $mode in
+  pack)
+    pack
+    ls -l "$tar"
+    ;;
+  check | run)
+    [[ -n "$host" ]] || die "which host?"
+    [[ -e "$tar" ]] || die "no $tar: run tools/desktop-bench pack"
+    mkdir -p .cache/desktop-bench
+    log=.cache/desktop-bench/$(date +%Y%m%d-%H%M%S)-$mode.log
+    # The folder there goes when the run ends, however it ends.
+    # shellcheck disable=SC2016 # expanded there, not here
+    ssh -o BatchMode=yes "$host" 'set -e; d=$(mktemp -d /tmp/cartouche-bench.XXXXXX)
+      trap "rm -rf \"$d\"" EXIT; trap "exit 1" HUP INT TERM
+      tar -C "$d" -xf -; "$d/run.sh" '"$mode $((runs))" <"$tar" 2>&1 | tee "$log"
+    printf 'desktop-bench: report in %s\n' "$log"
+    ;;
+  *) die "usage: tools/desktop-bench pack | check HOST | run HOST [RUNS]" ;;
+esac
+exit
+}

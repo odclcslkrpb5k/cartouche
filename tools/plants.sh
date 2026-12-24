@@ -423,7 +423,7 @@ plant_png_partial_unmarked() {
 
 # The title does not say that an image is shown in part.
 plant_damage_not_said() {
-  sed -i 's/^        Extent::Damaged => DAMAGED,$/        Extent::Damaged => return note.filter(|n| n.as_str() != DAMAGED),/' crates/app/src/decode.rs
+  sed -i 's/^        Extent::Damaged => Some(DAMAGED),$/        Extent::Damaged => None,/' crates/app/src/decode.rs
 }
 
 # PNG: our limit on work never reaches paranoid-png.
@@ -570,9 +570,19 @@ plant_copy_first_frame_only() {
   sed -i 's/^        (Some(n), Some(anim)) => anim.frame(n).map_err(|e| e.to_string())?.3.raster.clone(),$/        (Some(_n), Some(anim)) => anim.frame(0).map_err(|e| e.to_string())?.3.raster.clone(),/' crates/app/src/decode.rs
 }
 
-# CMYK TIFF: black ink ignored.
-plant_tiff_black_ignored() {
-  sed -i 's/^                        let v = u32::from(!ink).saturating_mul(u32::from(!k)) \/ 255;$/                        let v = u32::from(!ink).max(u32::from(k) \/ 256);/' crates/format-tiff/src/lib.rs
+# CMYK: black ink ignored.
+plant_black_ink_ignored() {
+  sed -i 's/^            let v = u32::from(!ink).saturating_mul(u32::from(!black)) \/ 255;$/            let v = u32::from(!ink).max(u32::from(black) \/ 256);/' crates/format/src/image.rs
+}
+
+# Inks are shown without a word of their colours being approximate.
+plant_inks_unsaid() {
+  sed -i 's/^        self.approximate = true;$/        self.approximate = false;/' crates/format/src/image.rs
+}
+
+# The inks of a CMYK JPEG are taken as they are stored: a negative.
+plant_jpeg_inks_not_inverted() {
+  sed -i '/^            Transform::Auto,$/,/^            true,$/s/^            true,$/            false,/' crates/format-jpeg/src/lib.rs
 }
 
 # Opening off the main thread: the worker starts the image's helper itself, which the kernel

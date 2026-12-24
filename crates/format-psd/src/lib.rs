@@ -61,6 +61,15 @@ fn profile(mode: Mode, depth: u8, icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
     icc.filter(|_profile| kept)
 }
 
+/// Whether the pixels we get are near the picture's colours and not right: inks without their
+/// profile, or grey in place of the inks it is to be printed in.
+fn approximate(mode: Mode) -> bool {
+    match mode {
+        Mode::Cmyk | Mode::Multichannel | Mode::Duotone => true,
+        Mode::Bitmap | Mode::Grey | Mode::Indexed | Mode::Rgb | Mode::Lab => false,
+    }
+}
+
 impl Format for Psd {
     fn name(&self) -> &'static str {
         "psd"
@@ -102,6 +111,7 @@ impl Format for Psd {
             }
             image => image.map_err(error)?,
         };
+        let mode = paranoid_psd::probe(data, their_limits(limits)).map_err(error)?.mode;
         let size = image.raster.size();
         let count = image.raster.channels().count();
         let raster =
@@ -109,6 +119,7 @@ impl Format for Psd {
         if raster.size != info.stored {
             return Err(FormatError::Corrupt("the PSD changed between probe and decode"));
         }
+        let raster = if approximate(mode) { raster.with_approximate_colours() } else { raster };
         if image.complete { Ok(raster) } else { raster.cut_short() }
     }
 }
@@ -120,6 +131,7 @@ mod tests {
     use paranoid_psd::Mode;
 
     const RGB: &[u8] = include_bytes!("../../formats/tests/fixtures/psd/rgb.psd");
+    const INKS: &[u8] = include_bytes!("../../formats/tests/fixtures/psd/inks.psd");
     const SMALL: &[u8] = include_bytes!("../../formats/tests/fixtures/psd/thumbnail-only.psd");
 
     fn shown(data: &[u8]) -> Result<Raster, FormatError> {
@@ -141,6 +153,7 @@ mod tests {
     #[test]
     fn one_cut_short_is_marked_as_damaged() {
         assert_eq!(shown(RGB).unwrap().extent, Extent::Whole);
+        assert!(!shown(RGB).unwrap().approximate && shown(INKS).unwrap().approximate);
         assert_eq!(shown(&RGB[..RGB.len() - 700]).unwrap().extent, Extent::Damaged);
     }
 

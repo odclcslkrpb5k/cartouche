@@ -147,6 +147,9 @@ pub struct Raster {
     pub channels: Channels,
     pub pixels: Vec<u8>,
     pub extent: Extent,
+    /// Whether its colours are near and not right: inks made light without their profile. The title
+    /// says so (owner, 2026-12-24).
+    pub approximate: bool,
 }
 
 impl Raster {
@@ -158,7 +161,7 @@ impl Raster {
         if want != Some(pixels.len()) {
             return Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"));
         }
-        Ok(Self { size, channels, pixels, extent: Extent::Whole })
+        Ok(Self { size, channels, pixels, extent: Extent::Whole, approximate: false })
     }
 
     /// A decoder's 8-bit samples, `count` a pixel, as RGB or RGBA: grey is widened, with its alpha
@@ -184,6 +187,32 @@ impl Raster {
             _ => return Err(FormatError::Unsupported("a layout of more than four samples")),
         };
         Self::new(size, channels, pixels)
+    }
+
+    /// Four inks a pixel (cyan, magenta, yellow, black; 255 is full cover) as the light they leave,
+    /// with no profile, as browsers do without one: (255 - ink) x (255 - black) / 255. So its
+    /// colours are approximate, and marked so.
+    ///
+    /// # Errors
+    /// [`FormatError::Corrupt`] if `inks` is not exactly four for each pixel.
+    pub fn from_inks(size: Size, inks: &[u8]) -> Result<Self, FormatError> {
+        let (pixels, rest) = inks.as_chunks::<4>();
+        if !rest.is_empty() {
+            return Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"));
+        }
+        let light = |ink: u8, black: u8| {
+            let v = u32::from(!ink).saturating_mul(u32::from(!black)) / 255;
+            u8::try_from(v).unwrap_or(u8::MAX)
+        };
+        let rgb = pixels.iter().flat_map(|&[c, m, y, k]| [light(c, k), light(m, k), light(y, k)]);
+        Self::new(size, Channels::Rgb, rgb.collect()).map(Self::with_approximate_colours)
+    }
+
+    /// This raster as one whose colours are near and not right ([`Raster::approximate`]).
+    #[must_use]
+    pub fn with_approximate_colours(mut self) -> Self {
+        self.approximate = true;
+        self
     }
 
     /// This raster as the readable part of a damaged file (owner, 2026-12-21: half a picture is
@@ -226,7 +255,7 @@ impl Raster {
 pub enum FormatError {
     /// The file ends before the image does.
     Truncated,
-    /// A valid file this decoder does not handle (CMYK JPEG, an exotic PNG...).
+    /// A valid file this decoder does not handle (an arithmetic-coded JPEG, an exotic PNG...).
     Unsupported(&'static str),
     /// Larger than [`Limits`] allow.
     TooLarge { width: u32, height: u32 },
@@ -346,7 +375,10 @@ mod tests {
     #[test]
     fn errors_say_what_happened() {
         assert_eq!(FormatError::Truncated.to_string(), "the file is truncated");
-        assert_eq!(FormatError::Unsupported("CMYK JPEG").to_string(), "unsupported: CMYK JPEG");
+        assert_eq!(
+            FormatError::Unsupported("lossless JPEG").to_string(),
+            "unsupported: lossless JPEG"
+        );
         assert_eq!(FormatError::TooLarge { width: 3, height: 4 }.to_string(), "too large (3×4)");
         assert_eq!(FormatError::Corrupt("bad").to_string(), "corrupt: bad");
     }
@@ -375,5 +407,18 @@ mod tests {
             Raster::new(s, Channels::Rgba, vec![0; 12]),
             Err(FormatError::Corrupt("the decoder returned the wrong number of bytes"))
         );
+    }
+
+    #[test]
+    fn inks_become_the_light_they_leave_and_are_marked_approximate() {
+        use super::Raster;
+        // No ink is white, full black is black whatever the rest, and half of each multiplies.
+        let inks = [0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 55, 0, 55, 55, 55, 155];
+        let raster = Raster::from_inks(Size::new(2, 2).unwrap(), &inks).unwrap();
+        assert_eq!(raster.pixels, [255, 255, 255, 0, 0, 0, 0, 255, 200, 78, 78, 78]);
+        assert!(raster.approximate);
+        for wrong in [&inks[..12], &inks[..15]] {
+            assert!(Raster::from_inks(Size::new(2, 2).unwrap(), wrong).is_err());
+        }
     }
 }

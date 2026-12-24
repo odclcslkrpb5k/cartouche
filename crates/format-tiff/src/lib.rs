@@ -20,8 +20,7 @@
 )]
 
 use cartouche_format::{
-    Channels, Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size,
-    TOO_MUCH_WORK,
+    Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size, TOO_MUCH_WORK,
 };
 use paranoid_tiff::Colour;
 
@@ -48,40 +47,22 @@ fn error(e: paranoid_tiff::Error) -> FormatError {
     }
 }
 
-/// `samples` of `count` channels as RGB or RGBA. Ink (255 is full cover) becomes the light it
-/// leaves, with no profile: (255 - ink) x (255 - black) / 255.
-fn to_rgb(
+/// `samples` of `count` channels as RGB or RGBA: grey widened, inks as the light they leave.
+fn raster(
     colour: Colour,
+    size: Size,
     count: usize,
     samples: Vec<u8>,
-) -> Result<(Channels, Vec<u8>), FormatError> {
-    Ok(match (colour, count) {
-        (Colour::Rgb, 3) => (Channels::Rgb, samples),
-        (Colour::Rgb, 4) => (Channels::Rgba, samples),
-        (Colour::Grey, 1) => (Channels::Rgb, samples.iter().flat_map(|&l| [l, l, l]).collect()),
-        (Colour::Grey, 2) => (
-            Channels::Rgba,
-            samples.as_chunks::<2>().0.iter().flat_map(|&[l, a]| [l, l, l, a]).collect(),
-        ),
-        (Colour::Cmyk, 4) => (
-            Channels::Rgb,
-            samples
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|&[c, m, y, k]| {
-                    let light = |ink: u8| {
-                        let v = u32::from(!ink).saturating_mul(u32::from(!k)) / 255;
-                        u8::try_from(v).unwrap_or(u8::MAX)
-                    };
-                    [light(c), light(m), light(y)]
-                })
-                .collect(),
-        ),
-        (Colour::Grey | Colour::Rgb | Colour::Cmyk, _) => {
-            return Err(FormatError::Unsupported("a TIFF sample layout"));
+) -> Result<Raster, FormatError> {
+    match (colour, count) {
+        (Colour::Cmyk, 4) => Raster::from_inks(size, &samples),
+        (Colour::Rgb, 3 | 4) | (Colour::Grey, 1 | 2) => {
+            Raster::from_samples(size.width(), size.height(), count, samples)
         }
-    })
+        (Colour::Grey | Colour::Rgb | Colour::Cmyk, _) => {
+            Err(FormatError::Unsupported("a TIFF sample layout"))
+        }
+    }
 }
 
 impl Format for Tiff {
@@ -107,7 +88,9 @@ impl Format for Tiff {
         limits.check(stored)?;
         let orientation =
             Orientation::from_exif(u16::from(info.orientation)).unwrap_or(Orientation::Identity);
-        Ok(ImageInfo { stored, orientation, icc: info.icc })
+        // A profile of inks is not one of the pixels we get.
+        let icc = info.icc.filter(|_profile| info.colour != Colour::Cmyk);
+        Ok(ImageInfo { stored, orientation, icc })
     }
 
     fn decode(
@@ -124,29 +107,30 @@ impl Format for Tiff {
             return Err(FormatError::Corrupt("the TIFF changed between probe and decode"));
         }
         let count = image.raster.channels().count();
-        let (channels, pixels) = to_rgb(image.colour, count, image.raster.into_samples())?;
-        let raster = Raster::new(info.stored, channels, pixels)?;
+        let raster = raster(image.colour, info.stored, count, image.raster.into_samples())?;
         if image.complete { Ok(raster) } else { raster.cut_short() }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Colour, Tiff, to_rgb};
-    use cartouche_format::{Channels, Format, FormatError, Limits};
+    use super::{Colour, Tiff};
+    use cartouche_format::{Channels, Format, FormatError, Limits, Size};
 
     #[test]
     fn every_sample_layout_becomes_rgb_or_rgba() {
-        let of = |colour, count, px: &[u8]| to_rgb(colour, count, px.to_vec());
-        assert_eq!(of(Colour::Grey, 1, &[7, 9]), Ok((Channels::Rgb, vec![7, 7, 7, 9, 9, 9])));
-        assert_eq!(of(Colour::Grey, 2, &[7, 9]), Ok((Channels::Rgba, vec![7, 7, 7, 9])));
-        assert_eq!(of(Colour::Rgb, 3, &[1, 2, 3]), Ok((Channels::Rgb, vec![1, 2, 3])));
-        assert_eq!(of(Colour::Rgb, 4, &[1, 2, 3, 4]), Ok((Channels::Rgba, vec![1, 2, 3, 4])));
-        // No ink is white, full black is black whatever the rest, and half of each multiplies.
-        let ink = [0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 55, 0, 55, 55, 55, 155];
-        let light = [255, 255, 255, 0, 0, 0, 0, 255, 200, 78, 78, 78];
-        assert_eq!(of(Colour::Cmyk, 4, &ink), Ok((Channels::Rgb, light.to_vec())));
-        assert!(of(Colour::Cmyk, 5, &[0; 5]).is_err());
+        let of = |colour, count, width, px: &[u8]| {
+            super::raster(colour, Size::new(width, 1).unwrap(), count, px.to_vec())
+                .map(|r| (r.channels, r.pixels, r.approximate))
+        };
+        let (rgb, rgba) = (Channels::Rgb, Channels::Rgba);
+        assert_eq!(of(Colour::Grey, 1, 2, &[7, 9]), Ok((rgb, vec![7, 7, 7, 9, 9, 9], false)));
+        assert_eq!(of(Colour::Grey, 2, 1, &[7, 9]), Ok((rgba, vec![7, 7, 7, 9], false)));
+        assert_eq!(of(Colour::Rgb, 3, 1, &[1, 2, 3]), Ok((rgb, vec![1, 2, 3], false)));
+        assert_eq!(of(Colour::Rgb, 4, 1, &[1, 2, 3, 4]), Ok((rgba, vec![1, 2, 3, 4], false)));
+        // Inks: near, and not right, so marked.
+        assert_eq!(of(Colour::Cmyk, 4, 1, &[55, 0, 55, 155]), Ok((rgb, vec![78, 100, 78], true)));
+        assert!(of(Colour::Cmyk, 5, 1, &[0; 5]).is_err());
     }
 
     #[test]
@@ -161,5 +145,13 @@ mod tests {
     fn a_header_alone_is_truncated_and_garbage_is_refused() {
         assert_eq!(Tiff.probe(b"II*\0\x08\0\0\0", Limits::default()), Err(FormatError::Truncated));
         assert!(Tiff.probe(b"II*\0junkjunkjunk", Limits::default()).is_err());
+    }
+
+    #[test]
+    fn a_profile_of_inks_is_not_kept() {
+        let inks = include_bytes!("../../formats/tests/fixtures/tiff/cmyk.tif");
+        let limits = Limits::default();
+        assert!(paranoid_tiff::probe(inks, super::their_limits(limits)).unwrap().icc.is_some());
+        assert_eq!(Tiff.probe(inks, limits).unwrap().icc, None);
     }
 }

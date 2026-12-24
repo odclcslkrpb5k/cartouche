@@ -30,8 +30,6 @@ cartouche-format-gif: <cartouche_format_gif::GifAnimation as cartouche_format::a
 cartouche-format-gif: <cartouche_format_gif::GifAnimation>::new -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
 cartouche-format-gif: <cartouche_format_gif::GifAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 cartouche-format-gif: <cartouche_format_gif::GifAnimation>::rows -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
-cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
-cartouche-format-jpeg: <cartouche_format_jpeg::Jpeg as cartouche_format::image::Format>::decode -> core::panicking::panic_fmt (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
 cartouche-format-jxl: <cartouche_format_jxl::Jxl as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
 cartouche-format-jxl: <cartouche_format_jxl::JxlAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 cartouche-format-jxl: <cartouche_format_jxl::JxlAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
@@ -104,13 +102,12 @@ cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_const
 cartouche-format-svg: cartouche_format_svg::text -> core::panicking::panic_fmt (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
 cartouche-format-svg: cartouche_format_svg::text -> core::slice::index::slice_index_fail (through <core::io::util::Take as alloc::io::read::Read>::read_to_end)
 cartouche-format-svg: cartouche_format_svg::text -> core::slice::index::slice_index_fail (through <flate2::gz::read::GzDecoder>::new)
-cartouche-format-tiff: cartouche_format_tiff::to_rgb -> alloc::raw_vec::handle_error
-cartouche-format-tiff: cartouche_format_tiff::to_rgb -> core::panicking::panic_fmt
 cartouche-format-webp: <cartouche_format_webp::Webp as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
 cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::next_frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
 cartouche-format-webp: <cartouche_format_webp::WebpAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 cartouche-format-webp: <cartouche_format_webp::WebpAnimation>::new -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
 cartouche-format-webp: <cartouche_format_webp::WebpAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format: <cartouche_format::image::Raster>::from_inks -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
 cartouche-format: <cartouche_format::image::Raster>::from_samples -> alloc::raw_vec::handle_error (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
 cartouche-format: <cartouche_format::image::Raster>::from_samples -> core::panicking::panic_fmt (through <core::iter::adapters::flatten::FlatMap as core::iter::traits::iterator::Iterator>::collect)
 cartouche-metadata: cartouche_metadata::xmp_orientation -> alloc::raw_vec::handle_error (through <core::iter::adapters::take_while::TakeWhile as core::iter::traits::iterator::Iterator>::collect)

@@ -143,7 +143,9 @@ step_shows_next_kept|display (Xvfb flicker gate)|xtest: FAILED: animation step
 tile_ignores_maximized|tests|tiling_doubles_within_the_area_never_shrinks_and_leaves_a_managed_size_alone
 opening_never_shown|display (Xvfb flicker gate)|pixel \(.*\) run [0-9]+: VIOLATION: the image after the action was never shown
 copy_first_frame_only|tests|a_copy_of_an_animation_is_the_frame_showing
-tiff_black_ignored|tests|every_sample_layout_becomes_rgb_or_rgba
+black_ink_ignored|tests|inks_become_the_light_they_leave_and_are_marked_approximate
+inks_unsaid|tests|inks_become_the_light_they_leave_and_are_marked_approximate
+jpeg_inks_not_inverted|tests|conformance
 opening_helper_on_worker|display (Xvfb flicker gate)|xtest: FAILED: t after (a paste|Home): title .*can't open: the decoder crashed
 paste_keeps_tiling|display (Xvfb flicker gate)|xtest: FAILED: a paste while tiled: title .*tiled
 window_places_itself|display (Xvfb flicker gate)|xtest: FAILED: the window's size hints ask for a position

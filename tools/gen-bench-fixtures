@@ -19,6 +19,12 @@ for f in "$out"/*.jpg; do
   sf=$(identify -format '%[jpeg:sampling-factor]' "$f")
   [[ "$sf" == "2x2,1x1,1x1" ]] || { printf '%s is %s, not 4:2:0\n' "$f" "$sf" >&2; exit 1; }
 done
+# Inks (CMYK), an AVIF of one frame and one of twelve, and JPEG XL: lossy, and the JPEG stored anew.
+magick "$out/jpeg-12mp.jpg" -colorspace CMYK -quality 90 "$out/cmyk-12mp.jpg"
+avifenc -s 8 -q 70 -y 420 "$out/jpeg-12mp.jpg" "$out/avif-12mp.avif" >/dev/null
+avifenc -s 8 -q 70 -y 420 --grid 4x3 "$out/jpeg-12mp.jpg" "$out/avif-12mp-grid.avif" >/dev/null
+cjxl --quiet "$out/jpeg-12mp.jpg" "$out/jxl-12mp.jxl" -d 1 --lossless_jpeg=0
+cjxl --quiet "$out/jpeg-24mp.jpg" "$out/jxl-24mp-from-jpeg.jxl" --lossless_jpeg=1
 ls -la "$out"
 exit
 }

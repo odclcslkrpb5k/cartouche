@@ -61,6 +61,10 @@ Licence: MIT.
   screen, and reports flicker and title-bar lead. Make the bench images with
   `./dev tools/gen-bench-fixtures` (into `.cache/bench`). It flashes windows: say so first, and
   ask for an idle machine for baselines.
+- `tools/desktop-bench pack | check HOST | run HOST [RUNS]`: layer 3 on a desktop that is another
+  machine (`flapper.local`), over ssh, from a temporary folder there (on the host, after `./check`).
+  `run` covers that screen for minutes: say so first and wait for the owner's go. `check` opens no
+  window.
 - `./dev tools/fuzz SECONDS [TARGET...]`: fuzzes for SECONDS a target (cargo-fuzz, pinned
   nightly). One target: `decode`, every format through the registry (paranoid-codecs fuzzes each
   decoder alone). New inputs go to `.cache/fuzz-corpus/TARGET`, crashes to
