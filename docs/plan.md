@@ -1368,6 +1368,8 @@ Added 2026-12-12 (requirements for later milestones):
   shown as far as it goes, and a BMP's ICC profile is used. The work meter, byte reader and buffer
   helpers go from `crates/format`, with nothing left to use them (Eliminate); their tests, the
   per-decoder fuzz targets and the timing step are paranoid-codecs' own.
+  Since `33efd57`, an icon cut off before the first pixel of its largest picture gives a smaller
+  one, where it was refused.
 
 Open: none.
 

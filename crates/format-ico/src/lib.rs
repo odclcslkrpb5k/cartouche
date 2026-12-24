@@ -158,10 +158,12 @@ mod tests {
     #[test]
     fn a_picture_past_showing_gives_way_to_the_next() {
         // The larger entry is cut off inside its header: the smaller is whole, and the probe plans for it.
-        let mut data = icon(&[(2, 2), (8, 8)]);
-        let at = 6 + 16 * 2 + 40 + 2 * 2 * 4 + 2 * 4 + 8;
-        data.truncate(at);
-        let info = Ico.probe(&data, Limits::default()).unwrap();
-        assert_eq!(info.stored, Size::new(2, 2).unwrap());
+        let data = icon(&[(2, 2), (8, 8)]);
+        let second = 6 + 16 * 2 + 40 + 2 * 2 * 4 + 2 * 4;
+        let shown = |len: usize| Ico.probe(&data[..len], Limits::default()).unwrap().stored;
+        assert_eq!(shown(second + 8), Size::new(2, 2).unwrap());
+        // Its header there but not one pixel: blank, it would have been refused, and the icon with it.
+        assert_eq!(shown(second + 40), Size::new(2, 2).unwrap());
+        assert_eq!(shown(data.len()), Size::new(8, 8).unwrap());
     }
 }

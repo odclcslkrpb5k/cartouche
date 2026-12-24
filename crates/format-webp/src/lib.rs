@@ -256,8 +256,59 @@ impl Animation for WebpAnimation {
 
 #[cfg(test)]
 mod tests {
-    use super::Webp;
-    use cartouche_format::{Format, Limits};
+    use super::{Webp, over};
+    use cartouche_format::{Extent, Format, FormatError, Limits, Raster};
+
+    #[test]
+    fn an_opaque_pixel_and_one_over_nothing_are_copied_exactly() {
+        // Through the arithmetic both would lose 1: 199, not 200.
+        assert_eq!(over([200, 100, 50, 255], [10, 20, 30, 128]), [200, 100, 50, 255]);
+        assert_eq!(over([200, 100, 50, 100], [10, 20, 30, 0]), [200, 100, 50, 100]);
+        assert_eq!(over([200, 100, 50, 0], [10, 20, 30, 128]), [10, 20, 30, 128]);
+    }
+
+    /// The frames of an animation until it ends, or why it stopped.
+    fn play(data: &[u8]) -> (Vec<Raster>, Option<FormatError>) {
+        let mut frames = Vec::new();
+        let Ok(info) = Webp.probe(data, Limits::default()) else { return (frames, None) };
+        let Ok(Some(mut anim)) = Webp.animation(data.into(), &info, Limits::default()) else {
+            return (frames, None);
+        };
+        loop {
+            match anim.next_frame() {
+                Ok(Some(frame)) => frames.push(frame.raster),
+                Ok(None) => return (frames, None),
+                Err(e) => return (frames, Some(e)),
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_first_frame_is_shown_and_a_later_one_ends_the_animation() {
+        let data = include_bytes!("../../formats/tests/fixtures/anim/compose.webp");
+        let (whole, _) = play(data);
+        assert_eq!(whole.len(), 6);
+        // Cut anywhere: whole frames, then why it stopped.
+        let mut stopped_later = 0;
+        for len in (0..data.len()).step_by(16) {
+            let (frames, stopped) = play(&data[..len]);
+            // (Cut in its first frame it has no other, and is a still.)
+            for (i, (frame, all)) in frames.iter().zip(&whole).enumerate() {
+                assert_eq!(frame.extent, Extent::Whole, "cut at {len}: frame {i}");
+                assert_eq!(frame.pixels, all.pixels, "cut at {len}: frame {i}");
+            }
+            stopped_later += usize::from(frames.len() > 1 && stopped.is_some());
+        }
+        assert!(stopped_later > 0);
+        // Damaged inside its first frame, which is shown as far as it goes.
+        let from = data.windows(4).position(|w| w == b"ANMF").unwrap() + 40;
+        let first_in_part = (from..from + 80).step_by(4).any(|at| {
+            let mut data = data.to_vec();
+            data[at..at + 4].fill(0xff);
+            play(&data).0.first().is_some_and(|frame| frame.extent == Extent::Damaged)
+        });
+        assert!(first_in_part);
+    }
 
     #[test]
     fn magic_needs_the_webp_tag_not_just_riff() {

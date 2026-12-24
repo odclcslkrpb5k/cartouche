@@ -13,7 +13,7 @@ cartouche-format-qoi 3
 cartouche-format-svg 15
 cartouche-format-tga 3
 cartouche-format-tiff 3
-cartouche-format-webp 1
+cartouche-format-webp 3
 cartouche-format::orientation_props 1
 cartouche-formats 4
 cartouche-formats::conformance 17

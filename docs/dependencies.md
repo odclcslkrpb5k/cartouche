@@ -12,15 +12,15 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `x11rb` | `=0.14.0`, no default features, `shm` | the X protocol in pure Rust, with no Xlib and no `dlopen` (plan §2); only `crates/display` uses it |
 | `rustix` | `=1.1.6` (`std`, `fs`, `mm`, `event`, `time`) | the memfd, `mmap` and `poll` behind the shared frame and the extents wait (`crates/display`); the monotonic clock for the measurement timeline (`crates/app`) |
 | `png` | `=0.18.1`, no default features | PNG encoding only: the image "copy" puts on the clipboard (`crates/app`); `#![forbid(unsafe_code)]`. Decoding moved to paranoid-png (2026-12-21) |
-| `paranoid-jpeg` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191`, `threads` | JPEG with DCT-scaled decoding (`crates/format-jpeg`), on up to four scoped threads. Our owner's own decoder, shared with Mainsheet (plan §11, 2026-12-20): no dependencies, no `unsafe`, output equal to libjpeg-turbo's, work metered and allocation fallible. Replaced `jpeg-decoder` 0.3.2, whose SIMD paths were `unsafe`; within 1-23 ms of it when opening, faster on progressive files |
+| `paranoid-jpeg` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57`, `threads` | JPEG with DCT-scaled decoding (`crates/format-jpeg`), on up to four scoped threads. Our owner's own decoder, shared with Mainsheet (plan §11, 2026-12-20): no dependencies, no `unsafe`, output equal to libjpeg-turbo's, work metered and allocation fallible. Replaced `jpeg-decoder` 0.3.2, whose SIMD paths were `unsafe`; within 1-23 ms of it when opening, faster on progressive files |
 | `fast_image_resize` | `=6.2.0`, `std` only | Lanczos3 resampling with premultiplied alpha (`crates/pipeline`) |
 | `moxcms` | `=0.9.3`, default features | ICC profile to sRGB at the target size (`crates/pipeline`) |
-| `paranoid-gif` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191` (the same commit as paranoid-jpeg) | GIF decoding (`crates/format-gif`). Our owner's own decoder (plan §11, 2026-12-20): no `unsafe`, indices equal to giflib 5.2.2's, work metered and allocation fallible, a frame cut short reported rather than hidden. Replaced `gif` 0.14.2: within 1-3 ms of it opening ordinary GIFs, 26 ms (18%) slower on a 12 MP one |
-| `paranoid-png` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191` (the same commit) | PNG and APNG decoding (`crates/format-png`). Our owner's own decoder (plan §11, 2026-12-21): no `unsafe`, samples equal to libpng 1.6.57's, work metered, allocation fallible, damaged data reported rather than hidden. Replaced `png` 0.18.1 for decoding: on the owner's real 16.8 MP photo 9-12 ms slower (5-14%), within 3 ms on screenshots, 8 ms on a 1080p photo; up to 75 ms (28%) on a synthetic 24 MP noise image |
-| `paranoid-webp` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191` (the same commit) | WebP decoding, lossy, lossless and animated (`crates/format-webp`), and in SVG. Our owner's own decoder (plan §11, 2026-12-23): no `unsafe`, pixels equal to libwebp's, work metered, a file cut short shown as far as it goes. Replaced `image-webp` 0.2.5: faster on most files, at most 13 ms slower (docs/perf-baseline.md) |
-| `paranoid-tiff` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191` (the same commit) | TIFF decoding (`crates/format-tiff`), fax and JPEG in TIFF included. Our owner's own decoder (plan §11, 2026-12-22): no `unsafe`, samples equal to libtiff 4.7.0's, work metered, a damaged strip costing only itself. Replaced `tiff` 0.11.3, which had `unsafe`: 0.6 to 0.9 times its time on compressed files, 9 ms slower on an uncompressed 16.8 MP photo |
-| `paranoid-bmp`, `paranoid-ico`, `paranoid-pnm`, `paranoid-qoi`, `paranoid-tga` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191` (the same commit) | The five small formats (`crates/format-bmp` and so on); paranoid-ico reads its entries through paranoid-bmp and paranoid-png. Our owner's own decoders (plan §11, 2026-12-23): no `unsafe`, work metered, a file cut short shown as far as it goes. Replaced the decoders in this repository: the same pixels, in a tenth to a half of the time (docs/perf-baseline.md) |
-| `paranoid-svg`, `paranoid-font` | git, `odclcslkrpb5k/paranoid-codecs` at `eda0191` (the same commit) | SVG drawing (`crates/format-svg`), text and embedded images included; `paranoid-font` only to ask whether a font has a character. Our owner's own renderer (plan §11, 2026-12-23): no `unsafe`, work metered, memory bounded, nothing opened. Replaced `resvg` 0.51.0 and 43 crates with it: about a quarter less time on large drawings, and nearer librsvg where the two differ (docs/perf-baseline.md) |
+| `paranoid-gif` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57` (the same commit as paranoid-jpeg) | GIF decoding (`crates/format-gif`). Our owner's own decoder (plan §11, 2026-12-20): no `unsafe`, indices equal to giflib 5.2.2's, work metered and allocation fallible, a frame cut short reported rather than hidden. Replaced `gif` 0.14.2: within 1-3 ms of it opening ordinary GIFs, 26 ms (18%) slower on a 12 MP one |
+| `paranoid-png` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57` (the same commit) | PNG and APNG decoding (`crates/format-png`). Our owner's own decoder (plan §11, 2026-12-21): no `unsafe`, samples equal to libpng 1.6.57's, work metered, allocation fallible, damaged data reported rather than hidden. Replaced `png` 0.18.1 for decoding: on the owner's real 16.8 MP photo 9-12 ms slower (5-14%), within 3 ms on screenshots, 8 ms on a 1080p photo; up to 75 ms (28%) on a synthetic 24 MP noise image |
+| `paranoid-webp` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57` (the same commit) | WebP decoding, lossy, lossless and animated (`crates/format-webp`), and in SVG. Our owner's own decoder (plan §11, 2026-12-23): no `unsafe`, pixels equal to libwebp's, work metered, a file cut short shown as far as it goes. Replaced `image-webp` 0.2.5: faster on most files, at most 13 ms slower (docs/perf-baseline.md) |
+| `paranoid-tiff` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57` (the same commit) | TIFF decoding (`crates/format-tiff`), fax and JPEG in TIFF included. Our owner's own decoder (plan §11, 2026-12-22): no `unsafe`, samples equal to libtiff 4.7.0's, work metered, a damaged strip costing only itself. Replaced `tiff` 0.11.3, which had `unsafe`: 0.6 to 0.9 times its time on compressed files, 9 ms slower on an uncompressed 16.8 MP photo |
+| `paranoid-bmp`, `paranoid-ico`, `paranoid-pnm`, `paranoid-qoi`, `paranoid-tga` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57` (the same commit) | The five small formats (`crates/format-bmp` and so on); paranoid-ico reads its entries through paranoid-bmp and paranoid-png. Our owner's own decoders (plan §11, 2026-12-23): no `unsafe`, work metered, a file cut short shown as far as it goes. Replaced the decoders in this repository: the same pixels, in a tenth to a half of the time (docs/perf-baseline.md) |
+| `paranoid-svg`, `paranoid-font` | git, `odclcslkrpb5k/paranoid-codecs` at `33efd57` (the same commit) | SVG drawing (`crates/format-svg`), text and embedded images included; `paranoid-font` only to ask whether a font has a character. Our owner's own renderer (plan §11, 2026-12-23): no `unsafe`, work metered, memory bounded, nothing opened. Replaced `resvg` 0.51.0 and 43 crates with it: about a quarter less time on large drawings, and nearer librsvg where the two differ (docs/perf-baseline.md) |
 | `fontdb` | `=0.24.0`, `fs`, `memmap`, `fontconfig` | finds the system's fonts for SVG text (it came with resvg before) |
 | `flate2` | `=1.1.11`, `rust_backend` | already shipped through png; used directly to inflate SVGZ with a size cap |
 
@@ -78,20 +78,20 @@ Reviewed 2026-12-12 (M1b):
   parsed profile and a buffer of known size.
 - `pxfm`: moxcms's maths functions; `unsafe` is runtime-dispatched FMA intrinsics (its
   `forbid(unsafe_code)` is commented out upstream).
-- `paranoid-jpeg`: no `unsafe` at `cb6067c`, nor at `eda0191` (rechecked 2026-12-23); the one match is its crate comment saying so. Its
+- `paranoid-jpeg`: no `unsafe` at `cb6067c`, nor at `33efd57` (rechecked 2026-12-23); the one match is its crate comment saying so. Its
   workspace denies `unsafe_code` and its gate refuses any exception, but lints do not travel with
   a dependency, so a new pin is checked again here (reviewed 2026-12-20).
-- `paranoid-gif`: no `unsafe` at `cb6067c`, nor at `eda0191`; the one match is its crate comment
+- `paranoid-gif`: no `unsafe` at `cb6067c`, nor at `33efd57`; the one match is its crate comment
   saying so (reviewed 2026-12-20), as for paranoid-jpeg. Its LZW, `paranoid-lzw`, has no match.
-- `paranoid-png`: no `unsafe` at `eda0191`; the one match is its crate comment saying so
+- `paranoid-png`: no `unsafe` at `33efd57`; the one match is its crate comment saying so
   (reviewed 2026-12-21). Its inflate, `paranoid-inflate`, and `paranoid-pixels` have no match.
-- `paranoid-tiff`: no `unsafe` at `eda0191`; the one match is its crate comment saying so
+- `paranoid-tiff`: no `unsafe` at `33efd57`; the one match is its crate comment saying so
   (reviewed 2026-12-22). `paranoid-lzw`, rewritten there, has no match.
 - `paranoid-ccitt`: the same; TIFF's fax.
-- `paranoid-webp`: no `unsafe` at `eda0191`; the one match is a comment (reviewed 2026-12-23). It
+- `paranoid-webp`: no `unsafe` at `33efd57`; the one match is a comment (reviewed 2026-12-23). It
   is in `paranoid-svg` too, which has no match, nor have its other crates (`paranoid-font`,
   `paranoid-vector`, `paranoid-xml`, `paranoid-unicode`).
-- `paranoid-bmp`: no `unsafe` at `eda0191`; the one match is its crate comment saying so
+- `paranoid-bmp`: no `unsafe` at `33efd57`; the one match is its crate comment saying so
   (reviewed 2026-12-23).
 - `paranoid-ico`: the same.
 - `paranoid-pnm`: the same.

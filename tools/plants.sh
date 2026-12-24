@@ -181,7 +181,7 @@ plant_tga_by_content() {
 
 # ICO ignores the size hint and decodes the largest entry.
 plant_ico_ignores_hint() {
-  sed -i 's/^        picture(data, Some(hint), limits)$/        picture(data, Some(hint).filter(|_h| data.is_empty()), limits)/' \
+  sed -i 's/^        picture(data, Some(hint), limits)$/        picture(data, data.is_empty().then_some(hint), limits)/' \
     crates/format-ico/src/lib.rs
 }
 
