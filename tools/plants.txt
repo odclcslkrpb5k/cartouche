@@ -5,6 +5,25 @@
 # A cold build of everything the gate builds, on a busy laptop.
 ceiling-seconds: 2700
 
+# Fast checks made without the gate (--applies-only): a plant must change one place, unless a count
+# is given; the tests its reason names must exist; and it must not stop at the formatter.
+uncounted: Cargo.lock probe/Cargo.lock fuzz/Cargo.lock fuzz/corpus/decode
+named-in: tests > *.rs
+quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
+places: script_unwrapped > 2
+places: git_crate_twice > 2
+places: hidden_character_after_latin1 > 2
+places: disallowed_license_in_dev_dependency > 2
+places: advisory_in_dev_dependency > 2
+places: rotate_wrong_way > 2
+places: view_never_presented > 2
+places: resize_ignored > 2
+places: frames_early > 2
+places: flicker_title_after_present > 2
+places: orientation_ignored > 2
+# It changes the seeds alone, however many there are.
+places: empty_fuzz_corpus > 0
+
 # Plants that rewrite what another plant matches: with the first in place, the second cannot apply.
 
 strand: misspelled_lint > lint_without_canary

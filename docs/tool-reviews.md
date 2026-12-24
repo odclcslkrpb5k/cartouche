@@ -5,6 +5,12 @@ Dockerfile has pinned; the gate refuses a pin with none. The owner's condition f
 of ours (2026-12-21): as good or better, and rejected if it misses a bug or a class of bug that ours
 catches.
 
+## 5a8147f19e31cc54417c7ba9dce738c72fc3e8ab
+
+From: 15ccb14763ffa8fcf5cf26bbd9bac6c45b5b4655
+Ran: the diffs of 8b4695e, 1b045e7, 465162c and 5a8147f, read (only prove-checks changed); its tests; 465162c's --applies-only beside 15ccb14's on our 148 plants, with a wrong test name and a line too long put into two of them
+Found: nothing missed that 15ccb14 catches. It also caught both of those, which only a run of the gate would have. At 1b045e7 we held it: counts that vary with the lockfile, and the formatter run on trees with no Rust changed; both corrected in 465162c. 5a8147f, which goes on past a wrong name in the table to try the plants, was asked for from here. It costs a gate run a minute or so more: 15 s became 38 s on a quiet machine, 69 to 106 s on a busy one
+
 ## 15ccb14763ffa8fcf5cf26bbd9bac6c45b5b4655
 
 From: 09a8c6a82f02c4c72b93285a80d052fdba9e1b30
