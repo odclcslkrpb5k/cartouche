@@ -1411,6 +1411,9 @@ Added 2026-12-12 (requirements for later milestones):
   them turned by the file. 236 public samples open: 219 and 2 with a profile whole, 14 with
   something left out (layers), 1 damaged, on purpose. Not optimised yet: 12 MP alone took 1.5 s
   (4:2:0) and 2.3 s (4:4:4), 48 MP 7.3 s. The other decoders are unchanged since `a382968`.
+- **AVIF, faster (2026-12-24), at `f1cd4ba`:** every one of 238 files gives the same samples as
+  before. The decoder alone, best of three, the old and the new by turns: 12 MP 1.1 to 0.6 s (4:2:0)
+  and 1.8 to 0.9 s (4:4:4), 48 MP 6.2 to 3.9 s, a grid of 18 MP 3.5 to 1.2 s.
 
 Open: none.
 
