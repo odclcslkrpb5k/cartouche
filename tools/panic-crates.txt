@@ -15,3 +15,4 @@ cartouche-format-svg
 cartouche-format-tga
 cartouche-format-tiff
 cartouche-format-webp
+cartouche-format-xcf

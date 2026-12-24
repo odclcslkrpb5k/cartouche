@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Conformance fixtures for XCF (docs/plan.md §9): files saved by GIMP, each with GIMP's own picture
+of it, so that our decoder is never compared with itself. The build container has no GIMP: run this
+on a machine with GIMP 3 (made with 3.2), then commit what it wrote. It opens no window, and keeps
+GIMP's settings in a new directory of its own.
+
+    tools/gen-xcf-fixtures
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+W, H = 64, 48
+
+
+def pattern(alpha):
+    out = bytearray()
+    for y in range(H):
+        for x in range(W):
+            blue = 255 if (x // 16 ^ y // 16) & 1 else 0
+            out += bytes((x * 255 // (W - 1), y * 255 // (H - 1), blue, 255 - x * 255 // (W - 1) if alpha else 255))
+    return bytes(out)
+
+
+def inside_gimp(out):
+    import gi
+    gi.require_version("Gimp", "3.0")
+    gi.require_version("Gegl", "0.4")
+    from gi.repository import Gegl, Gimp, Gio
+
+    area = Gegl.Rectangle.new(0, 0, W, H)
+    lines = ["# name orientation reference-width reference-height max-diff mean-diff-x1000"]
+
+    def image(precision="U8_NON_LINEAR", base="RGB"):
+        return Gimp.Image.new_with_precision(W, H, getattr(Gimp.ImageBaseType, base), getattr(Gimp.Precision, precision))
+
+    def layer(im, name, kind="RGBA_IMAGE", alpha=False, opacity=100.0, mode="NORMAL", parent=None):
+        own = Gimp.Layer.new(im, name, W, H, getattr(Gimp.ImageType, kind), opacity, getattr(Gimp.LayerMode, mode))
+        im.insert_layer(own, parent, 0)
+        own.get_buffer().set(area, "R'G'B'A u8", pattern(alpha))
+        own.update(0, 0, W, H)
+        return own
+
+    def save(im, name, finish=None):
+        flat = im.duplicate()
+        if flat.get_base_type() == Gimp.ImageBaseType.INDEXED:
+            flat.convert_rgb()
+        merged = flat.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        pixels = merged.get_buffer().get(area, 1.0, "R'G'B'A u8", Gegl.AbyssPolicy.NONE)
+        if finish:
+            finish()
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im, Gio.File.new_for_path(f"{out}/{name}.xcf"), None)
+        with open(f"{out}/{name}.pam", "wb") as f:
+            f.write(f"P7\nWIDTH {W}\nHEIGHT {H}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".encode() + pixels)
+        lines.append(f"{name}.xcf 1 {W} {H} 1 100")
+
+    im = image()
+    layer(im, "a", kind="RGB_IMAGE")
+    save(im, "rgb")
+    im = image()
+    layer(im, "a", alpha=True)
+    save(im, "rgba")
+    im = image(base="GRAY")
+    layer(im, "a", kind="GRAY_IMAGE")
+    save(im, "grey")
+    im = image()
+    layer(im, "a", kind="RGB_IMAGE")
+    im.convert_indexed(Gimp.ConvertDitherType.NONE, Gimp.ConvertPaletteType.GENERATE, 30, False, False, "")
+    save(im, "indexed")
+    im = image("U16_LINEAR")
+    layer(im, "a")
+    layer(im, "b", alpha=True, opacity=60.0)
+    save(im, "linear16")
+    im = image()
+    layer(im, "a", kind="RGB_IMAGE")
+    group = Gimp.GroupLayer.new(im, "group")
+    im.insert_layer(group, None, 0)
+    group.set_opacity(70.0)
+    layer(im, "b", alpha=True, mode="MULTIPLY", parent=group)
+    masked = layer(im, "c", opacity=80.0, mode="SCREEN", parent=group)
+    mask = masked.create_mask(Gimp.AddMaskType.WHITE)
+    masked.add_mask(mask)
+    mask.get_buffer().set(area, "Y' u8", bytes(y * 255 // (H - 1) for y in range(H) for _ in range(W)))
+    mask.update(0, 0, W, H)
+    hidden = layer(im, "d")
+    hidden.set_visible(False)
+    save(im, "layers")
+    # An effect of GIMP 3, which we do not draw: the reference is the picture without it.
+    im = image()
+    own = layer(im, "a")
+    save(im, "effect", lambda: own.append_filter(Gimp.DrawableFilter.new(own, "gegl:gaussian-blur", "blur")))
+    with open(f"{out}/expect.txt", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def main():
+    here = os.path.abspath(__file__)
+    out = os.path.join(os.path.dirname(here), "..", "crates", "formats", "tests", "fixtures", "xcf")
+    os.makedirs(out, exist_ok=True)
+    done = os.path.join(out, "expect.txt")
+    if os.path.exists(done):
+        os.remove(done)
+    with tempfile.TemporaryDirectory() as own:
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        env |= {"GIMP3_DIRECTORY": own, "HOME": own, "XDG_CONFIG_HOME": own, "XDG_CACHE_HOME": own, "XCF_FIXTURES": os.path.realpath(out)}
+        run = subprocess.run(["gimp-console", "-idf", "--batch-interpreter", "python-fu-eval", "-b",
+                              f"exec(open({here!r}).read())", "--quit"], env=env, capture_output=True, text=True, timeout=120)
+    # (GIMP says it went well whatever happened: the list is written last.)
+    if not os.path.exists(done):
+        sys.exit(f"gen-xcf-fixtures: GIMP did not finish\n{run.stdout}{run.stderr}")
+    print("fixtures written under", os.path.normpath(out), file=sys.stderr)
+
+
+if "XCF_FIXTURES" in os.environ:
+    inside_gimp(os.environ["XCF_FIXTURES"])
+else:
+    main()

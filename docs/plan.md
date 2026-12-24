@@ -95,6 +95,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | TIFF | `paranoid-tiff` (from 2026-12-22; §11) | No `unsafe`, samples equal to libtiff's, work metered. Uncompressed, PackBits, LZW, Deflate, fax (Group 3, Group 4, modified Huffman) and JPEG; strips and tiles; grey and palettes of 1 to 16 bits, RGB, CMYK, YCbCr; the full-resolution page. Refused by name: old-style JPEG, Lab, signed and floating-point samples. It replaced `tiff` |
 | BMP, ICO and CUR, TGA, QOI, PNM | `paranoid-bmp`, `-ico`, `-tga`, `-qoi`, `-pnm` (from 2026-12-23; §11) | No `unsafe`, work metered, a file cut short shown as far as it goes. An icon's picture past showing gives way to its next best. Refused by name: a JPEG or PNG inside a BMP, fax packing, 64 bits a pixel. They replaced our own decoders (M3), which gave the same pixels |
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
+| XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
@@ -1397,6 +1398,12 @@ Added 2026-12-12 (requirements for later milestones):
   as sRGB. All 679 files of psd-tools' tests open: 634 are within 2 levels of ImageMagick. The
   others: 32 bits, which it does not take as light; thumbnails, where it shows a blank; Lab, where
   ours is near LittleCMS's; a kept selection it takes for alpha; and one damaged file it refuses.
+
+- **GIMP (2026-12-24), at `a382968`:** the fixtures are GIMP 3.2's own files, each with GIMP's own
+  picture (`tools/gen-xcf-fixtures`, run where GIMP is; the build container has none). The profile
+  stored in a file is always used: with it, ordinary files are within 1 level of GIMP's sRGB
+  picture. Those of linear light with a profile other than sRGB's are 2 levels off on average, for
+  the decoder takes sRGB's curve for all; without the profile they were 11 off.
 
 Open: none.
 

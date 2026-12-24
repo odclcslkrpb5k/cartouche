@@ -17,6 +17,7 @@ cartouche-format-raw.workspace = true
 cartouche-format-tiff.workspace = true
 cartouche-format-gif.workspace = true
 cartouche-format-webp.workspace = true
+cartouche-format-xcf.workspace = true
 cartouche-format-ico.workspace = true
 cartouche-format-tga.workspace = true
 cartouche-format-bmp.workspace = true

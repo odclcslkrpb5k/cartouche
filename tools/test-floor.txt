@@ -16,11 +16,12 @@ cartouche-format-svg 15
 cartouche-format-tga 3
 cartouche-format-tiff 3
 cartouche-format-webp 3
+cartouche-format-xcf 2
 cartouche-format::orientation_props 1
 cartouche-formats 4
 cartouche-formats::conformance 17
 cartouche-formats::corpus 1
-cartouche-formats::peak 14
+cartouche-formats::peak 15
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
 cartouche-pipeline 39

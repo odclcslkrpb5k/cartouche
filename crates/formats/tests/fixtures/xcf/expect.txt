@@ -1,0 +1,8 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+rgb.xcf 1 64 48 1 100
+rgba.xcf 1 64 48 1 100
+grey.xcf 1 64 48 1 100
+indexed.xcf 1 64 48 1 100
+linear16.xcf 1 64 48 1 100
+layers.xcf 1 64 48 1 100
+effect.xcf 1 64 48 1 100

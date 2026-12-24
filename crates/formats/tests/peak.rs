@@ -177,6 +177,17 @@ fn psd_decode_peak_stays_within_its_ceiling() {
 }
 
 #[test]
+fn xcf_decode_peak_stays_within_its_ceiling() {
+    // 4000x3000, of no layers: the picture is made in the raster itself, a band at a time.
+    let mut xcf = b"gimp xcf file\0".to_vec();
+    xcf.extend(4000_u32.to_be_bytes());
+    xcf.extend(3000_u32.to_be_bytes());
+    xcf.extend([0; 20]);
+    let per = peak_of("large.xcf", &xcf);
+    assert!(per <= 5, "{per} bytes a pixel");
+}
+
+#[test]
 fn svg_render_peak_stays_within_its_ceiling() {
     // 4000x3000 drawn at full size: the pixmap is the raster (demultiplied in place).
     let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='3000'>\

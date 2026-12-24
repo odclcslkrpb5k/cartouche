@@ -765,3 +765,13 @@ plant_psd_ink_profile_kept() {
 plant_psd_thumbnail_unsaid() {
   sed -i 's/return Jpeg.decode(small, info, hint, limits).map(Raster::preview);/return Jpeg.decode(small, info, hint, limits);/' crates/format-psd/src/lib.rs
 }
+
+# A GIMP file with an effect we do not draw is shown as if it were whole.
+plant_xcf_effect_unsaid() {
+  sed -i 's/image.missing.is_nothing()/!image.missing.damaged/' crates/format-xcf/src/lib.rs
+}
+
+# A damaged GIMP file is said to be sound, with something left out.
+plant_xcf_damage_as_left_out() {
+  sed -i 's/raster.cut_short()/Ok(raster.left_out())/' crates/format-xcf/src/lib.rs
+}

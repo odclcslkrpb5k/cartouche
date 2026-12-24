@@ -56,14 +56,14 @@ if [[ ${#files[@]} -eq 0 ]]; then
     crates/format-qoi/src/lib.rs crates/format-pnm/src/lib.rs
     crates/format-bmp/src/lib.rs crates/format-tga/src/lib.rs crates/format-ico/src/lib.rs
     crates/format-gif/src/lib.rs crates/format-webp/src/lib.rs crates/format-tiff/src/lib.rs
-    crates/format-raw/src/lib.rs crates/format-psd/src/lib.rs
+    crates/format-raw/src/lib.rs crates/format-psd/src/lib.rs crates/format-xcf/src/lib.rs
     crates/format-svg/src/lib.rs)
 fi
 
 format_crates=(cartouche-format-jpeg cartouche-format-png cartouche-format-qoi
   cartouche-format-pnm cartouche-format-bmp cartouche-format-tga cartouche-format-ico
   cartouche-format-gif cartouche-format-webp cartouche-format-tiff cartouche-format-svg
-  cartouche-format-raw cartouche-format-psd)
+  cartouche-format-raw cartouche-format-psd cartouche-format-xcf)
 # The test packages that cover a crate's code: its own, and those that exercise it through
 # their own tests (the conformance suite for every decoder; the app for the pipeline).
 cover() {
