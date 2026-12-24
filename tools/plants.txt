@@ -21,6 +21,7 @@ places: resize_ignored > 2
 places: frames_early > 2
 places: flicker_title_after_present > 2
 places: orientation_ignored > 2
+places: raw_after_tiff > 2
 # It changes the seeds alone, however many there are.
 places: empty_fuzz_corpus > 0
 
@@ -177,3 +178,6 @@ pipe_stops_early|structure|a pipe into a reader that stops early [(]SH-11[)]: to
 qoi_partial_unmarked|tests|a_file_cut_short_is_shown_as_far_as_it_goes
 grey_alpha_opaque|tests|samples_become_rgb_or_rgba
 bmp_os2_header_unknown|tests|every_header_length_there_is_is_recognised_and_no_other
+raw_preview_unsaid|tests|the_picture_is_marked_as_a_preview_and_one_cut_short_as_damaged
+raw_turn_ignored|tests|fixtures_sniff_probe_and_decode_like_the_reference
+raw_after_tiff|tests|every_format_lists_its_mime_types

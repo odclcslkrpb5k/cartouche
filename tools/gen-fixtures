@@ -453,6 +453,49 @@ def tiff_fixtures():
     w.finish()
 
 
+def raw_ifd(jpeg: bytes, tags, big: bool = False) -> bytes:
+    """A TIFF-like raw file: one directory with these (tag, kind, count, value), and JPEGs as
+    JPEGInterchangeFormat points at them, after it."""
+    e = ">" if big else "<"
+    at = 8 + 2 + 12 * (len(tags) + 2) + 4
+    rows = sorted(tags + [(0x201, 4, 1, at), (0x202, 4, 1, len(jpeg))])
+    out = (b"MM\0*" if big else b"II*\0") + struct.pack(e + "IH", 8, len(rows))
+    for tag, kind, count, value in rows:
+        inside = value if isinstance(value, bytes) else struct.pack(e + ("HH" if kind == 3 else "I"), *([value, 0] if kind == 3 else [value]))
+        out += struct.pack(e + "HHI", tag, kind, count) + inside
+    return out + b"\0\0\0\0" + jpeg
+
+
+def raw_fixtures():
+    """Raw files made by hand, each with a JPEG where such cameras put it; no sensor's data. The
+    reference is libjpeg-turbo's decode of that JPEG."""
+    w = Writer("raw")
+    big = encode(pattern(64, 48), "JPEG", quality=92, subsampling=2)
+    # A thumbnail of another shape, first in the file: the larger one is shown.
+    small = encode(pattern(16, 16), "JPEG", quality=92, subsampling=2)
+    ref = decoded(big, "RGB")
+    head = b"FUJIFILMCCD-RAW ".ljust(84, b"\0")
+    w.add("fuji.raf", head + struct.pack(">II", 92, len(big)) + big, ref)
+    w.add("turned.dng", raw_ifd(big, [(0x112, 3, 1, 6), (0xC612, 1, 4, b"\1\4\0\0")]), ref, orientation=6)
+    # Nikon's packing, numbers in the other order.
+    w.add("nikon.nef", raw_ifd(big, [(0x103, 3, 1, 34713)], big=True), ref)
+    box = lambda name, inside: struct.pack(">I", 8 + len(inside)) + name + inside
+    cr3 = box(b"ftyp", b"crx \0\0\0\1crx isom")
+    cr3 += box(b"moov", box(b"uuid", bytes(16) + box(b"THMB", bytes(16) + small)))
+    cr3 += box(b"uuid", bytes(24) + box(b"PRVW", bytes(16) + big))
+    w.add("canon.cr3", cr3, ref)
+    # Canon's first: only a search finds what is in it.
+    w.add("canon.crw", b"II\x1a\0\0\0HEAPCCDR" + bytes(12) + small + big, ref)
+    # An old DNG's: a TIFF picture, no JPEG. Its version replaces a tag of no use, the last.
+    plain = bytearray(tiff_pages([(pattern(64, 48), 0)]))
+    at = plain.rindex(struct.pack("<HHI", 284, 3, 1))
+    plain[at:at + 12] = struct.pack("<HHI", 0xC612, 1, 4) + b"\1\1\0\0"
+    w.add("plain.dng", bytes(plain), pattern(64, 48))
+    data = encode(pattern(256, 192), "JPEG", quality=92, subsampling=2)
+    w.add("half@128x96.dng", raw_ifd(data, [(0xC612, 1, 4, b"\1\4\0\0")]), draft(data, (128, 96)))
+    w.finish()
+
+
 def rsvg(svg: bytes) -> Image.Image:
     """librsvg's rendering (rsvg-convert), an independent renderer, as RGBA."""
     png = subprocess.run(["rsvg-convert", "--format=png"], input=svg, capture_output=True, check=True).stdout
@@ -776,6 +819,7 @@ if __name__ == "__main__":
     gif_fixtures()
     webp_fixtures()
     tiff_fixtures()
+    raw_fixtures()
     svg_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

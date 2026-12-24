@@ -1,0 +1,17 @@
+[package]
+name = "cartouche-format-raw"
+description = "The pictures cameras put in their raw files, for Cartouche, through paranoid-raw (docs/plan.md §5)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+cartouche-format-jpeg.workspace = true
+cartouche-format-tiff.workspace = true
+paranoid-raw.workspace = true
+
+[lints]
+workspace = true

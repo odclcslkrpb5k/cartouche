@@ -281,13 +281,16 @@ impl FrameSlot for FrameMemory {
 const DAMAGED: &str = "damaged, shown in part";
 // And for a drawing with something left out, in a file that may be sound.
 const LEFT_OUT: &str = "shown in part";
+// And for the picture a camera put in its raw file.
+const PREVIEW: &str = "camera preview";
 
-/// The title's notes for a raster: that it is only part of the image, then `note`.
+/// The title's notes for a raster: that it is not the whole image, then `note`.
 fn notes(extent: Extent, note: Option<String>) -> Option<String> {
     let part = match extent {
         Extent::Whole => return note,
         Extent::Damaged => DAMAGED,
         Extent::LeftOut => LEFT_OUT,
+        Extent::Preview => PREVIEW,
     };
     Some(note.map_or_else(|| part.to_owned(), |note| format!("{part} — {note}")))
 }
@@ -745,6 +748,7 @@ mod tests {
         assert_eq!(both.as_deref(), Some("damaged, shown in part — no such file"));
         // A drawing with something left out may be sound: it is not called damaged.
         assert_eq!(super::notes(Extent::LeftOut, None).as_deref(), Some("shown in part"));
+        assert_eq!(super::notes(Extent::Preview, None).as_deref(), Some("camera preview"));
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub static ALL: &[&dyn Format] = &[
     &cartouche_format_gif::Gif,
     // Content checks.
     &cartouche_format_webp::Webp,
+    // Before TIFF, which many raw files are by their form.
+    &cartouche_format_raw::Raw,
     &cartouche_format_tiff::Tiff,
     &cartouche_format_svg::Svg,
     &cartouche_format_bmp::Bmp,
@@ -88,6 +90,24 @@ mod tests {
             ("qoi", &["image/qoi", "image/x-qoi"]),
             ("gif", &["image/gif"]),
             ("webp", &["image/webp"]),
+            (
+                "raw",
+                &[
+                    "image/x-adobe-dng",
+                    "image/x-canon-cr2",
+                    "image/x-canon-cr3",
+                    "image/x-canon-crw",
+                    "image/x-fuji-raf",
+                    "image/x-nikon-nef",
+                    "image/x-nikon-nrw",
+                    "image/x-olympus-orf",
+                    "image/x-panasonic-rw2",
+                    "image/x-pentax-pef",
+                    "image/x-samsung-srw",
+                    "image/x-sony-arw",
+                    "image/x-sony-sr2",
+                ],
+            ),
             ("tiff", &["image/tiff"]),
             ("svg", &["image/svg+xml", "image/svg+xml-compressed"]),
             ("bmp", &["image/bmp", "image/x-bmp", "image/x-ms-bmp"]),

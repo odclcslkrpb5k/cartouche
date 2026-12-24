@@ -94,6 +94,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | WebP | `paranoid-webp` (from 2026-12-23; §11) | No `unsafe`, pixels equal to libwebp's, work metered. Animation frames are blended and cleared by us, in libwebp's arithmetic. It replaced `image-webp` |
 | TIFF | `paranoid-tiff` (from 2026-12-22; §11) | No `unsafe`, samples equal to libtiff's, work metered. Uncompressed, PackBits, LZW, Deflate, fax (Group 3, Group 4, modified Huffman) and JPEG; strips and tiles; grey and palettes of 1 to 16 bits, RGB, CMYK, YCbCr; the full-resolution page. Refused by name: old-style JPEG, Lab, signed and floating-point samples. It replaced `tiff` |
 | BMP, ICO and CUR, TGA, QOI, PNM | `paranoid-bmp`, `-ico`, `-tga`, `-qoi`, `-pnm` (from 2026-12-23; §11) | No `unsafe`, work metered, a file cut short shown as far as it goes. An icon's picture past showing gives way to its next best. Refused by name: a JPEG or PNG inside a BMP, fax packing, 64 bits a pixel. They replaced our own decoders (M3), which gave the same pixels |
+| Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "camera preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
 | Resampling | `fast_image_resize` | 3-channel, sRGB space for the first frame (§4.3) |
@@ -1377,6 +1378,17 @@ Added 2026-12-12 (requirements for later milestones):
   time is the same. A sample of each script was looked at, and Thai set beside Pango's in four
   fonts: alike, the marks lost in Noto Looped Thai included, which is that font's own fault. CMYK
   JPEGs inside a drawing have their colours.
+
+- **New formats (owner, 2026-12-24):** "Proceed", to camera raw, then Photoshop (PSD, PSB), then
+  GIMP (XCF), each its own change. HDR, EXR and DDS wait until they are wanted. All at
+  paranoid-codecs `3d369d0`, whose image decoders are unchanged since `42dc6c7`.
+
+- **Camera raw (2026-12-24):** the JPEG the camera put in the file is shown, always the largest (the
+  small ones are often of another shape), at the turn the raw file states. `Extent::Preview` makes
+  the title say "camera preview". Many raw files are TIFF by their form, so raw is asked first, with
+  a millisecond of work to tell. One without a JPEG is shown through TIFF if that can, as before.
+  Six of seven real files (Canon CR2, CR3 and CRW, Fujifilm, Panasonic, Sony) show, equal to
+  libjpeg-turbo; the seventh, a DNG, has none and says so. TIFF refused all seven.
 
 Open: none.
 

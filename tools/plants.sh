@@ -739,3 +739,19 @@ plant_grey_alpha_opaque() {
 plant_bmp_os2_header_unknown() {
   sed -i 's/Some(12 | 16..=64 | 108 | 124)/Some(12 | 40..=64 | 108 | 124)/' crates/format-bmp/src/lib.rs
 }
+
+# A raw file's picture is not said to be the camera's preview.
+plant_raw_preview_unsaid() {
+  sed -i 's/limits).map(Raster::preview)$/limits)/' crates/format-raw/src/lib.rs
+}
+
+# A raw file turned as its preview says, which mostly says nothing, not as the file does.
+plant_raw_turn_ignored() {
+  sed -i 's/u16::from(found.orientation)/u16::from(found.orientation.min(1))/' crates/format-raw/src/lib.rs
+  cargo fmt --all
+}
+
+# TIFF is asked before raw: files that are both are refused by it.
+plant_raw_after_tiff() {
+  perl -0777 -i -pe 's/(    &cartouche_format_raw::Raw,\n)(    &cartouche_format_tiff::Tiff,\n)/$2$1/' crates/formats/src/lib.rs
+}

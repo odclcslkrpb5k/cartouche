@@ -10,4 +10,4 @@ StartupWMClass=Cartouche
 Terminal=false
 Categories=Graphics;Viewer;RasterGraphics;2DGraphics;
 Keywords=image;picture;photo;viewer;
-MimeType=image/apng;image/bmp;image/gif;image/jpeg;image/png;image/qoi;image/svg+xml;image/svg+xml-compressed;image/tiff;image/vnd.microsoft.icon;image/webp;image/x-bmp;image/x-icon;image/x-ms-bmp;image/x-portable-anymap;image/x-portable-arbitrarymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-qoi;image/x-targa;image/x-tga;image/x-win-bitmap;
+MimeType=image/apng;image/bmp;image/gif;image/jpeg;image/png;image/qoi;image/svg+xml;image/svg+xml-compressed;image/tiff;image/vnd.microsoft.icon;image/webp;image/x-adobe-dng;image/x-bmp;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-fuji-raf;image/x-icon;image/x-ms-bmp;image/x-nikon-nef;image/x-nikon-nrw;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;image/x-portable-anymap;image/x-portable-arbitrarymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-qoi;image/x-samsung-srw;image/x-sony-arw;image/x-sony-sr2;image/x-targa;image/x-tga;image/x-win-bitmap;

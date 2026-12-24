@@ -67,7 +67,7 @@ shows the name, the size, the zoom, `3/12` within the folder, and `paused 3/17` 
 paused animation. Nothing is ever drawn over the image.
 
 Formats: JPEG, PNG and APNG, GIF, WebP (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI,
-PNM, SVG and SVGZ. Files are recognised by their content, not their extension.
+PNM, SVG and SVGZ, and camera raw files (the picture the camera put in them). Files are recognised by their content, not their extension.
 
 ### Configuration
 

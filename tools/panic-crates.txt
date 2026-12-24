@@ -9,6 +9,7 @@ cartouche-format-jpeg
 cartouche-format-png
 cartouche-format-pnm
 cartouche-format-qoi
+cartouche-format-raw
 cartouche-format-svg
 cartouche-format-tga
 cartouche-format-tiff

@@ -135,6 +135,8 @@ pub enum Extent {
     /// A drawing without something it asks for: a linked file (none is ever opened), a character no
     /// font here has, more work than is allowed. The file itself may be sound.
     LeftOut,
+    /// The picture a camera put in its raw file, all of it: not what the sensor saw, developed.
+    Preview,
 }
 
 /// Decoded pixels in stored axes, possibly at a reduced size (a JPEG decoded at 1/2, 1/4, 1/8).
@@ -204,6 +206,15 @@ impl Raster {
     #[must_use]
     pub fn left_out(mut self) -> Self {
         self.extent = Extent::LeftOut;
+        self
+    }
+
+    /// This raster as the preview in a raw file ([`Extent::Preview`]); a damaged one stays so.
+    #[must_use]
+    pub fn preview(mut self) -> Self {
+        if self.extent == Extent::Whole {
+            self.extent = Extent::Preview;
+        }
         self
     }
 }
