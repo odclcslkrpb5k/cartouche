@@ -8,6 +8,7 @@ cartouche-format-ico
 cartouche-format-jpeg
 cartouche-format-png
 cartouche-format-pnm
+cartouche-format-psd
 cartouche-format-qoi
 cartouche-format-raw
 cartouche-format-svg

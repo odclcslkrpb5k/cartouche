@@ -755,3 +755,13 @@ plant_raw_turn_ignored() {
 plant_raw_after_tiff() {
   perl -0777 -i -pe 's/(    &cartouche_format_raw::Raw,\n)(    &cartouche_format_tiff::Tiff,\n)/$2$1/' crates/formats/src/lib.rs
 }
+
+# A Photoshop file's profile of inks is taken for one of the pixels we get.
+plant_psd_ink_profile_kept() {
+  sed -i 's/^    icc.filter(|_profile| kept)$/    icc.filter(|_profile| kept || depth == 8)/' crates/format-psd/src/lib.rs
+}
+
+# Photoshop's thumbnail is shown as if it were the picture.
+plant_psd_thumbnail_unsaid() {
+  sed -i 's/return Jpeg.decode(small, info, hint, limits).map(Raster::preview);/return Jpeg.decode(small, info, hint, limits);/' crates/format-psd/src/lib.rs
+}

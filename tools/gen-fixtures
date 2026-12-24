@@ -496,6 +496,49 @@ def raw_fixtures():
     w.finish()
 
 
+def psd_file(img: Image.Image, colours: int, depth: int = 8, planes=None, resources: bytes = b"",
+             big: bool = False, layers: bytes = b"") -> bytes:
+    """A Photoshop file by hand, its planes not packed; `planes` where Pillow's are not meant."""
+    w, h = img.size
+    planes = planes or [band.tobytes() for band in img.split()]
+    out = b"8BPS" + struct.pack(">H6xHIIHH", 2 if big else 1, len(planes), h, w, depth, colours)
+    out += struct.pack(">I", 0) + struct.pack(">I", len(resources)) + resources
+    return out + struct.pack(">Q" if big else ">I", len(layers)) + layers + b"\0\0" + b"".join(planes)
+
+
+def psd_resource(number: int, inside: bytes) -> bytes:
+    return b"8BIM" + struct.pack(">HHI", number, 0, len(inside)) + inside + b"\0" * (len(inside) % 2)
+
+
+def psd_fixtures():
+    w = Writer("psd")
+    rgb = pattern(64, 48)
+    rgba = pattern(64, 48, alpha=True)
+    # ImageMagick's: rows in runs.
+    w.add("rgb.psd", magick(rgb, "psd:-", "-compress", "RLE"), rgb)
+    # Ours, for ImageMagick does not mix white into colours that may be seen through, as Photoshop
+    # does (nor reads its own file as it was). One layer less than nothing: the last plane is alpha.
+    # Mixed in 8 bits, a colour comes back within one level of what shows.
+    r, g, b, a = (band.tobytes() for band in rgba.split())
+    mixed = [bytes((v * n + 255 * (255 - n) + 127) // 255 for v, n in zip(band, a)) for band in (r, g, b)]
+    one = struct.pack(">Ih", 2, -1)
+    w.add("rgba.psd", psd_file(rgba, 3, planes=mixed + [a], layers=one), rgba, max_diff=1, mean_milli=300)
+    # Grey, PSB, 16 bits, and inks (255 is none of an ink; no black here).
+    grey = rgb.convert("L")
+    w.add("grey.psd", psd_file(grey, 1), grey.convert("RGB"))
+    w.add("large.psb", psd_file(rgb, 3, big=True), rgb)
+    wide = [bytes(v for one in band.tobytes() for v in (one, one)) for band in rgb.split()]
+    w.add("rgb16.psd", psd_file(rgb, 3, 16, wide), rgb)
+    w.add("inks.psd", psd_file(rgb, 4, planes=[b.tobytes() for b in rgb.split()] + [b"\xff" * (64 * 48)]), rgb)
+    # Saved without the picture for others (1057, its fifth byte 0): the thumbnail (1036) is shown.
+    small = encode(rgb, "JPEG", quality=92, subsampling=2)
+    thumb = struct.pack(">6I2H", 1, 64, 48, 64 * 3, 64 * 3 * 48, len(small), 24, 1) + small
+    said = struct.pack(">IB", 1, 0) + struct.pack(">I", 0) * 2 + struct.pack(">I", 1)
+    w.add("thumbnail-only.psd", psd_file(Image.new("RGB", (640, 480), "white"), 3, planes=[b""] * 3,
+          resources=psd_resource(1057, said) + psd_resource(1036, thumb)), decoded(small, "RGB"))
+    w.finish()
+
+
 def rsvg(svg: bytes) -> Image.Image:
     """librsvg's rendering (rsvg-convert), an independent renderer, as RGBA."""
     png = subprocess.run(["rsvg-convert", "--format=png"], input=svg, capture_output=True, check=True).stdout
@@ -820,6 +863,7 @@ if __name__ == "__main__":
     webp_fixtures()
     tiff_fixtures()
     raw_fixtures()
+    psd_fixtures()
     svg_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)

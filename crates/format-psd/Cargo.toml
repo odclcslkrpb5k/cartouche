@@ -1,0 +1,16 @@
+[package]
+name = "cartouche-format-psd"
+description = "PSD and PSB, Photoshop's files, for Cartouche, through paranoid-psd (docs/plan.md §5)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+cartouche-format-jpeg.workspace = true
+paranoid-psd.workspace = true
+
+[lints]
+workspace = true

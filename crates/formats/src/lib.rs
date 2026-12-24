@@ -13,6 +13,7 @@ pub static ALL: &[&dyn Format] = &[
     &cartouche_format_jpeg::Jpeg,
     &cartouche_format_qoi::Qoi,
     &cartouche_format_gif::Gif,
+    &cartouche_format_psd::Psd,
     // Content checks.
     &cartouche_format_webp::Webp,
     // Before TIFF, which many raw files are by their form.
@@ -89,6 +90,7 @@ mod tests {
             ("jpeg", &["image/jpeg"]),
             ("qoi", &["image/qoi", "image/x-qoi"]),
             ("gif", &["image/gif"]),
+            ("psd", &["image/vnd.adobe.photoshop"]),
             ("webp", &["image/webp"]),
             (
                 "raw",

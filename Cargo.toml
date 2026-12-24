@@ -16,6 +16,7 @@ default-members = [
     "crates/format-ico",
     "crates/format-gif",
     "crates/format-webp",
+    "crates/format-psd",
     "crates/format-raw",
     "crates/format-tiff",
     "crates/format-svg",
@@ -45,6 +46,7 @@ cartouche-format-tga = { path = "crates/format-tga" }
 cartouche-format-ico = { path = "crates/format-ico" }
 cartouche-format-gif = { path = "crates/format-gif" }
 cartouche-format-webp = { path = "crates/format-webp" }
+cartouche-format-psd = { path = "crates/format-psd" }
 cartouche-format-raw = { path = "crates/format-raw" }
 cartouche-format-tiff = { path = "crates/format-tiff" }
 cartouche-format-svg = { path = "crates/format-svg" }
@@ -75,6 +77,8 @@ paranoid-qoi = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev =
 paranoid-tga = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e" }
 # Camera raw files: paranoid-raw (owner, 2026-12-24; §11), the same repository and commit.
 paranoid-raw = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e" }
+# Photoshop: paranoid-psd (owner, 2026-12-24; §11), the same repository and commit.
+paranoid-psd = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e" }
 # SVG: paranoid-svg and paranoid-font (owner, 2026-12-21; docs/plan.md §11), the same repository and
 # commit. The system's fonts are found by fontdb, memory-mapped (a scan of 659 took 350-780 ms
 # reading them whole, 43-170 ms mapped), and only for an SVG with text.

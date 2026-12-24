@@ -165,6 +165,18 @@ fn tiff_decode_peak_stays_within_its_ceiling() {
 }
 
 #[test]
+fn psd_decode_peak_stays_within_its_ceiling() {
+    // 4000x3000 RGB, one plane after the other, not packed: planes, then the raster made of them.
+    let mut psd = b"8BPS\0\x01\0\0\0\0\0\0\0\x03".to_vec();
+    psd.extend(3000_u32.to_be_bytes());
+    psd.extend(4000_u32.to_be_bytes());
+    psd.extend(b"\0\x08\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    psd.extend((0..36_000_000_u32).map(|i| i.to_le_bytes()[1]));
+    let per = peak_of("large.psd", &psd);
+    assert!(per <= 7, "{per} bytes a pixel");
+}
+
+#[test]
 fn svg_render_peak_stays_within_its_ceiling() {
     // 4000x3000 drawn at full size: the pixmap is the raster (demultiplied in place).
     let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='3000'>\

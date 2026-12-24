@@ -20,6 +20,7 @@ script or proc macro, TC-4), fails the gate until it's listed here after review.
 | `paranoid-webp` | git, `odclcslkrpb5k/paranoid-codecs` at `3d369d0` (the same commit) | WebP decoding, lossy, lossless and animated (`crates/format-webp`), and in SVG. Our owner's own decoder (plan §11, 2026-12-23): no `unsafe`, pixels equal to libwebp's, work metered, a file cut short shown as far as it goes. Replaced `image-webp` 0.2.5: faster on most files, at most 13 ms slower (docs/perf-baseline.md) |
 | `paranoid-tiff` | git, `odclcslkrpb5k/paranoid-codecs` at `3d369d0` (the same commit) | TIFF decoding (`crates/format-tiff`), fax and JPEG in TIFF included. Our owner's own decoder (plan §11, 2026-12-22): no `unsafe`, samples equal to libtiff 4.7.0's, work metered, a damaged strip costing only itself. Replaced `tiff` 0.11.3, which had `unsafe`: 0.6 to 0.9 times its time on compressed files, 9 ms slower on an uncompressed 16.8 MP photo |
 | `paranoid-bmp`, `paranoid-ico`, `paranoid-pnm`, `paranoid-qoi`, `paranoid-tga` | git, `odclcslkrpb5k/paranoid-codecs` at `3d369d0` (the same commit) | The five small formats (`crates/format-bmp` and so on); paranoid-ico reads its entries through paranoid-bmp and paranoid-png. Our owner's own decoders (plan §11, 2026-12-23): no `unsafe`, work metered, a file cut short shown as far as it goes. Replaced the decoders in this repository: the same pixels, in a tenth to a half of the time (docs/perf-baseline.md) |
+| `paranoid-psd` | git, `odclcslkrpb5k/paranoid-codecs` at `3d369d0` (the same commit) | decodes PSD and PSB (`crates/format-psd`). Our owner's own (plan §11, 2026-12-24): no `unsafe`, work metered |
 | `paranoid-raw` | git, `odclcslkrpb5k/paranoid-codecs` at `3d369d0` (the same commit) | finds the JPEG in a camera raw file (`crates/format-raw`), which paranoid-jpeg decodes. Our owner's own (plan §11, 2026-12-24): no `unsafe`, work metered |
 | `paranoid-svg`, `paranoid-font` | git, `odclcslkrpb5k/paranoid-codecs` at `3d369d0` (the same commit) | SVG drawing (`crates/format-svg`), text and embedded images included; `paranoid-font` only to ask whether a font has a character. Our owner's own renderer (plan §11, 2026-12-23): no `unsafe`, work metered, memory bounded, nothing opened. Replaced `resvg` 0.51.0 and 43 crates with it: about a quarter less time on large drawings, and nearer librsvg where the two differ (docs/perf-baseline.md) |
 | `fontdb` | `=0.24.0`, `fs`, `memmap`, `fontconfig` | finds the system's fonts for SVG text (it came with resvg before) |
@@ -98,6 +99,8 @@ Reviewed 2026-12-12 (M1b):
 - `paranoid-pnm`: the same.
 - `paranoid-qoi`: the same.
 - `paranoid-tga`: the same.
+- `paranoid-psd`: no `unsafe` at `3d369d0`; the one match is its crate comment saying so
+  (reviewed 2026-12-24).
 - `paranoid-raw`: no `unsafe` at `3d369d0`; the one match is its crate comment saying so
   (reviewed 2026-12-24).
 - `crc32fast`: `#![deny(unsafe_code)]`, with exceptions for its SIMD (PCLMULQDQ) CRC. PNG's

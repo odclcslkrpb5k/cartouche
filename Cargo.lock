@@ -107,6 +107,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cartouche-format-psd"
+version = "0.1.0"
+dependencies = [
+ "cartouche-format",
+ "cartouche-format-jpeg",
+ "paranoid-psd",
+]
+
+[[package]]
 name = "cartouche-format-qoi"
 version = "0.1.0"
 dependencies = [
@@ -171,6 +180,7 @@ dependencies = [
  "cartouche-format-jpeg",
  "cartouche-format-png",
  "cartouche-format-pnm",
+ "cartouche-format-psd",
  "cartouche-format-qoi",
  "cartouche-format-raw",
  "cartouche-format-svg",
@@ -491,6 +501,14 @@ dependencies = [
 
 [[package]]
 name = "paranoid-pnm"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e#3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-psd"
 version = "0.1.0"
 source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e#3d369d03ffe12e9eb99a6b70ce4b4eb7de103b3e"
 dependencies = [

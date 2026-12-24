@@ -1,0 +1,8 @@
+# name orientation reference-width reference-height max-diff mean-diff-x1000
+rgb.psd 1 64 48 0 0
+rgba.psd 1 64 48 1 300
+grey.psd 1 64 48 0 0
+large.psb 1 64 48 0 0
+rgb16.psd 1 64 48 0 0
+inks.psd 1 64 48 0 0
+thumbnail-only.psd 1 64 48 0 0
