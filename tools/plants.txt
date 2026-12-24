@@ -41,7 +41,7 @@ git_crate_twice|structure|a git crate at more than one commit: paranoid-pixels
 no_panic_block_weakened|structure|crates/pipeline/src/lib.rs: lacks the no-panic block
 crate_without_workspace_lints|workspace lints|crates/format-qoi/Cargo.toml: has no
 crate_not_in_default_members|structure|crates/metadata is not in default-members
-member_profile|structure|crates/app/Cargo.toml: \[profile\] belongs in the root manifest
+member_profile|workspace lints|crates/app/Cargo.toml: sets a profile
 inexact_pin|structure|not an exact pin: proptest
 member_own_version|structure|crates/format/Cargo.toml: dependency not inherited
 x11rb_outside_display|structure|x11rb used outside crates/display
@@ -76,7 +76,7 @@ ico_ignores_hint|tests|entries_are_chosen_by_their_own_size_not_the_directorys
 gif_canvas_not_grown|tests|a_frame_past_the_logical_screen_grows_the_canvas
 webp_riff_only|tests|magic_needs_the_webp_tag_not_just_riff
 tiff_partial_unmarked|tests|a_damaged_tiff_strip_costs_only_itself
-jpeg_partial_unmarked|tests|cut short
+jpeg_partial_unmarked|tests|a_file_cut_short_is_shown_as_far_as_it_goes
 svg_any_root|tests|the_root_element_decides_after_declarations_comments_and_doctype
 svgz_uncapped|tests|an_svgz_that_inflates_past_its_cap_is_refused
 svg_left_out_refused|tests|a_sound_drawing_that_links_to_a_file_is_shown_without_it
