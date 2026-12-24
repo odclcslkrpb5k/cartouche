@@ -17,6 +17,7 @@ pub static ALL: &[&dyn Format] = &[
     &cartouche_format_xcf::Xcf,
     // Content checks.
     &cartouche_format_webp::Webp,
+    &cartouche_format_avif::Avif,
     // Before TIFF, which many raw files are by their form.
     &cartouche_format_raw::Raw,
     &cartouche_format_tiff::Tiff,
@@ -94,6 +95,7 @@ mod tests {
             ("psd", &["image/vnd.adobe.photoshop"]),
             ("xcf", &["image/x-xcf"]),
             ("webp", &["image/webp"]),
+            ("avif", &["image/avif"]),
             (
                 "raw",
                 &[

@@ -775,3 +775,13 @@ plant_xcf_effect_unsaid() {
 plant_xcf_damage_as_left_out() {
   sed -i 's/raster.cut_short()/Ok(raster.left_out())/' crates/format-xcf/src/lib.rs
 }
+
+# A layered AVIF, of which only the first layer is shown, is said to be whole.
+plant_avif_layer_unsaid() {
+  sed -i 's/image.missing.is_nothing()/!image.missing.damaged/' crates/format-avif/src/lib.rs
+}
+
+# The version of a file's first brand is taken for a brand, and what is no AVIF for one.
+plant_avif_version_as_brand() {
+  sed -i 's/\[own, _version, others @ ..\]/[own, others @ .., _version]/' crates/format-avif/src/lib.rs
+}

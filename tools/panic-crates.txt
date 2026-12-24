@@ -2,6 +2,7 @@
 cartouche-pipeline
 cartouche-format
 cartouche-metadata
+cartouche-format-avif
 cartouche-format-bmp
 cartouche-format-gif
 cartouche-format-ico

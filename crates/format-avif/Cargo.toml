@@ -1,0 +1,15 @@
+[package]
+name = "cartouche-format-avif"
+description = "AVIF for Cartouche, through paranoid-avif (docs/plan.md §5)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+paranoid-avif.workspace = true
+
+[lints]
+workspace = true

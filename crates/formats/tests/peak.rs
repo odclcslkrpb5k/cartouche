@@ -177,6 +177,13 @@ fn psd_decode_peak_stays_within_its_ceiling() {
 }
 
 #[test]
+fn avif_decode_peak_stays_within_its_ceiling() {
+    // Measured 6 (2026-12-24): the frame as AV1 has it, 4:2:0 in 16 bits a sample, and the raster.
+    let per = peak_per_pixel("large.avif");
+    assert!(per <= 7, "{per} bytes a pixel");
+}
+
+#[test]
 fn xcf_decode_peak_stays_within_its_ceiling() {
     // 4000x3000, of no layers: the picture is made in the raster itself, a band at a time.
     let mut xcf = b"gimp xcf file\0".to_vec();

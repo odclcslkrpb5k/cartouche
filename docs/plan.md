@@ -96,6 +96,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | BMP, ICO and CUR, TGA, QOI, PNM | `paranoid-bmp`, `-ico`, `-tga`, `-qoi`, `-pnm` (from 2026-12-23; §11) | No `unsafe`, work metered, a file cut short shown as far as it goes. An icon's picture past showing gives way to its next best. Refused by name: a JPEG or PNG inside a BMP, fax packing, 64 bits a pixel. They replaced our own decoders (M3), which gave the same pixels |
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
+| AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. An animation shows its still picture; a layered one its first layer, and the title says "shown in part" |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
@@ -518,8 +519,8 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 ## 5. Formats (v1)
 
 JPEG, PNG and APNG, GIF, WebP (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI, PNM, and
-SVG and SVGZ. Not in v1: AVIF, HEIC and JPEG XL. AVIF and HEIC need C libraries, so they would
-go in a helper process. JPEG XL has `jxl-oxide`.
+SVG and SVGZ. Not in v1: AVIF, HEIC and JPEG XL. AVIF came on 2026-12-24, by a decoder of our own (§11). HEIC needs a C
+library, so it would go in a helper process. JPEG XL has `jxl-oxide`.
 
 ### The interface (draft 3)
 
@@ -1404,6 +1405,12 @@ Added 2026-12-12 (requirements for later milestones):
   stored in a file is always used: with it, ordinary files are within 1 level of GIMP's sRGB
   picture. Those of linear light with a profile other than sRGB's are 2 levels off on average, for
   the decoder takes sRGB's curve for all; without the profile they were 11 off.
+
+- **AVIF (owner, 2026-12-24: "Proceed"), at `e7ba917`:** libavif 1.3.0's exact output, rounded, on
+  five fixtures it made (values just between two may go either way); four lossless ones equal what they were made of, one of
+  them turned by the file. 236 public samples open: 219 and 2 with a profile whole, 14 with
+  something left out (layers), 1 damaged, on purpose. Not optimised yet: 12 MP alone took 1.5 s
+  (4:2:0) and 2.3 s (4:4:4), 48 MP 7.3 s. The other decoders are unchanged since `a382968`.
 
 Open: none.
 

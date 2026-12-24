@@ -14,6 +14,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 import zlib
 
 from PIL import Image
@@ -539,6 +540,61 @@ def psd_fixtures():
     w.finish()
 
 
+def avif(img: Image.Image, *args: str) -> tuple[bytes, Image.Image]:
+    """`img` as AVIF by libavif's avifenc, and what its avifdec makes of that. In 16 bits, and
+    rounded to 8 here: for 8 it takes libyuv's way to make colours, faster and less exact (2 levels
+    off), and ImageMagick cuts off instead of rounding (1 off, 2026-12-24). It does not turn pictures, and gives a layered one's first layer as frame 0."""
+    with tempfile.TemporaryDirectory() as d:
+        src, out, back = (os.path.join(d, n) for n in ("in.png", "x.avif", "back.png"))
+        img.save(src)
+        subprocess.run(["avifenc", "--jobs", "1", *args, src, out], capture_output=True, check=True)
+        layered = ["--progressive", "--index", "0"] if "--progressive" in args else []
+        subprocess.run(["avifdec", "--jobs", "1", "--upsampling", "best", "--depth", "16", *layered, out, back],
+                       capture_output=True, check=True)
+        with open(out, "rb") as f:
+            data = f.read()
+        mode = "RGBA" if img.mode == "RGBA" else "RGB"
+        wide = subprocess.run(["magick", back, "-depth", "16", "-endian", "MSB", f"{mode.lower()}:-"],
+                              capture_output=True, check=True).stdout
+        values = struct.unpack(f">{len(wide) // 2}H", wide)
+        return data, Image.frombytes(mode, img.size, bytes((v + 128) // 257 for v in values))
+
+
+def avif_fixtures():
+    w = Writer("avif")
+    rgb = pattern(64, 48)
+    data, back = avif(rgb, "--lossless")
+    assert back.tobytes() == rgb.tobytes()
+    w.add("lossless.avif", data, rgb)
+    # With a profile: the colours are as stored, for it to be applied to.
+    with tempfile.NamedTemporaryFile(suffix=".icc") as f:
+        f.write(icc_adobe_like())
+        f.flush()
+        data, _ = avif(rgb, "--lossless", "--icc", f.name)
+    assert icc_adobe_like() in data
+    w.add("profile.avif", data, rgb)
+    grey = rgb.convert("L")
+    data, back = avif(grey, "-q", "100", "-y", "400")
+    assert back.tobytes() == grey.convert("RGB").tobytes()
+    w.add("grey.avif", data, back)
+    # Turned by the file's own boxes, which the decoder does: once against the clock, and mirrored
+    # after that from left to right (axis 1).
+    data, _ = avif(rgb, "--lossless", "--irot", "1", "--imir", "1")
+    turned = rgb.transpose(Image.Transpose.ROTATE_90).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    w.add("turned.avif", data, turned)
+    for name, img, args in (
+        ("photo-420", rgb, ("-q", "80", "-y", "420")),
+        ("deep-444", rgb, ("-q", "80", "-y", "444", "-d", "10")),
+        ("alpha", pattern(64, 48, alpha=True), ("-q", "80", "-y", "444")),
+        ("grid", pattern(192, 128), ("-q", "60", "-y", "420", "--grid", "2x1")),
+        ("layered", rgb, ("-q", "80", "-y", "420", "--progressive")),
+    ):
+        data, back = avif(img, *args)
+        # (A value just between two may go either way.)
+        w.add(f"{name}.avif", data, back, max_diff=1, mean_milli=10)
+    w.finish()
+
+
 def rsvg(svg: bytes) -> Image.Image:
     """librsvg's rendering (rsvg-convert), an independent renderer, as RGBA."""
     png = subprocess.run(["rsvg-convert", "--format=png"], input=svg, capture_output=True, check=True).stdout
@@ -603,6 +659,8 @@ def large_fixtures():
         f.write(encode(img.convert("P", palette=Image.Palette.ADAPTIVE, colors=256), "GIF"))
     with open(os.path.join(out, "large.webp"), "wb") as f:
         f.write(encode(img, "WEBP", quality=80))
+    with open(os.path.join(out, "large.avif"), "wb") as f:
+        f.write(avif(img, "-s", "8", "-q", "60", "-y", "420")[0])
     with open(os.path.join(out, "large.tif"), "wb") as f:
         f.write(encode(img, "TIFF", compression="tiff_lzw"))
     # 24 MP, for the same ceiling at twice the size.
@@ -864,6 +922,7 @@ if __name__ == "__main__":
     tiff_fixtures()
     raw_fixtures()
     psd_fixtures()
+    avif_fixtures()
     svg_fixtures()
     large_fixtures()
     print("fixtures written under", os.path.normpath(ROOT), file=sys.stderr)
