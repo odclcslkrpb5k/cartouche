@@ -3,7 +3,7 @@
 cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 13
 cartouche-format 21
-cartouche-format-avif 11
+cartouche-format-avif 12
 cartouche-format-bmp 2
 cartouche-format-gif 6
 cartouche-format-ico 2

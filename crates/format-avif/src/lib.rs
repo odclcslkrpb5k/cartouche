@@ -5,7 +5,7 @@
 //! left for an orientation. Colours come as sRGB, those brighter than white toned down, unless the
 //! file has an ICC profile: then as stored, for the profile. Of a layered picture the sharpest layer
 //! is shown, or the one the file asks for; where that cannot be read a smaller one is, marked as not
-//! whole. The frames of an animation come composed in full.
+//! whole. The frames of an animation come composed in full; one stored smaller is drawn as large as the rest.
 //!
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
@@ -100,6 +100,24 @@ fn same_shape(one: Size, other: Size) -> bool {
     across.abs_diff(down) < pixel
 }
 
+/// How large the picture is that `decode` gives.
+fn picture(info: &paranoid_avif::Info) -> Result<Size, FormatError> {
+    Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized AVIF"))
+}
+
+/// How large the file is shown: as its picture, or as its film where that begins with a frame stored
+/// smaller than it is to be seen.
+fn shown(info: &paranoid_avif::Info) -> Result<Size, FormatError> {
+    let picture = picture(info)?;
+    let film = info.film_size.and_then(|(width, height)| Size::new(width, height));
+    let larger = film.filter(|film| {
+        film.width() >= picture.width()
+            && film.height() >= picture.height()
+            && same_shape(picture, *film)
+    });
+    Ok(larger.unwrap_or(picture))
+}
+
 impl Format for Avif {
     fn name(&self) -> &'static str {
         "avif"
@@ -116,13 +134,12 @@ impl Format for Avif {
     fn peak_bytes_a_pixel(&self, animated: bool) -> u8 {
         // Its samples are held in 16 bits, while tiles are read twice; most with transparency and
         // colours for each pixel. A film's frames are made in places of their own, and kept.
-        if animated { 24 } else { 18 }
+        if animated { 28 } else { 18 }
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
         let info = paranoid_avif::probe(data, their_limits(limits)).map_err(error)?;
-        let stored =
-            Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized AVIF"))?;
+        let stored = shown(&info)?;
         limits.check(stored)?;
         let icc = paranoid_avif::profile(data, their_limits(limits)).map_err(error)?;
         Ok(ImageInfo {
@@ -149,12 +166,18 @@ impl Format for Avif {
         )
         .map_err(error)?;
         let raster = raster(image)?;
+        if raster.size == info.stored {
+            return Ok(raster);
+        }
         // Not whole, it may be a smaller layer than the one that was probed.
         let smaller = raster.extent != Extent::Whole
             && raster.size.width() <= info.stored.width()
             && raster.size.height() <= info.stored.height()
             && same_shape(raster.size, info.stored);
-        if raster.size != info.stored && !smaller {
+        // And a film may be shown larger than its first picture is stored.
+        let probed = paranoid_avif::probe(data, their_limits(limits)).map_err(error)?;
+        let of_a_film = raster.size == picture(&probed)? && shown(&probed)? == info.stored;
+        if !smaller && !of_a_film {
             return Err(FormatError::Corrupt("the AVIF changed between probe and decode"));
         }
         Ok(raster)
@@ -210,7 +233,8 @@ impl AvifAnimation {
     ) -> Result<Self, FormatError> {
         let frames = paranoid_avif::Frames::new(Arc::clone(&data), Way::default(), limits)
             .map_err(error)?
-            .each_within(each);
+            .each_within(each)
+            .on_threads(threads());
         Ok(Self { data, limits, each, canvas, passes, frames, first: true, stopped: None })
     }
 
@@ -351,6 +375,11 @@ mod tests {
         for (w, h) in [(16, 12), (31, 24), (32, 23), (128, 48), (64, 96)] {
             assert_eq!(decode(part, w, h), refused, "in part, {w}x{h}");
         }
+        // The first picture of a film, which is shown larger: as large as the film, and no other.
+        assert_eq!(decode(GROWING, 64, 48), Ok(size(32, 24)));
+        for (w, h) in [(128, 96), (64, 47), (16, 12)] {
+            assert_eq!(decode(GROWING, w, h), refused, "a film, {w}x{h}");
+        }
     }
 
     #[test]
@@ -371,6 +400,32 @@ mod tests {
         let (frames, end) = play(&FILM[..FILM.len() - 4], canvas, Limits::default());
         assert!(end.is_some());
         assert_eq!(frames, whole[..5]);
+    }
+
+    #[test]
+    fn a_film_is_as_large_as_it_says_though_its_first_frame_is_stored_smaller() {
+        let limits = Limits::default();
+        let theirs = paranoid_avif::probe(GROWING, super::their_limits(limits)).unwrap();
+        assert_eq!((theirs.width, theirs.height, theirs.film_size), (32, 24, Some((64, 48))));
+        let info = Avif.probe(GROWING, limits).unwrap();
+        assert_eq!(info.stored, size(64, 48));
+        // Shown as a still, its picture is whole, and as large as it is stored.
+        let still = shown(GROWING);
+        assert_eq!((still.size, still.extent), (size(32, 24), Extent::Whole));
+        // What a film says is only taken for its size if the first frame fits in it, undistorted.
+        let says = |film_size| super::shown(&paranoid_avif::Info { film_size, ..theirs });
+        for (film, wanted) in [
+            (None, (32, 24)),
+            (Some((32, 24)), (32, 24)),
+            (Some((33, 25)), (33, 25)),
+            (Some((65, 48)), (65, 48)),
+            (Some((31, 24)), (32, 24)),
+            (Some((32, 23)), (32, 24)),
+            (Some((64, 24)), (32, 24)),
+            (Some((0, 48)), (32, 24)),
+        ] {
+            assert_eq!(says(film), Ok(size(wanted.0, wanted.1)), "{film:?}");
+        }
     }
 
     #[test]

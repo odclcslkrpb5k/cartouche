@@ -811,6 +811,11 @@ plant_avif_goes_on_after_damage() {
   sed -i 's/self.stopped = own.as_ref().err().cloned();/self.stopped = None;/' crates/format-avif/src/lib.rs
 }
 
+# An animated AVIF whose first frame is stored smaller than the rest is shown as small as that.
+plant_avif_film_as_small_as_its_first_frame() {
+  sed -i 's/let stored = shown(&info)?;/let stored = picture(\&info)?;/' crates/format-avif/src/lib.rs
+}
+
 # A frame of an animated AVIF is drawn in place of the others though its shape is another.
 plant_avif_frame_of_any_shape() {
   sed -i 's/if !same_shape(raster.size, self.canvas)/if !same_shape(raster.size, raster.size)/' crates/format-avif/src/lib.rs

@@ -328,7 +328,7 @@ mod tests {
             ("png/grey16.png", 9),
             ("jxl/lossless.jxl", 30),
             ("avif/photo-420.avif", 18),
-            ("anim/moving-avif.avif", 24),
+            ("anim/moving-avif.avif", 28),
         ] {
             fits_exactly(name, pixel_bytes);
         }

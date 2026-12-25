@@ -96,7 +96,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | BMP, ICO and CUR, TGA, QOI, PNM | `paranoid-bmp`, `-ico`, `-tga`, `-qoi`, `-pnm` (from 2026-12-23; §11) | No `unsafe`, work metered, a file cut short shown as far as it goes. An icon's picture past showing gives way to its next best. Refused by name: a JPEG or PNG inside a BMP, fax packing, 64 bits a pixel. They replaced our own decoders (M3), which gave the same pixels |
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
-| AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. Still and animated, on up to four threads (an animation on one). A layered picture shows its sharpest layer, or the one the file asks for |
+| AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. Still and animated, on up to four threads. A layered picture shows its sharpest layer, or the one the file asks for |
 | JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture is decoded at a half, a quarter or an eighth where that is enough |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
@@ -1471,6 +1471,22 @@ Added 2026-12-12 (requirements for later milestones):
     to 1.3 and 28. Three with sRGB's own colours are the same as GIMP's.
   - **HEIC:** paranoid-heic and paranoid-hevc are in that repository and not used here: HEVC is under
     patents, and that is the owner's decision.
+- **Animated AVIF on four threads, at its true size (owner, 2026-12-25: "always adopt the latest
+  paranoid-codec unless there's a compelling reason not to"), at `bb06d65`:** 350 AVIF files and the 7
+  XCF fixtures are the same as at `fbee7b5`, on one thread and on four, and so are 15 films on one, two
+  and four, with the work they take.
+  - **Size:** a film is shown as large as its track says, if its first frame has that shape and is no
+    larger; before, one that begins with a frame stored smaller opened as small as that.
+  - **Speed:** on talos, busy with other work, a frame of a panned photo took 117 to 125 ms at 1080p
+    and takes 74 to 84; at 720p 53 to 54 and 41 to 46. At 480x270 threads cost more than they give there: 9
+    and 15 to 17 ms. Not measured on an idle machine.
+  - **Memory:** the first frame of a transparent 4:4:4 film takes up to 26 bytes a pixel on four
+    threads, 22 on one. The budget is now 28 (Engineer).
+  - **GIMP's linear light:** the differences of up to 15 levels are in the darkest channel of very
+    saturated colours, those at the edge of sRGB: there one step of an 8-bit Adobe RGB sample is ten
+    levels or more of sRGB. It is rounding, in colours that look the same.
+  - **Not checked:** that films are read on threads. The decoder does not say, and no picture tells;
+    asked of paranoid-codecs.
 
 Open: whether HEIC is wanted (owner).
 

@@ -5,7 +5,7 @@
 //! canvas's size (AVIF's may be stored in others), and a restart plays again.
 #![no_main]
 
-use cartouche_format::{Extent, Limits, Size};
+use cartouche_format::{Limits, Size};
 use libfuzzer_sys::fuzz_target;
 
 /// Tight enough that the fuzzer explores logic, not allocation (the default allows 200 MP).
@@ -27,8 +27,9 @@ fuzz_target!(|data: &[u8]| {
                 raster.size.width() <= info.stored.width()
                     && raster.size.height() <= info.stored.height()
             );
-            // (Of a picture in layers that is not whole, a smaller one may be all there is.)
-            if raster.extent == Extent::Whole || format.name() != "avif" {
+            // (Of an AVIF in layers that is not whole, a smaller one may be all there is; and the first
+            // frame of a film may be stored smaller than the film is shown.)
+            if format.name() != "avif" {
                 assert!(raster.size.width() >= hint.width().min(info.stored.width()));
                 assert!(raster.size.height() >= hint.height().min(info.stored.height()));
             }
