@@ -1466,11 +1466,13 @@ Added 2026-12-12 (requirements for later milestones):
     17, and the first frame of such a film 22. It is now 18, and 24 for a film (Engineer), so
     of two 24 MP AVIF neighbours only one is drawn ahead.
   - **GIMP:** on up to four threads. For linear light the decoder now gives the profile with sRGB's
-    curve in it, which its samples have. That has not been compared with GIMP again.
+    curve in it, which its samples have. Against GIMP 3.2.2 (2026-12-25), three such files with
+    Adobe RGB's colours and a curve of 2.2 are 0.3 levels off on average, and 15 at most; before, 1.2
+    to 1.3 and 28. Three with sRGB's own colours are the same as GIMP's.
   - **HEIC:** paranoid-heic and paranoid-hevc are in that repository and not used here: HEVC is under
     patents, and that is the owner's decision.
 
-Open: whether HEIC is wanted (owner); GIMP's linear light against GIMP itself.
+Open: whether HEIC is wanted (owner).
 
 ## 12. Known risks
 
