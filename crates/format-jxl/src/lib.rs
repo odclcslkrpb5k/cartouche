@@ -3,9 +3,9 @@
 //!
 //! The decoder has already turned the picture as the file says, so nothing is left for an
 //! orientation. Colours come as sRGB, those brighter than white toned down, unless the file has an
-//! ICC profile for them: then as stored, for the profile. A lossy picture wanted at an eighth of
-//! its size or less is decoded at an eighth, in a fraction of the time. The frames of an animation
-//! come composed in full.
+//! ICC profile for them: then as stored, for the profile. Inks (CMYK) come as sRGB without their
+//! profile, and are marked approximate. A lossy picture is decoded at a half, a quarter or an eighth
+//! where that covers what is wanted, in less time. The frames of an animation come composed in full.
 //!
 //! Reads outside data, so it carries the no-panic lint block (docs/plan.md §7).
 #![deny(
@@ -55,12 +55,13 @@ fn looks_like_jxl(head: &[u8]) -> bool {
     head.starts_with(b"\xff\x0a") || head.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n")
 }
 
-/// Their picture as ours, marked if it is not whole.
-fn raster(image: paranoid_jxl::Image) -> Result<Raster, FormatError> {
+/// Their picture as ours, marked if it is not whole, or was stored as inks.
+fn raster(image: paranoid_jxl::Image, inks: bool) -> Result<Raster, FormatError> {
     let size = image.raster.size();
     let count = image.raster.channels().count();
     let raster =
         Raster::from_samples(size.width(), size.height(), count, image.raster.into_samples())?;
+    let raster = if inks { raster.with_approximate_colours() } else { raster };
     if image.missing.damaged {
         raster.cut_short()
     } else if image.missing.is_nothing() {
@@ -116,7 +117,8 @@ impl Format for Jxl {
         {
             return Err(FormatError::Corrupt("the JPEG XL changed between probe and decode"));
         }
-        raster(image)
+        let inks = paranoid_jxl::probe(data, their_limits(limits)).map_err(error)?.inks;
+        raster(image, inks)
     }
 
     fn animation(
@@ -150,6 +152,7 @@ struct JxlAnimation {
     limits: paranoid_jxl::Limits,
     each: u64,
     canvas: Size,
+    inks: bool,
     passes: Passes,
     /// The frames of this pass.
     frames: paranoid_jxl::Frames<Arc<[u8]>>,
@@ -167,10 +170,11 @@ impl JxlAnimation {
         limits: paranoid_jxl::Limits,
         each: u64,
     ) -> Result<Self, FormatError> {
+        let inks = paranoid_jxl::probe(&data, limits).map_err(error)?.inks;
         let frames = paranoid_jxl::Frames::new(Arc::clone(&data), Way::default(), limits)
             .map_err(error)?
             .each_within(each);
-        Ok(Self { data, limits, each, canvas, passes, frames, first: true, stopped: None })
+        Ok(Self { data, limits, each, canvas, inks, passes, frames, first: true, stopped: None })
     }
 
     fn read(&mut self) -> Result<Option<Frame>, FormatError> {
@@ -183,7 +187,7 @@ impl JxlAnimation {
         if !first && frame.image.missing.damaged {
             return Err(FormatError::Truncated);
         }
-        let raster = raster(frame.image)?;
+        let raster = raster(frame.image, self.inks)?;
         if raster.size != self.canvas {
             return Err(FormatError::Corrupt("a JPEG XL frame of another size"));
         }
@@ -263,14 +267,16 @@ mod tests {
     }
 
     #[test]
-    fn an_eighth_is_decoded_only_where_it_covers_the_hint() {
+    fn the_smallest_size_that_covers_the_hint_is_decoded() {
         let size = |hint| {
             let size = shown(LARGER, Some(hint)).size;
             (size.width(), size.height())
         };
         assert_eq!(size((24, 16)), (24, 16));
-        assert_eq!(size((25, 16)), (192, 128), "one column more");
-        assert_eq!(size((24, 17)), (192, 128), "one row more");
+        assert_eq!(size((25, 16)), (48, 32), "one column more");
+        assert_eq!(size((24, 17)), (48, 32), "one row more");
+        assert_eq!(size((49, 32)), (96, 64), "a half");
+        assert_eq!(size((96, 65)), (192, 128), "more than a half");
         assert_eq!(size((9000, 9000)), (192, 128), "more than there is");
     }
 
@@ -342,5 +348,13 @@ mod tests {
         assert_eq!(within(one * 3 / 2).0.len(), 4);
         // But no frame may take more, though there is as much left for the film.
         assert_eq!(within(one - 1), (Vec::new(), Some(TOO_MUCH_WORK)));
+    }
+
+    #[test]
+    fn inks_are_marked_approximate() {
+        const INKS: &[u8] = include_bytes!("../../formats/tests/fixtures/jxl/inks.jxl");
+        assert!(shown(INKS, None).approximate);
+        assert!(!shown(LOSSY, None).approximate);
+        assert!(play(FILM, Limits::default()).0.iter().all(|frame| !frame.approximate));
     }
 }

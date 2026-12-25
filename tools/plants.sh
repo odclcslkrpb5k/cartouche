@@ -423,7 +423,7 @@ plant_png_partial_unmarked() {
 
 # The title does not say that an image is shown in part.
 plant_damage_not_said() {
-  sed -i 's/^        Extent::Damaged => Some(DAMAGED),$/        Extent::Damaged => None,/' crates/app/src/decode.rs
+  sed -i 's/^        Extent::Damaged => Some(DAMAGED),$/        Extent::Damaged => Some(DAMAGED).filter(|part| part.is_empty()),/' crates/app/src/decode.rs
 }
 
 # PNG: our limit on work never reaches paranoid-png.
@@ -812,7 +812,7 @@ plant_jxl_goes_on_after_damage() {
 }
 
 # A JPEG XL is always decoded whole, however small it is wanted.
-plant_jxl_never_an_eighth() {
+plant_jxl_never_smaller() {
   sed -i 's/(least != (width, height)).then_some(least)/(least == (0, 0)).then_some(least)/' crates/format-jxl/src/lib.rs
 }
 

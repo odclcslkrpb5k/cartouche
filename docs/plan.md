@@ -97,7 +97,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
 | AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. An animation shows its still picture; a layered one its first layer, and the title says "shown in part" |
-| JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture shown at an eighth of its size or less is decoded at an eighth |
+| JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture is decoded at a half, a quarter or an eighth where that is enough |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
 | Colour | `moxcms` | at the target size only (§4.3) |
@@ -1441,8 +1441,15 @@ Added 2026-12-12 (requirements for later milestones):
   each ink made light by itself and then darkened by black, as CMYK TIFFs were, and the title says
   "approximate colors". So it now does for TIFF, and for Photoshop's CMYK, multichannel and duotone.
   A JPEG's inks are taken as inverted with or without Adobe's marker, as Pillow and ImageMagick do. A
-  profile of inks is dropped, not applied to RGB. JPEG XL with inks is not marked: the decoder does
-  not say. Right colours need the profile's own tables.
+  profile of inks is dropped, not applied to RGB. So is a
+  JPEG XL with a black channel (from `04478fe`). Right colours need the profile's own tables.
+- **JPEG XL at a half and a quarter (owner, 2026-12-24: before AVIF's layers and films), at
+  `04478fe`:** only paranoid-jxl has changed since `2c5fdc9`; 67 files are the same whole. A
+  lossy photo of 12 MP, the decoder alone on talos: 1120 to 502 ms at a half and 434 ms at a quarter; a
+  JPEG stored anew 509 to 320 and 302 ms. Its colours, where it has a quarter as many of them, are then
+  softer than they need be (brightness within 0.7 of a level on average); the codec's next version
+  mends that. Memory for such photos is a third; 30 bytes a pixel stay for all, since lossless ones
+  and those with transparency take as much as before.
 - **Timing on another machine's desktop (owner, 2026-12-24):** the repo is on a server without a
   screen, so `tools/desktop-bench` packs the gate's build, the probe and the images, and runs them
   over ssh from a temporary folder. Nothing is built or installed there.

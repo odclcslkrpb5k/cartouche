@@ -17,7 +17,7 @@ import sys
 import tempfile
 import zlib
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "crates", "formats", "tests", "fixtures")
 
@@ -674,12 +674,27 @@ def jxl_fixtures():
     ):
         data, back = jxl(img, *args)
         w.add(f"{name}.jxl", data, back, max_diff=1, mean_milli=10)
-    # An eighth of the size: the means of eight by eight pixels, here of djxl's whole picture. The
+    # Four inks: in a JPEG XL 255 is none of an ink, and black is a channel of its own.
+    black = Image.linear_gradient("L").resize(rgb.size)
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = os.path.join(tmp, "in.pam"), os.path.join(tmp, "out.jxl")
+        with open(src, "wb") as f:
+            f.write(b"P7\nWIDTH 64\nHEIGHT 48\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB\nTUPLTYPE Black\nENDHDR\n")
+            f.write(Image.merge("CMYK", [*rgb.split(), black]).tobytes())
+        subprocess.run(["cjxl", "--quiet", src, out, "-d", "0"], capture_output=True, check=True)
+        assert b"Black" in subprocess.run(["jxlinfo", out], capture_output=True, check=True).stdout
+        with open(out, "rb") as f:
+            data = f.read()
+    lit = Image.merge("RGB", [ImageChops.multiply(ch, black) for ch in rgb.split()])
+    w.add("inks.jxl", data, lit, max_diff=1, mean_milli=600)
+    # Smaller sizes: the means of so many pixels by as many, here of djxl's whole picture. The
     # decoder takes them before the filters that soften edges, so of a picture without any.
     smooth = Image.new("RGB", (512, 384))
     smooth.putdata([(x * 255 // 511, y * 255 // 383, (x + y) * 255 // 894) for y in range(384) for x in range(512)])
     data, back = jxl(smooth, "-d", "1")
     w.add("eighth@64x48.jxl", data, back.reduce(8), max_diff=3, mean_milli=100)
+    w.add("quarter@128x96.jxl", data, back.reduce(4), max_diff=3, mean_milli=300)
+    w.add("half@256x192.jxl", data, back.reduce(2), max_diff=3, mean_milli=400)
     w.finish()
 
 

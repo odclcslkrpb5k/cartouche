@@ -8,4 +8,7 @@ turned.jxl 1 48 64 0 0
 lossy.jxl 1 64 48 1 10
 lossy-alpha.jxl 1 64 48 1 10
 progressive.jxl 1 192 128 1 10
+inks.jxl 1 64 48 1 600
 eighth@64x48.jxl 1 64 48 3 100
+quarter@128x96.jxl 1 128 96 3 300
+half@256x192.jxl 1 256 192 3 400
