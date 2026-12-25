@@ -3,7 +3,9 @@
 
 use crate::{FormatError, Raster};
 
-/// One frame of an animation: the whole canvas as it shows, and how long it shows.
+/// One frame of an animation: the whole canvas as it shows, and how long it shows. Its raster is of the
+/// canvas's size, or of its shape in another: some files store some frames smaller. It is drawn in the
+/// same place all the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub raster: Raster,

@@ -1,5 +1,5 @@
 //! XCF (docs/plan.md §5; owner, 2026-12-24), GIMP's own files, through paranoid-xcf: our owner's
-//! own decoder, no `unsafe`, its work metered.
+//! own decoder, no `unsafe`, its work metered, on up to four threads.
 //!
 //! Such a file has no picture of all its layers together, so they are put together as GIMP does it.
 //! A layer with an effect of GIMP 3 on it is shown without it, and the raster is then marked
@@ -20,6 +20,7 @@
 
 use cartouche_format::{
     Format, FormatError, ImageInfo, Limits, Magic, Orientation, Raster, Size, TOO_MUCH_WORK,
+    threads,
 };
 
 #[derive(Debug)]
@@ -63,8 +64,8 @@ impl Format for Xcf {
         let stored =
             Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized XCF"))?;
         limits.check(stored)?;
-        // The profile as it is, for files of linear light too: GIMP keeps the one of the colours as
-        // they are seen, which is how we get them (against GIMP 3.2, 2026-12-24; plan §11).
+        // The profile is of the picture as we get it: for a file of linear light, the decoder has
+        // put sRGB's curve in it, which the samples have (plan §11, 2026-12-25).
         Ok(ImageInfo { stored, orientation: Orientation::Identity, icc: info.icc })
     }
 
@@ -76,7 +77,9 @@ impl Format for Xcf {
         limits: Limits,
     ) -> Result<Raster, FormatError> {
         limits.check(info.stored)?;
-        let image = paranoid_xcf::decode(data, their_limits(limits)).map_err(error)?;
+        let image =
+            paranoid_xcf::decode_metered_threads(data, their_limits(limits), &mut 0, threads())
+                .map_err(error)?;
         let size = image.raster.size();
         let count = image.raster.channels().count();
         let raster =

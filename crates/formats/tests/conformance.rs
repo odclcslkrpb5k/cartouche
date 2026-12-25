@@ -219,7 +219,9 @@ fn truncated_files_never_panic() {
                     // Decoding a truncated file must error or return a raster of the right size;
                     // a panic fails this test (the viewer contains one, but the suite does not).
                     if let Ok(r) = format.decode(cut, &info, info.stored, Limits::default()) {
-                        assert_eq!(r.size, info.stored, "{} cut at {k}/16", e.name);
+                        // (Of layers, a smaller one may be all there is; crates/format-avif tests it.)
+                        let layered = e.name == "layered-half.avif" && r.extent == Extent::Damaged;
+                        assert!(r.size == info.stored || layered, "{} cut at {k}/16", e.name);
                     }
                 }
             }
@@ -581,6 +583,8 @@ fn still_formats_have_no_animation() {
     for name in [
         "png/rgb8.png",
         "webp/lossless-rgb.webp",
+        "avif/photo-420.avif",
+        "avif/layered.avif",
         "jxl/lossy.jxl",
         "anim/one-frame.apng",
         "anim/one-frame.webp",

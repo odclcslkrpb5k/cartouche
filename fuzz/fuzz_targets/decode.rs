@@ -2,10 +2,10 @@
 //! then decode at the stored size and at a reduced hint. Beyond "no panic", it asserts what the
 //! interface promises: a decoded raster is never below its hint unless the image is, and never
 //! above the image. An animation is played for up to 64 frames, twice: every frame is the
-//! canvas's size, and a restart plays again.
+//! canvas's size (AVIF's may be stored in others), and a restart plays again.
 #![no_main]
 
-use cartouche_format::{Limits, Size};
+use cartouche_format::{Extent, Limits, Size};
 use libfuzzer_sys::fuzz_target;
 
 /// Tight enough that the fuzzer explores logic, not allocation (the default allows 200 MP).
@@ -27,15 +27,21 @@ fuzz_target!(|data: &[u8]| {
                 raster.size.width() <= info.stored.width()
                     && raster.size.height() <= info.stored.height()
             );
-            assert!(raster.size.width() >= hint.width().min(info.stored.width()));
-            assert!(raster.size.height() >= hint.height().min(info.stored.height()));
+            // (Of a picture in layers that is not whole, a smaller one may be all there is.)
+            if raster.extent == Extent::Whole || format.name() != "avif" {
+                assert!(raster.size.width() >= hint.width().min(info.stored.width()));
+                assert!(raster.size.height() >= hint.height().min(info.stored.height()));
+            }
         }
     }
     let Ok(Some(mut anim)) = format.animation(data.into(), &info, LIMITS) else { return };
     for _pass in 0..2 {
         for _ in 0..64 {
             match anim.next_frame() {
-                Ok(Some(frame)) => assert_eq!(frame.raster.size, info.stored),
+                // (AV1 may store some frames smaller than others.)
+                Ok(Some(frame)) => {
+                    assert!(frame.raster.size == info.stored || format.name() == "avif");
+                }
                 Ok(None) | Err(_) => break,
             }
         }

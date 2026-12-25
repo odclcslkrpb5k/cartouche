@@ -62,7 +62,7 @@ fn peak_of(name: &str, data: &[u8]) -> u64 {
     let pixels = raster.size.pixels();
     assert_eq!(pixels, info.stored.pixels(), "{name} decoded at full size");
     let per = used.saturating_sub(SLACK).div_ceil(pixels);
-    let said = u64::from(format.peak_bytes_a_pixel());
+    let said = u64::from(format.peak_bytes_a_pixel(false));
     assert!(per <= said, "{name}: {per} bytes a pixel, and the viewer budgets {said}");
     per
 }
@@ -181,9 +181,31 @@ fn psd_decode_peak_stays_within_its_ceiling() {
 
 #[test]
 fn avif_decode_peak_stays_within_its_ceiling() {
-    // Measured 6 (2026-12-24): the frame as AV1 has it, 4:2:0 in 16 bits a sample, and the raster.
+    // Measured 17 (2026-12-25), transparent and in 4:4:4: the frames as AV1 has them, 16 bits a sample,
+    // and the raster. Ordinary photos (4:2:0) take 8, and took 6 before their tiles were read at once.
     let per = peak_per_pixel("large.avif");
-    assert!(per <= 7, "{per} bytes a pixel");
+    assert!(per <= 18, "{per} bytes a pixel");
+}
+
+#[test]
+fn a_film_of_avif_takes_no_more_than_the_viewer_budgets() {
+    // Drawn ahead it is only the first frame. Later ones are made of up to eight that are held.
+    // Measured 22, 32 and 40 (2026-12-25), transparent and in 4:4:4.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/large/large-film.avif");
+    let data: std::sync::Arc<[u8]> = std::fs::read(path).unwrap().into();
+    let format = cartouche_formats::sniff_named(&data, None).unwrap();
+    let info = format.probe(&data, Limits::default()).unwrap();
+    let mut film = format.animation(data, &info, Limits::default()).unwrap().expect("a film");
+    let mut peaks = Vec::new();
+    reset_peak();
+    let before = peak_resident_bytes();
+    while film.next_frame().unwrap().is_some() {
+        let used = peak_resident_bytes().saturating_sub(before);
+        peaks.push(used.saturating_sub(SLACK).div_ceil(info.stored.pixels()));
+    }
+    assert_eq!(peaks.len(), 3);
+    let said = u64::from(format.peak_bytes_a_pixel(true));
+    assert!(peaks[0] <= said && peaks[2] <= 44, "{peaks:?} bytes a pixel, and {said} budgeted");
 }
 
 #[test]

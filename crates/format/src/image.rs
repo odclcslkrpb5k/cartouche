@@ -290,8 +290,9 @@ pub trait Format: Send + Sync + fmt::Debug {
     fn magic(&self) -> Magic;
     /// The most memory a decode takes, in bytes a pixel of the image, its raster included: what
     /// `formats/tests/peak.rs` holds the decoder to. The viewer budgets neighbours by it. The default
-    /// is the largest of the older formats' ceilings (progressive JPEG's).
-    fn peak_bytes_a_pixel(&self) -> u8 {
+    /// is the largest of the older formats' ceilings (progressive JPEG's). Of an animation it is what the
+    /// first frame takes, which is all that is drawn of a neighbour.
+    fn peak_bytes_a_pixel(&self, _animated: bool) -> u8 {
         9
     }
     /// Headers only: size, orientation, colour profile. Checks `limits` before returning.
@@ -300,7 +301,8 @@ pub trait Format: Send + Sync + fmt::Debug {
     /// Why the file cannot be shown.
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError>;
     /// The pixels, decoded at `hint` (stored axes) or the smallest size the format can produce
-    /// at or above it; never smaller than `hint` unless the image itself is.
+    /// at or above it; never smaller than `hint` unless the image itself is, or is not whole: of a
+    /// picture stored in layers of growing size, a smaller one may be all that can be read.
     ///
     /// # Errors
     /// Why the file cannot be shown.

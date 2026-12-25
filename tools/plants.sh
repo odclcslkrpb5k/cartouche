@@ -786,9 +786,39 @@ plant_xcf_damage_as_left_out() {
   sed -i 's/raster.cut_short()/Ok(raster.left_out())/' crates/format-xcf/src/lib.rs
 }
 
-# A layered AVIF, of which only the first layer is shown, is said to be whole.
-plant_avif_layer_unsaid() {
+# An AVIF of which something is not known here is said to be whole.
+plant_avif_left_out_unsaid() {
   sed -i 's/image.missing.is_nothing()/!image.missing.damaged/' crates/format-avif/src/lib.rs
+}
+
+# A layered AVIF whose last layer is damaged is refused, for the one before it is smaller.
+plant_avif_smaller_layer_refused() {
+  sed -i 's/raster.extent != Extent::Whole$/raster.extent == Extent::Whole/' crates/format-avif/src/lib.rs
+}
+
+# One frame of an animated AVIF may take the work that is meant for all of them.
+plant_avif_frame_without_a_limit() {
+  sed -i 's/\.each_within(each)/.each_within(u64::MAX)/' crates/format-avif/src/lib.rs
+}
+
+# The whole of an animated AVIF gets the work that is meant for each of its frames.
+plant_avif_work_for_the_film() {
+  sed -i 's/theirs.max_work.saturating_mul(count.into())/theirs.max_work/' crates/format-avif/src/lib.rs
+}
+
+# An animated AVIF that stopped at a damaged frame goes on after it when asked again.
+plant_avif_goes_on_after_damage() {
+  sed -i 's/self.stopped = own.as_ref().err().cloned();/self.stopped = None;/' crates/format-avif/src/lib.rs
+}
+
+# A frame of an animated AVIF is drawn in place of the others though its shape is another.
+plant_avif_frame_of_any_shape() {
+  sed -i 's/if !same_shape(raster.size, self.canvas)/if !same_shape(raster.size, raster.size)/' crates/format-avif/src/lib.rs
+}
+
+# A file whose animation cannot begin is an error, though it has a still.
+plant_broken_film_is_no_still() {
+  sed -i 's/own.at.is_none() \&\& !matches/own.at.is_some() \&\& !matches/' crates/app/src/decode.rs
 }
 
 # The version of a file's first brand is taken for a brand, and what is no AVIF for one.

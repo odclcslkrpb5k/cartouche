@@ -18,6 +18,9 @@
 #   pushes in the pipeline's probe go into buffers reserved whole beforehand.
 # - llvm.trap: a reference count overflowing, or a BTreeMap caught half changed by a panic.
 # - std::process::abort in SVG: std, when a thread's own result panics as it is dropped.
+cartouche-format-avif: <cartouche_format_avif::Avif as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
+cartouche-format-avif: <cartouche_format_avif::AvifAnimation as cartouche_format::animation::Animation>::restart -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+cartouche-format-avif: <cartouche_format_avif::AvifAnimation>::new -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::animation -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new)
 cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> alloc::raw_vec::handle_error (through alloc::vec::from_elem)
 cartouche-format-gif: <cartouche_format_gif::Gif as cartouche_format::image::Format>::decode -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)

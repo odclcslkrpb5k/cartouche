@@ -323,8 +323,13 @@ mod tests {
 
     #[test]
     fn a_neighbour_is_drawn_only_if_its_pixels_fit_too() {
-        // Each by its own format's figure: JPEG XL takes far more than PNG.
-        for (name, pixel_bytes) in [("png/grey16.png", 9), ("jxl/lossless.jxl", 30)] {
+        // Each by its own format's figure: JPEG XL takes far more than PNG, and a film more than a still.
+        for (name, pixel_bytes) in [
+            ("png/grey16.png", 9),
+            ("jxl/lossless.jxl", 30),
+            ("avif/photo-420.avif", 18),
+            ("anim/moving-avif.avif", 24),
+        ] {
             fits_exactly(name, pixel_bytes);
         }
     }

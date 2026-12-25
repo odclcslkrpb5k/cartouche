@@ -3,7 +3,7 @@
 cartouche-cp3::bin/cartouche-cp3 1
 cartouche-display 13
 cartouche-format 21
-cartouche-format-avif 4
+cartouche-format-avif 11
 cartouche-format-bmp 2
 cartouche-format-gif 6
 cartouche-format-ico 2
@@ -23,10 +23,10 @@ cartouche-format::orientation_props 1
 cartouche-formats 4
 cartouche-formats::conformance 17
 cartouche-formats::corpus 1
-cartouche-formats::peak 17
+cartouche-formats::peak 18
 cartouche-metadata 3
 cartouche-metadata::no_panic 2
 cartouche-pipeline 39
 cartouche-pipeline::colour 2
 cartouche-pipeline::fit_props 3
-cartouche::bin/cartouche 78
+cartouche::bin/cartouche 79

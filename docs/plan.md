@@ -96,7 +96,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | BMP, ICO and CUR, TGA, QOI, PNM | `paranoid-bmp`, `-ico`, `-tga`, `-qoi`, `-pnm` (from 2026-12-23; §11) | No `unsafe`, work metered, a file cut short shown as far as it goes. An icon's picture past showing gives way to its next best. Refused by name: a JPEG or PNG inside a BMP, fax packing, 64 bits a pixel. They replaced our own decoders (M3), which gave the same pixels |
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
-| AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. An animation shows its still picture; a layered one its first layer, and the title says "shown in part" |
+| AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. Still and animated, on up to four threads (an animation on one). A layered picture shows its sharpest layer, or the one the file asks for |
 | JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture is decoded at a half, a quarter or an eighth where that is enough |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
@@ -1454,7 +1454,23 @@ Added 2026-12-12 (requirements for later milestones):
   screen, so `tools/desktop-bench` packs the gate's build, the probe and the images, and runs them
   over ssh from a temporary folder. Nothing is built or installed there.
 
-Open: none.
+- **Animated and layered AVIF, and GIMP files faster (owner, 2026-12-25: "Yes, proceed"), at
+  `fbee7b5`:** 338 of 350 AVIF files and all 7 XCF fixtures are the same as at `41471a4`, on one
+  thread and on four; the other 12 are the layered ones, now whole. Eight sample animations play to
+  their end. AV1 may store a frame smaller than others: it is drawn as large as they are, and one of
+  another shape ends the film. Of a layered picture whose last layer is damaged a smaller one is
+  shown, and the title says so. A file whose animation cannot begin is shown as a still.
+  - **Speed:** films decode on one thread. On talos, busy with other work, a frame took 80 ms
+    at 720p and 180 ms at 1080p, so a large one plays slower than it asks until its frames are kept.
+  - **Memory:** AVIF was budgeted at 9 bytes a pixel, measured on 4:2:0 alone; transparent 4:4:4 takes
+    17, and the first frame of such a film 22. It is now 18, and 24 for a film (Engineer), so
+    of two 24 MP AVIF neighbours only one is drawn ahead.
+  - **GIMP:** on up to four threads. For linear light the decoder now gives the profile with sRGB's
+    curve in it, which its samples have. That has not been compared with GIMP again.
+  - **HEIC:** paranoid-heic and paranoid-hevc are in that repository and not used here: HEVC is under
+    patents, and that is the owner's decision.
+
+Open: whether HEIC is wanted (owner); GIMP's linear light against GIMP itself.
 
 ## 12. Known risks
 

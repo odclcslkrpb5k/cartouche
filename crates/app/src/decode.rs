@@ -136,6 +136,19 @@ impl Animated {
     }
 }
 
+/// Forgets an animation whose first frame cannot be shown, so that the file is shown as a still: AVIF
+/// has a picture besides its film, and a still is what is shown of one that cannot be set up.
+fn still_if_it_cannot_play(loaded: &mut Loaded, frame: Option<u32>) {
+    let (Loaded::Image { animated, .. }, Some(n)) = (loaded, frame) else { return };
+    // (What it draws is kept for the render that follows.)
+    let fails = animated.as_deref_mut().is_some_and(|own| {
+        own.at.is_none() && !matches!(contain(|| own.frame(n).is_ok()), Ok(true))
+    });
+    if fails {
+        *animated = None;
+    }
+}
+
 /// Everything held between probe and render.
 pub(crate) enum Loaded {
     Image {
@@ -231,7 +244,7 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
                     let probed = Probed::Image {
                         shown,
                         animated: animated.is_some(),
-                        pixel_bytes: format.peak_bytes_a_pixel(),
+                        pixel_bytes: format.peak_bytes_a_pixel(animated.is_some()),
                     };
                     let image =
                         Loaded::Image { format, data, info, cache: None, under: None, animated };
@@ -396,6 +409,7 @@ pub(crate) fn encode_png(
 /// Renders the frame for `params` into the frame `slot` gives.
 pub(crate) fn render(loaded: &mut Loaded, params: &JobParams, slot: &mut dyn FrameSlot) -> Outcome {
     let failed_load = matches!(loaded, Loaded::Failed);
+    still_if_it_cannot_play(loaded, params.frame);
     let mut note = None;
     let mut micros = [0u32; 4];
     let mut soft = false;
@@ -608,6 +622,55 @@ mod tests {
         // Backwards: replayed from the start.
         assert_eq!(draw(2).0, info(2, 100, Some(4)));
         assert_eq!(draw(1).0, info(1, 20, Some(4)));
+    }
+
+    #[test]
+    fn a_film_whose_first_frame_cannot_be_shown_is_shown_as_the_still() {
+        use super::{Animated, JobParams, Loaded, Source, load, render};
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::{Animation, FormatError, Frame, Passes, PixelLayout, Size};
+        use cartouche_pipeline::Plan;
+        struct Broken;
+        impl Animation for Broken {
+            fn next_frame(&mut self) -> Result<Option<Frame>, FormatError> {
+                Err(FormatError::Truncated)
+            }
+            fn restart(&mut self) -> Result<(), FormatError> {
+                Ok(())
+            }
+            fn passes(&self) -> Passes {
+                Passes::Forever
+            }
+        }
+        let png =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/rgb8.png");
+        let size = Size::new(64, 48).unwrap();
+        let (mut frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
+        let mut draw = |broken: bool, n: Option<u32>| {
+            let (mut loaded, _probed) = load(&Source::File(png.clone()));
+            let Loaded::Image { animated, .. } = &mut loaded else { panic!("an image") };
+            if broken {
+                *animated =
+                    Some(Box::new(Animated { anim: Box::new(Broken), at: None, count: None }));
+            }
+            let params = JobParams {
+                plan: Plan { window: size, image: size },
+                layout: PixelLayout::Bgrx,
+                margin: [0, 0, 0],
+                transparency: Transparency::Checker,
+                view: Orientation::Identity,
+                fast: false,
+                viewport: None,
+                tiled: false,
+                frame: n,
+            };
+            let outcome = render(&mut loaded, &params, &mut frame);
+            assert_eq!((outcome.failed, outcome.note, outcome.frame), (None, None, None));
+            frame.bytes_mut().to_vec()
+        };
+        let still = draw(false, None);
+        assert_eq!(draw(true, Some(0)), still);
     }
 
     #[test]

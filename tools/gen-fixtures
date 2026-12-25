@@ -577,17 +577,36 @@ def rounded(path: str, mode: str, size: tuple[int, int]) -> Image.Image:
 def avif(img: Image.Image, *args: str) -> tuple[bytes, Image.Image]:
     """`img` as AVIF by libavif's avifenc, and what its avifdec makes of that. In 16 bits, and
     rounded to 8 here: for 8 it takes libyuv's way to make colours, faster and less exact (2 levels
-    off), and ImageMagick cuts off instead of rounding (1 off, 2026-12-24). It does not turn pictures, and gives a layered one's first layer as frame 0."""
+    off), and ImageMagick cuts off instead of rounding (1 off, 2026-12-24). It does not turn pictures, and of a
+    layered one it gives the last layer."""
     with tempfile.TemporaryDirectory() as d:
         src, out, back = (os.path.join(d, n) for n in ("in.png", "x.avif", "back.png"))
         img.save(src)
         subprocess.run(["avifenc", "--jobs", "1", *args, src, out], capture_output=True, check=True)
-        layered = ["--progressive", "--index", "0"] if "--progressive" in args else []
-        subprocess.run(["avifdec", "--jobs", "1", "--upsampling", "best", "--depth", "16", *layered, out, back],
+        subprocess.run(["avifdec", "--jobs", "1", "--upsampling", "best", "--depth", "16", out, back],
                        capture_output=True, check=True)
         with open(out, "rb") as f:
             data = f.read()
         return data, rounded(back, "RGBA" if img.mode == "RGBA" else "RGB", img.size)
+
+
+def avif_frames(images, *args: str, later=(), each=()) -> tuple[bytes, list[Image.Image]]:
+    """Pictures as one AVIF by avifenc, and what avifdec makes of each there is; as [`avif`]. `later` are options
+    from the second picture on, and `each` those of one after the other."""
+    with tempfile.TemporaryDirectory() as d:
+        out, inputs, backs = os.path.join(d, "x.avif"), [], []
+        for i, img in enumerate(images):
+            src = os.path.join(d, f"in{i}.png")
+            img.save(src)
+            inputs += [*(later if i == 1 else ()), *(each[i] if each else ()), src]
+        subprocess.run(["avifenc", "--jobs", "1", *args, *inputs, out], capture_output=True, check=True)
+        for i in range(1 if "--layered" in args else len(images)):
+            back = os.path.join(d, f"back{i}.png")
+            subprocess.run(["avifdec", "--jobs", "1", "--upsampling", "best", "--depth", "16", "--index", str(i), out, back],
+                           capture_output=True, check=True)
+            backs.append(rounded(back, "RGBA" if images[0].mode == "RGBA" else "RGB", images[0].size))
+        with open(out, "rb") as f:
+            return f.read(), backs
 
 
 def avif_fixtures():
@@ -622,6 +641,10 @@ def avif_fixtures():
         data, back = avif(img, *args)
         # (A value just between two may go either way.)
         w.add(f"{name}.avif", data, back, max_diff=1, mean_milli=10)
+    # Two layers, the first of half the size.
+    data, back = avif_frames([rgb, rgb], "-q", "80", "-y", "420", "--layered", "--scaling-mode", "1/2",
+                             later=("--scaling-mode:u", "1"))
+    w.add("layered-half.avif", data, back[0], max_diff=1, mean_milli=10)
     w.finish()
 
 
@@ -775,12 +798,17 @@ def large_fixtures():
         f.write(encode(img.convert("P", palette=Image.Palette.ADAPTIVE, colors=256), "GIF"))
     with open(os.path.join(out, "large.webp"), "wb") as f:
         f.write(encode(img, "WEBP", quality=80))
+    # Transparent and with colours for each pixel, which takes the most memory.
+    see_through = img.copy()
+    see_through.putalpha(Image.linear_gradient("L").resize(img.size))
     with open(os.path.join(out, "large.avif"), "wb") as f:
-        f.write(avif(img, "-s", "8", "-q", "60", "-y", "420")[0])
+        f.write(avif(see_through, "-s", "8", "-q", "60", "-y", "444")[0])
+    # Three frames, of which later ones are made.
+    data, _ = avif_frames([see_through, see_through.rotate(180), see_through], "-s", "10", "-q", "60", "-y", "444")
+    with open(os.path.join(out, "large-film.avif"), "wb") as f:
+        f.write(data)
     # Transparent and with noise, which takes the most memory.
     with open(os.path.join(out, "large.jxl"), "wb") as f:
-        see_through = img.copy()
-        see_through.putalpha(Image.linear_gradient("L").resize(img.size))
         f.write(jxl(see_through, "-d", "2", "-e", "4", "--photon_noise_iso=800")[0])
     with open(os.path.join(out, "large.tif"), "wb") as f:
         f.write(encode(img, "TIFF", compression="tiff_lzw"))
@@ -1053,6 +1081,27 @@ def anim_fixtures():
     assert "num_loops: 3\n" in says, says
     write_frames("compose-jxl", apng_compose((64, 48), jxl_frames))
     lines.append("compose-jxl.jxl 4 3 100,20,100,100 1")
+    # AVIF by avifenc, which composes nothing: the same pictures whole, lossless, are their own reference
+    # (its times are in ms; played three times in all).
+    wanted = apng_compose((64, 48), jxl_frames)
+    times = [("--duration:u", ms) for ms in ("5", "20", "100", "1")]
+    data, back = avif_frames(wanted, "--lossless", "--timescale", "1000", "--repetition-count", "2", each=times)
+    assert all(a.tobytes() == b.tobytes() for a, b in zip(back, wanted, strict=True))
+    with open(os.path.join(d, "compose-avif.avif"), "wb") as f:
+        f.write(data)
+    write_frames("compose-avif", wanted)
+    lines.append("compose-avif.avif 4 3 100,20,100,100 0")
+    # Lossy, a square that moves, so that frames are made of those before them. Referenced by avifdec.
+    moving = [square((200, 40, 90, 255), at=(6 * i, 4 * i), base=pattern(64, 48).convert("RGBA")).convert("RGB") for i in range(6)]
+    data, back = avif_frames(moving, "-q", "70", "-y", "420", "--timescale", "25")
+    with open(os.path.join(d, "moving-avif.avif"), "wb") as f:
+        f.write(data)
+    write_frames("moving-avif", [img.convert("RGBA") for img in back])
+    lines.append("moving-avif.avif 6 0 40,40,40,40,40,40 1")
+    # Frames of two sizes: the first is stored at a half (crates/format-avif tests it).
+    data, _ = avif_frames(moving[:3], "-q", "70", "-y", "420", "--scaling-mode", "1/2", later=("--scaling-mode:u", "1"))
+    with open(os.path.join(d, "growing.avif"), "wb") as f:
+        f.write(data)
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 

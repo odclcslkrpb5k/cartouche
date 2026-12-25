@@ -85,7 +85,7 @@ impl Format for Jxl {
         Magic::Content(looks_like_jxl)
     }
 
-    fn peak_bytes_a_pixel(&self) -> u8 {
+    fn peak_bytes_a_pixel(&self, _animated: bool) -> u8 {
         // Its samples are held as floats; most with transparency and noise.
         30
     }

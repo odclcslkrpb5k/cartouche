@@ -8,3 +8,4 @@ deep-444.avif 1 64 48 1 10
 alpha.avif 1 64 48 1 10
 grid.avif 1 192 128 1 10
 layered.avif 1 64 48 1 10
+layered-half.avif 1 64 48 1 10
