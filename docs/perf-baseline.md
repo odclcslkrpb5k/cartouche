@@ -501,3 +501,30 @@ grain unless it says otherwise; the new figures leave out widening grey to RGB, 
 | QOI, 3 MP | 44 → 11 |
 | 1080p screenshot: BMP, PPM, QOI, TGA run-length | 15 → 2, 49 → 3, 29 → 7, 28 → 5 |
 | Icon to 256 px, of PNGs and of bitmaps | 2.1 → 1.0, 2.5 → 0.4 |
+
+## The formats new since M8, on the desktop from another machine (2026-12-24), n=15
+
+`tools/desktop-bench run flapper.local`: `1454142`, the gate's build, run over ssh from a temporary
+folder on the same laptop, by turns with the release installed there (`799a6a8`). 14 configurations,
+210 runs in 4 min. Firefox was closed only seconds before, load average 1.6 at the start. **Zero
+flicker captures and zero title-bar lead in all 210 runs.** Visible, in ms:
+
+| Case | Median / p90 | Installed, median / p90 |
+|---|---|---|
+| 12 MP baseline JPEG | 154.3 / 162.8 | 154.8 / 183.3 |
+| 24 MP baseline JPEG | 228.5 / 241.5 | 215.9 / 223.8 |
+| 24 MP progressive JPEG | 444.1 / 475.3 | |
+| 1080p PNG | 168.7 / 185.6 | 171.0 / 182.6 |
+| 12 MP CMYK JPEG, colours not halved | 239.3 / 252.6 | |
+| 12 MP AVIF, one frame | 782.6 / 834.3 | |
+| 12 MP AVIF, a grid of twelve | 427.6 / 477.5 | |
+| 12 MP JPEG XL, lossy | 547.0 / 587.2 | |
+| 24 MP JPEG stored anew as JPEG XL | 711.2 / 762.5 | |
+| SVG, plain / with text | 132.4 / 158.5, 159.4 / 198.4 | |
+
+- Most runs were in slow mode (see "M2 re-measure"), as before.
+- 24 MP baseline is 13 ms behind the older release; its runs range over 90 ms, so it needs a longer
+  run to tell from noise.
+- One run in 210 stands out: the first of the AVIF grid took 2188 ms, 2128 of them decoding, and the
+  others at most about 480. It was the second window of all. Not explained.
+- An AVIF of one frame is the slowest: AV1 itself is read on one thread.

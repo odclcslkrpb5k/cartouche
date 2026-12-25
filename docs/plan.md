@@ -1446,10 +1446,10 @@ Added 2026-12-12 (requirements for later milestones):
 - **JPEG XL at a half and a quarter (owner, 2026-12-24: before AVIF's layers and films), at
   `04478fe`:** only paranoid-jxl has changed since `2c5fdc9`; 67 files are the same whole. A
   lossy photo of 12 MP, the decoder alone on talos: 1120 to 502 ms at a half and 434 ms at a quarter; a
-  JPEG stored anew 509 to 320 and 302 ms. Its colours, where it has a quarter as many of them, are then
-  softer than they need be (brightness within 0.7 of a level on average); the codec's next version
-  mends that. Memory for such photos is a third; 30 bytes a pixel stay for all, since lossless ones
-  and those with transparency take as much as before.
+  JPEG stored anew 509 to 320 and 302 ms. Its colours, where it has a quarter as many of them, were
+  softer than need be; from `41471a4` they keep what the file has (libjxl's `cafe` at a quarter: 3.4
+  to 1.0 levels off on average), at the same speed. Memory for such photos is a third; 30 bytes a
+  pixel stay for all, since lossless ones and those with transparency take as much as before.
 - **Timing on another machine's desktop (owner, 2026-12-24):** the repo is on a server without a
   screen, so `tools/desktop-bench` packs the gate's build, the probe and the images, and runs them
   over ssh from a temporary folder. Nothing is built or installed there.

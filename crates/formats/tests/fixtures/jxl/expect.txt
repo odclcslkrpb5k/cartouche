@@ -12,3 +12,4 @@ inks.jxl 1 64 48 1 600
 eighth@64x48.jxl 1 64 48 3 100
 quarter@128x96.jxl 1 128 96 3 300
 half@256x192.jxl 1 256 192 3 400
+from-jpeg-half@128x96.jxl 1 128 96 4 1000
