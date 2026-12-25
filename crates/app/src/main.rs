@@ -26,6 +26,7 @@ const VERSION: &str = match option_env!("CARTOUCHE_VERSION") {
 const HELP: &str = "\
 usage: cartouche FILE
        cartouche --from-clipboard
+       cartouche --mime-types             the types of image this build opens
        cartouche --pattern=WIDTHxHEIGHT   a generated test image (the gate's display tests)
 
 Shows a JPEG or PNG image (more formats arrive in M3, the rest of a folder in M5).
@@ -90,6 +91,11 @@ fn main() -> ExitCode {
         Ok(args::Command::Help) => output::out(HELP).map(|()| ExitCode::SUCCESS),
         Ok(args::Command::Version) => {
             output::out(&format!("cartouche {VERSION}")).map(|()| ExitCode::SUCCESS)
+        }
+        Ok(args::Command::MimeTypes) => {
+            let mut types = cartouche_formats::mime_types();
+            types.sort_unstable();
+            output::out(&types.join(";")).map(|()| ExitCode::SUCCESS)
         }
         Ok(args::Command::Pattern(size)) => run(decode::Source::Pattern(size), Vec::new()),
         Ok(args::Command::Nothing) => run(decode::Source::Nothing, Vec::new()),

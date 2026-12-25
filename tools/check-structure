@@ -115,7 +115,7 @@ done <<<"$(sed -n '/^ignore = \[/,/^\]/p' deny.toml | grep -E '^[[:space:]]*\{' 
 #    build script or proc macro, TC-4), is listed as reviewed in docs/dependencies.md. A new one
 #    fails until someone reviews it (Administer for the review, Engineer for noticing).
 cargo fetch --locked --quiet
-shipped=$(cargo tree --locked -e normal,build --target x86_64-unknown-linux-gnu -p cartouche \
+shipped=$(cargo tree --locked --all-features -e normal,build --target x86_64-unknown-linux-gnu -p cartouche \
   --prefix none --format '{p}' | sed -E 's/ \(\*\)$//' | grep -v -e ' (/' -e '^$' |
   sed -E 's/^([^ ]+) v([^ ]+).*/\1 \2/' | LC_ALL=C sort -u || true)
 meta=$(cargo metadata --locked --format-version 1)

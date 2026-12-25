@@ -1,0 +1,15 @@
+[package]
+name = "cartouche-format-heic"
+description = "HEIC for Cartouche, through paranoid-heic (docs/plan.md §5); built in only with the `heic` feature."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+cartouche-format.workspace = true
+paranoid-heic.workspace = true
+
+[lints]
+workspace = true

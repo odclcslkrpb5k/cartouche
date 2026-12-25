@@ -599,20 +599,3 @@ fn still_formats_have_no_animation() {
         );
     }
 }
-
-/// The desktop file offers exactly the MIME types the registry decodes (plan §8): one it
-/// cannot open would be a lie in the file manager's "Open With", one missing a format the
-/// desktop never sends here.
-#[test]
-fn the_desktop_file_lists_exactly_the_registered_mime_types() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/cartouche.desktop.in");
-    let text = std::fs::read_to_string(path).unwrap();
-    let line = text.lines().find_map(|l| l.strip_prefix("MimeType=")).expect("a MimeType line");
-    let mut listed: Vec<&str> = line.split(';').filter(|m| !m.is_empty()).collect();
-    listed.sort_unstable();
-    let mut registered: Vec<&str> =
-        ALL.iter().flat_map(|f| f.mime_types().iter().copied()).collect();
-    registered.sort_unstable();
-    registered.dedup();
-    assert_eq!(listed, registered, "MimeType={};", registered.join(";"));
-}

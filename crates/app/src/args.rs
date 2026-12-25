@@ -7,6 +7,8 @@ use std::ffi::OsString;
 pub(crate) enum Command {
     Help,
     Version,
+    /// The types of image this build opens, for the desktop file (install.sh).
+    MimeTypes,
     /// Show the clipboard's image (docs/plan.md §4.8, M8).
     FromClipboard,
     /// Show a generated test image of this size (the gate's display tests, docs/plan.md §6).
@@ -43,6 +45,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         match arg.to_str() {
             Some("--help" | "-h") => return Ok(Command::Help),
             Some("--version") => return Ok(Command::Version),
+            Some("--mime-types") => return Ok(Command::MimeTypes),
             Some("--from-clipboard") => from_clipboard = true,
             Some("--") => options_done = true,
             Some(option) if option.starts_with("--pattern=") => {
@@ -80,6 +83,7 @@ mod tests {
     fn files_options_and_errors() {
         assert_eq!(run(&["--help"]), Ok(Command::Help));
         assert_eq!(run(&["a.jpg", "--version"]), Ok(Command::Version));
+        assert_eq!(run(&["--mime-types"]), Ok(Command::MimeTypes));
         assert_eq!(run(&["--from-clipboard"]), Ok(Command::FromClipboard));
         assert_eq!(run(&["--from-clipboard", "a.jpg"]), Err(ArgError::ClipboardAndFiles));
         assert_eq!(run(&[]), Ok(Command::Nothing), "no file opens the window on the logo");

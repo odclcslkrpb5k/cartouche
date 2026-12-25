@@ -127,7 +127,11 @@ passes_never_end|tests|the_last_pass_ends_on_its_last_frame
 frames_early|display (Xvfb flicker gate)|VIOLATION: frame [0-9]+ was replaced after [0-9]+ ms, before its delay
 kept_never_played|display (Xvfb flicker gate)|the frames were not played from the cache
 keep_budget_doubled|tests|kept_frames_stay_within_their_budget
-desktop_mime_missing|tests|the_desktop_file_lists_exactly_the_registered_mime_types
+desktop_mime_missing|install (into a throwaway prefix, and out)|does not list exactly the types the binary opens
+release_without_heic|install (into a throwaway prefix, and out)|the release build does not open PNG and HEIC
+heic_on_by_default|without build options|HEVC is built in though nobody asked for it
+heic_work_as_any_other|tests|a_picture_may_take_twice_the_work_of_others_and_no_more
+heic_left_out_unsaid|tests|a_picture_with_something_not_known_about_it_says_so
 install_exec_bare|install (into a throwaway prefix, and out)|does not name the installed binary by its full path
 nothing_exits|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): nothing
 window_icon_missing|display (Xvfb flicker gate)|xtest: FAILED: the window has no icon
@@ -195,6 +199,7 @@ avif_goes_on_after_damage|tests|a_film_cut_short_plays_its_whole_frames_and_then
 avif_frame_of_any_shape|tests|frames_stored_in_another_size_are_played_and_of_another_shape_are_not
 broken_film_is_no_still|tests|a_film_whose_first_frame_cannot_be_shown_is_shown_as_the_still
 avif_film_as_small_as_its_first_frame|tests|a_film_is_as_large_as_it_says_though_its_first_frame_is_stored_smaller
+avif_film_on_one_thread|tests|a_film_is_read_on_as_many_threads_as_a_still
 avif_version_as_brand|tests|only_a_file_that_names_avif_among_its_brands_is_one
 jxl_frame_without_a_limit|tests|the_work_allowed_is_for_each_frame_and_not_for_the_film
 jxl_work_for_the_film|tests|the_work_allowed_is_for_each_frame_and_not_for_the_film

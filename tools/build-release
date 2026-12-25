@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The release build of the viewer, with every build option on, HEIC too (owner, 2026-12-25; docs/plan.md §11). The one
+# place that says how: a build without them, made later in the same folder, would take its place unseen.
+#
+#   ./dev tools/build-release [CARGO OPTIONS...]
+{
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/.cache/target}
+cargo build --release --locked -p cartouche --all-features "$@"
+exit
+}

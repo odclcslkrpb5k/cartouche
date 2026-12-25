@@ -78,6 +78,14 @@ Or build from source: see https://github.com/$repo#building"
   local got
   got=$("$src/cartouche" --version) || die "the binary doesn't run here (missing libraries?)"
 
+  # What this build opens, by its own account (HEIC is a build option). A release from before
+  # 2026-12-25 has the list in its desktop file, and cannot be asked.
+  local types=""
+  if grep -q '@MIME_TYPES@' "$src/cartouche.desktop.in"; then
+    types=$("$src/cartouche" --mime-types) || die "the binary does not say what it opens"
+    [[ $types =~ ^image/[a-z0-9.+-]+(\;image/[a-z0-9.+-]+)*$ ]] || die "not a list of types: $types"
+  fi
+
   local bindir=$prefix/bin appdir=$prefix/share/applications
   local icondir=$prefix/share/icons/hicolor/scalable/apps
   mkdir -p "$bindir" "$appdir" "$icondir"
@@ -86,7 +94,7 @@ Or build from source: see https://github.com/$repo#building"
   cp "$src/cartouche" "$bindir/.cartouche.new"
   chmod 755 "$bindir/.cartouche.new"
   mv -f "$bindir/.cartouche.new" "$bindir/cartouche"
-  sed "s|@BIN@|$bindir/cartouche|g" "$src/cartouche.desktop.in" >"$appdir/.cartouche.desktop.new"
+  sed "s|@BIN@|$bindir/cartouche|g; s|@MIME_TYPES@|$types;|" "$src/cartouche.desktop.in" >"$appdir/.cartouche.desktop.new"
   mv -f "$appdir/.cartouche.desktop.new" "$appdir/cartouche.desktop"
   cp "$src/cartouche.svg" "$icondir/.cartouche.svg.new"
   mv -f "$icondir/.cartouche.svg.new" "$icondir/cartouche.svg"
@@ -102,8 +110,7 @@ Or build from source: see https://github.com/$repo#building"
   say "  $appdir/cartouche.desktop"
   say "  $icondir/cartouche.svg"
   # Suggested, never done (plan §8): the choice of default viewer is the user's.
-  local types
-  types=$(sed -n 's/^MimeType=//p' "$src/cartouche.desktop.in" | tr ';' ' ')
+  types=$(sed -n 's/^MimeType=//p' "$appdir/cartouche.desktop" | tr ';' ' ')
   say "To make it the default image viewer:"
   say "  xdg-mime default cartouche.desktop $types"
 }

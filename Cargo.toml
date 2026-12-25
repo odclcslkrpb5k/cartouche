@@ -16,6 +16,7 @@ default-members = [
     "crates/format-tga",
     "crates/format-ico",
     "crates/format-gif",
+    "crates/format-heic",
     "crates/format-jxl",
     "crates/format-webp",
     "crates/format-xcf",
@@ -49,6 +50,7 @@ cartouche-format-bmp = { path = "crates/format-bmp" }
 cartouche-format-tga = { path = "crates/format-tga" }
 cartouche-format-ico = { path = "crates/format-ico" }
 cartouche-format-gif = { path = "crates/format-gif" }
+cartouche-format-heic = { path = "crates/format-heic" }
 cartouche-format-jxl = { path = "crates/format-jxl" }
 cartouche-format-xcf = { path = "crates/format-xcf" }
 cartouche-format-webp = { path = "crates/format-webp" }
@@ -65,38 +67,41 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 png = { version = "=0.18.1", default-features = false }
 # JPEG: paranoid-jpeg (owner, 2026-12-20; docs/plan.md §11), from git at a full commit: no
 # unsafe, output equal to libjpeg-turbo's, its work metered. `threads` only when we ask for them.
-paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f", features = ["threads"] }
+paranoid-jpeg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63", features = ["threads"] }
 # GIF: paranoid-gif (owner, 2026-12-20; §11), the same repository and commit (one commit of each
 # git crate: tools/check-structure §7b).
-paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-gif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # PNG and APNG: paranoid-png (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-png = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # WebP: paranoid-webp (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-webp = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-webp = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # TIFF: paranoid-tiff (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-tiff = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-tiff = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # The five small formats (owner, 2026-12-21; §11), the same repository and commit.
-paranoid-bmp = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
-paranoid-ico = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
-paranoid-pnm = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
-paranoid-qoi = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
-paranoid-tga = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-bmp = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
+paranoid-ico = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
+paranoid-pnm = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
+paranoid-qoi = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
+paranoid-tga = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # Camera raw files: paranoid-raw (owner, 2026-12-24; §11), the same repository and commit.
-paranoid-raw = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-raw = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # Photoshop: paranoid-psd (owner, 2026-12-24; §11), the same repository and commit.
-paranoid-psd = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-psd = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # GIMP: paranoid-xcf (owner, 2026-12-24; §11), the same repository and commit.
-paranoid-xcf = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f", features = ["threads"] }
+paranoid-xcf = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63", features = ["threads"] }
 # AVIF: paranoid-avif (owner, 2026-12-24; §11), the same repository and commit.
 # `threads` as for JPEG.
-paranoid-avif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f", features = ["threads"] }
+paranoid-avif = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63", features = ["threads"] }
+# HEIC: paranoid-heic (owner, 2026-12-25; §11), the same repository and commit. HEVC is under patents, so
+# it is built into the viewer only with the `heic` feature of `cartouche`, off by default.
+paranoid-heic = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63", features = ["threads"] }
 # JPEG XL: paranoid-jxl (owner, 2026-12-24; §11), the same repository and commit.
-paranoid-jxl = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-jxl = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 # SVG: paranoid-svg and paranoid-font (owner, 2026-12-21; docs/plan.md §11), the same repository and
 # commit. The system's fonts are found by fontdb, memory-mapped (a scan of 659 took 350-780 ms
 # reading them whole, 43-170 ms mapped), and only for an SVG with text.
-paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
-paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "bb06d6514d639e073c1aeafbf53d9f4304afb77f" }
+paranoid-svg = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
+paranoid-font = { git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "8921e92e9d4920a0de0ccbde489956344d5cff63" }
 fontdb = { version = "=0.24.0", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 # Already shipped through png; used directly to inflate SVGZ with a size cap.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
@@ -176,6 +181,10 @@ opt-level = 2
 opt-level = 2
 
 # JPEG XL the same.
+[profile.dev.package.paranoid-heic]
+opt-level = 2
+[profile.dev.package.paranoid-hevc]
+opt-level = 2
 [profile.dev.package.paranoid-jxl]
 opt-level = 2
 

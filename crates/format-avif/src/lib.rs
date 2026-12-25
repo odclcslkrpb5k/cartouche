@@ -22,7 +22,7 @@
 
 use cartouche_format::{
     Animation, Extent, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
-    Raster, Size, TOO_MUCH_WORK, clamp_delay, threads,
+    Raster, Size, TOO_MUCH_WORK, clamp_delay, names_brand, threads,
 };
 use paranoid_avif::Way;
 use std::sync::Arc;
@@ -50,20 +50,8 @@ fn error(e: paranoid_avif::Error) -> FormatError {
     }
 }
 
-/// Whether `head` begins with a file type box that names AVIF, as its own kind or among those it
-/// is compatible with. HEIC, Canon's CR3 and films begin with such a box too.
 fn looks_like_avif(head: &[u8]) -> bool {
-    let Some((size, rest)) = head.split_first_chunk::<4>() else { return false };
-    let Some(brands) = rest.strip_prefix(b"ftyp") else { return false };
-    let inside = usize::try_from(u32::from_be_bytes(*size)).unwrap_or(0).saturating_sub(8);
-    let brands = brands.get(..inside).unwrap_or(brands);
-    let is_avif = |brand: &[u8; 4]| matches!(brand, b"avif" | b"avis");
-    // Its own kind, that one's version, which is no brand, and those it is compatible with.
-    match brands.as_chunks::<4>().0 {
-        [own, _version, others @ ..] => is_avif(own) || others.iter().any(is_avif),
-        [own] => is_avif(own),
-        [] => false,
-    }
+    names_brand(head, &[*b"avif", *b"avis"])
 }
 
 /// A copy of the file's profile, whose size is the file's to say.
@@ -280,9 +268,9 @@ impl Animation for AvifAnimation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Avif, looks_like_avif, same_shape};
+    use super::{Avif, AvifAnimation, looks_like_avif, same_shape};
     use cartouche_format::{
-        Extent, Format, FormatError, ImageInfo, Limits, Raster, Size, TOO_MUCH_WORK,
+        Extent, Format, FormatError, ImageInfo, Limits, Passes, Raster, Size, TOO_MUCH_WORK,
     };
 
     const PLAIN: &[u8] = include_bytes!("../../formats/tests/fixtures/avif/photo-420.avif");
@@ -426,6 +414,15 @@ mod tests {
         ] {
             assert_eq!(says(film), Ok(size(wanted.0, wanted.1)), "{film:?}");
         }
+    }
+
+    #[test]
+    fn a_film_is_read_on_as_many_threads_as_a_still() {
+        // (Were it not, no picture would tell: only how long it takes.)
+        let limits = super::their_limits(Limits::default());
+        let film = AvifAnimation::new(FILM.into(), size(64, 48), Passes::Forever, limits, 1);
+        let says = format!("{:?}", film.unwrap().frames);
+        assert!(says.contains(&format!("threads: {}", super::threads())), "{says}");
     }
 
     #[test]

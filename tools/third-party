@@ -34,7 +34,7 @@ checkouts=${CARGO_HOME:?}/git/checkouts
 
 # "name version<TAB>licence", one a crate, sorted; the workspace's own (a path) left out, and the
 # blank lines between the three programs' trees.
-crates=$(cargo tree --locked -e normal,no-proc-macro --target x86_64-unknown-linux-gnu \
+crates=$(cargo tree --locked --all-features -e normal,no-proc-macro --target x86_64-unknown-linux-gnu \
   -p cartouche --prefix none --format $'{p}\t{l}' \
   | sed -E 's/ \(\*\)$//; s/^([^ ]+) v/\1 /; s/ \(https:[^)]*\)//' | grep -v -e ' (/' -e '^$' | LC_ALL=C sort -u || true)
 # The binary itself is always listed (a path package, filtered out above): a tree that lists

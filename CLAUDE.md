@@ -39,6 +39,10 @@ Licence: MIT.
 
 - `./check`: the gate. It runs every check in the pinned container and stamps the tree when it
   is clean. The pre-push hook refuses a push whose tree has no stamp.
+- `tools/build-release`: the one way to build the release binary: with every build option on, HEIC
+  too (`--features heic` of `cartouche`, off by default: patents; owner, 2026-12-25). Any cargo command
+  you run on the workspace wants `--all-features`. `tools/without-options` (a gate step) holds that a
+  plain build has no HEVC in it.
 - `./dev CMD`: run anything in the pinned container (TC-9).
 - `./dev tools/quick`: the iteration loop. It **formats first**, then runs clippy and the tests.
   Use it after every Rust edit: hand-written code failed the gate's format step twice in M1.
@@ -48,7 +52,7 @@ Licence: MIT.
   changes the code; the full run is part of each milestone's definition of done, since a plant
   can still apply and yet no longer be caught. It wants about 13 GB of disk.
 - `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`.
-- `./dev rust-checks test-floor --record`: run it after adding tests. The gate wants each test
+- `./dev rust-checks test-floor --record --all-features`: run it after adding tests. The gate wants each test
   binary's count to be exactly the one in `tools/test-floor.txt`. It also runs rust-checks for
   hidden characters, constants and lints.
 - These three tools are the standard's (`tools/rust`), pinned in the Dockerfile. Before moving the

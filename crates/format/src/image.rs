@@ -53,6 +53,24 @@ impl Magic {
     }
 }
 
+/// Whether `head` begins with a file type box (ISO/IEC 14496-12) that names one of `brands`, as its own
+/// kind or among those it is compatible with. AVIF, HEIC, Canon's CR3 and films all begin with such a box.
+#[must_use]
+pub fn names_brand(head: &[u8], brands: &[[u8; 4]]) -> bool {
+    let Some((size, rest)) = head.split_first_chunk::<4>() else { return false };
+    let Some(named) = rest.strip_prefix(b"ftyp") else { return false };
+    let inside = usize::try_from(u32::from_be_bytes(*size)).unwrap_or(0).saturating_sub(8);
+    let named = named.get(..inside).unwrap_or(named);
+    // Its own kind, that one's version, which is no brand, and those it is compatible with.
+    match named.as_chunks::<4>().0 {
+        [own, _version, others @ ..] => {
+            brands.contains(own) || others.iter().any(|other| brands.contains(other))
+        }
+        [own] => brands.contains(own),
+        [] => false,
+    }
+}
+
 /// Caps applied before anything is allocated (BD-1): a decompression bomb is refused at `probe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {

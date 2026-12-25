@@ -31,7 +31,7 @@ step() {
 text_files() {
   local info path
   while IFS=$'\t' read -r -d '' info path; do
-    if [[ "$info" == "i/-text"* && "$path" =~ \.(png|apng|jpe?g|pam|pnm|ppm|pgm|pbm|gif|webp|avif|jxl|tiff?|bmp|ico|cur|tga|qoi|svgz|psd|psb|xcf|cr3|crw|dng|nef|raf|rgba|argb)$ ]]; then
+    if [[ "$info" == "i/-text"* && "$path" =~ \.(png|apng|jpe?g|pam|pnm|ppm|pgm|pbm|gif|webp|avif|heic|jxl|tiff?|bmp|ico|cur|tga|qoi|svgz|psd|psb|xcf|cr3|crw|dng|nef|raf|rgba|argb)$ ]]; then
       continue
     fi
     printf '%s\0' "$path"
@@ -43,7 +43,7 @@ text_files() {
 # as an image is still read.
 hidden_characters() {
   local ext binary=()
-  for ext in png apng jpg jpeg pam pnm ppm pgm pbm gif webp avif jxl tif tiff bmp ico cur tga qoi svgz psd psb xcf cr3 crw dng nef raf rgba argb; do
+  for ext in png apng jpg jpeg pam pnm ppm pgm pbm gif webp avif heic jxl tif tiff bmp ico cur tga qoi svgz psd psb xcf cr3 crw dng nef raf rgba argb; do
     binary+=(--binary "*.$ext")
   done
   # Left out by its exact name: an image whose every byte happens to be valid UTF-8, so it looks
@@ -69,7 +69,7 @@ shell_scripts() {
 # member's [profile] is ignored, so any warning in the output fails the step.
 clippy() {
   local log=.cache/clippy.log
-  cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --locked \
+  cargo clippy --workspace --exclude cartouche-lint-canary --all-targets --all-features --locked \
     -- -D warnings 2>&1 | tee "$log"
   if grep -q '^warning' "$log"; then
     printf 'clippy printed warnings (see above)\n'
@@ -78,8 +78,8 @@ clippy() {
 }
 
 tests() {
-  cargo nextest run --locked --no-fail-fast
-  rust-checks test-floor
+  cargo nextest run --locked --all-features --no-fail-fast
+  rust-checks test-floor --all-features
 }
 
 # The probe lives outside the workspace (its own lockfile and features); held to the same checks.
@@ -103,7 +103,7 @@ fuzz_checks() {
 }
 
 release_build() {
-  cargo build --release --locked -p cartouche
+  tools/build-release
   local version
   version=$("$CARGO_TARGET_DIR/release/cartouche" --version)
   printf '%s\n' "$version"
@@ -141,6 +141,7 @@ step "lint canary" tools/lint-canary
 step "dependencies (cargo-deny, whole graph)" tools/deny
 step "third-party notices" tools/third-party --check
 step "tests" tests
+step "without build options" tools/without-options
 step "release build" release_build
 step "install (into a throwaway prefix, and out)" tools/test-install
 step "panic and overflow behaviour (CP-3)" tools/cp3

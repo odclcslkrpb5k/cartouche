@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# HEIC, whose pictures are HEVC, which is under patents: off by default (owner, 2026-12-25; docs/plan.md §11).
+heic = ["dep:cartouche-format-heic"]
+
 [dependencies]
 cartouche-format.workspace = true
 cartouche-format-jpeg.workspace = true
@@ -21,6 +25,7 @@ cartouche-format-xcf.workspace = true
 cartouche-format-ico.workspace = true
 cartouche-format-tga.workspace = true
 cartouche-format-avif.workspace = true
+cartouche-format-heic = { workspace = true, optional = true }
 cartouche-format-jxl.workspace = true
 cartouche-format-bmp.workspace = true
 cartouche-format-pnm.workspace = true

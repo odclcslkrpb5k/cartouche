@@ -5,6 +5,7 @@ cartouche-metadata
 cartouche-format-avif
 cartouche-format-bmp
 cartouche-format-gif
+cartouche-format-heic
 cartouche-format-ico
 cartouche-format-jxl
 cartouche-format-jpeg

@@ -67,7 +67,7 @@ shows the name, the size, the zoom, `3/12` within the folder, and `paused 3/17` 
 paused animation. Nothing is ever drawn over the image.
 
 Formats: JPEG, PNG and APNG, GIF, WebP (still and animated), AVIF, JPEG XL (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI,
-PNM, SVG and SVGZ, PSD and PSB, XCF, and camera raw files (the picture the camera put in them). Files are recognised by their content, not their extension.
+PNM, SVG and SVGZ, PSD and PSB, XCF, and camera raw files (the picture the camera put in them). HEIC, if it is built in ([Building](#building)). Files are recognised by their content, not their extension.
 
 ### Configuration
 
@@ -91,6 +91,10 @@ Everything builds and is checked in a pinned container, so a workstation needs o
 ./dev tools/quick  # format, lint and test while working
 tools/install      # install this checkout's build into ~/.local (--uninstall to remove)
 ```
+
+HEIC is a build option, off by default: its pictures are HEVC, which is covered by patents in many
+countries, and this project's licence gives no right to any of them. `cargo build --release -p cartouche` leaves it out, and
+`--features heic` adds it. The commands above build with it.
 
 [docs/plan.md](docs/plan.md) is the design and its decisions; [CLAUDE.md](CLAUDE.md) lists the
 tools.

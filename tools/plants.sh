@@ -488,15 +488,36 @@ plant_keep_budget_doubled() {
   sed -i 's/^    frames.saturating_mul(each) <= KEEP_BUDGET$/    frames.saturating_mul(each) <= KEEP_BUDGET.saturating_mul(2)/' crates/app/src/view.rs
 }
 
-# M7: the desktop file drops a format the registry decodes.
+# M7: the desktop file drops the first type the binary opens.
 plant_desktop_mime_missing() {
-  sed -i 's|image/qoi;||' data/cartouche.desktop.in
+  # shellcheck disable=SC2016 # $types is install.sh's text, matched literally
+  sed -i 's/s|@MIME_TYPES@|$types;|/s|@MIME_TYPES@|${types#*;};|/' install.sh
+}
+
+# The viewer we build is without HEIC, though it is to have it.
+plant_release_without_heic() {
+  sed -i 's/ -p cartouche --all-features / -p cartouche /' tools/build-release
+}
+
+# HEIC is built in though nobody asked for it.
+plant_heic_on_by_default() {
+  sed -i 's/^heic = \["cartouche-formats\/heic"\]$/default = ["heic"]\n&/' crates/app/Cargo.toml
+}
+
+# A phone's photo of 200 MP takes more work than it may.
+plant_heic_work_as_any_other() {
+  sed -i 's/max_work: limits.max_work.saturating_mul(2),/max_work: limits.max_work,/' crates/format-heic/src/lib.rs
+}
+
+# A HEIC of which something is not known here is said to be whole.
+plant_heic_left_out_unsaid() {
+  sed -i 's/image.missing.is_nothing()/!image.missing.damaged/' crates/format-heic/src/lib.rs
 }
 
 # M7: the installer leaves Exec naming a bare program, not the installed binary.
 plant_install_exec_bare() {
   # shellcheck disable=SC2016 # $bindir is install.sh's text, matched literally
-  sed -i 's/sed "s|@BIN@|$bindir\/cartouche|g"/sed "s|@BIN@|cartouche|g"/' install.sh
+  sed -i 's/s|@BIN@|$bindir\/cartouche|g;/s|@BIN@|cartouche|g;/' install.sh
 }
 
 # M7: with no file, print and exit instead of opening the window on the logo.
@@ -816,6 +837,11 @@ plant_avif_film_as_small_as_its_first_frame() {
   sed -i 's/let stored = shown(&info)?;/let stored = picture(\&info)?;/' crates/format-avif/src/lib.rs
 }
 
+# An animated AVIF is read on one thread.
+plant_avif_film_on_one_thread() {
+  sed -i 's/^            \.on_threads(threads());/            .on_threads(std::num::NonZeroUsize::MIN);/' crates/format-avif/src/lib.rs
+}
+
 # A frame of an animated AVIF is drawn in place of the others though its shape is another.
 plant_avif_frame_of_any_shape() {
   sed -i 's/if !same_shape(raster.size, self.canvas)/if !same_shape(raster.size, raster.size)/' crates/format-avif/src/lib.rs
@@ -828,7 +854,7 @@ plant_broken_film_is_no_still() {
 
 # The version of a file's first brand is taken for a brand, and what is no AVIF for one.
 plant_avif_version_as_brand() {
-  sed -i 's/\[own, _version, others @ ..\]/[own, others @ .., _version]/' crates/format-avif/src/lib.rs
+  sed -i 's/\[own, _version, others @ ..\]/[own, others @ .., _version]/' crates/format/src/image.rs
 }
 
 # One frame of an animated JPEG XL may take the work that is meant for all of them.

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Installs the release build into a throwaway prefix through install.sh and removes it again
 # (tools/install): the desktop file is valid, names the installed binary by its full path and
-# the icon, lists the registry's MIME types (checked by the conformance suite), and the binary
-# runs. Gate step, after the release build.
+# the icon, lists the types the binary opens (one it cannot open would be a lie in the file manager's
+# "Open With", and one missing is never sent here), HEIC too, and the binary runs. Gate step, after the release build.
 {
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
 prefix=$(mktemp -d)
 trap 'rm -rf "$prefix"' EXIT
-sed 's|@BIN@|/usr/bin/cartouche|g' data/cartouche.desktop.in >"$prefix/template.desktop"
+sed 's|@BIN@|/usr/bin/cartouche|g; s|@MIME_TYPES@|image/png;|' data/cartouche.desktop.in >"$prefix/template.desktop"
 desktop-file-validate "$prefix/template.desktop" || fail "the desktop file template is not valid"
 rm "$prefix/template.desktop"
 
@@ -24,6 +24,10 @@ if ! grep -qxF "Exec=$prefix/bin/cartouche %F" "$installed" ||
   ! grep -qxF "TryExec=$prefix/bin/cartouche" "$installed"; then
   fail "the installed desktop file does not name the installed binary by its full path"
 fi
+types=$("$prefix/bin/cartouche" --mime-types)
+grep -qxF "MimeType=$types;" "$installed" || fail "the desktop file does not list exactly the types the binary opens"
+[[ ";$types;" == *";image/png;"* && ";$types;" == *";image/heic;"* ]] ||
+  fail "the release build does not open PNG and HEIC (tools/build-release): $types"
 grep -qxF "Icon=cartouche" "$installed" || fail "the desktop file does not name the icon"
 cmp -s assets/icons/hicolor/scalable/apps/cartouche.svg "$prefix/share/icons/hicolor/scalable/apps/cartouche.svg" ||
   fail "the icon was not installed"

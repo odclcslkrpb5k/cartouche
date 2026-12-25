@@ -24,6 +24,7 @@ mod threads;
 pub use animation::{Animation, Frame, Passes, clamp_delay};
 pub use image::{
     Channels, Extent, Format, FormatError, ImageInfo, Limits, Magic, Raster, TOO_MUCH_WORK,
+    names_brand,
 };
 pub use layout::PixelLayout;
 pub use orientation::Orientation;

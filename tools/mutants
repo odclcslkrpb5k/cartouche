@@ -57,6 +57,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
     crates/format-bmp/src/lib.rs crates/format-tga/src/lib.rs crates/format-ico/src/lib.rs
     crates/format-gif/src/lib.rs crates/format-webp/src/lib.rs crates/format-tiff/src/lib.rs
     crates/format-raw/src/lib.rs crates/format-psd/src/lib.rs crates/format-xcf/src/lib.rs crates/format-avif/src/lib.rs
+    crates/format-heic/src/lib.rs
     crates/format-jxl/src/lib.rs
     crates/format-svg/src/lib.rs)
 fi
@@ -65,7 +66,7 @@ format_crates=(cartouche-format-jpeg cartouche-format-png cartouche-format-qoi
   cartouche-format-pnm cartouche-format-bmp cartouche-format-tga cartouche-format-ico
   cartouche-format-gif cartouche-format-webp cartouche-format-tiff cartouche-format-svg
   cartouche-format-raw cartouche-format-psd cartouche-format-xcf cartouche-format-avif
-  cartouche-format-jxl)
+  cartouche-format-jxl cartouche-format-heic)
 # The test packages that cover a crate's code: its own, and those that exercise it through
 # their own tests (the conformance suite for every decoder; the app for the pipeline).
 cover() {
@@ -119,7 +120,7 @@ for crate in "${order[@]}"; do
   fi
   printf "mutants: %s (%d files), tested by: %s\n" "$crate" "${#crate_files[@]}" "${packages//$'\n'/ }"
   set +e
-  cargo mutants --gitignore true --minimum-test-timeout 120 --test-tool nextest -j 4 \
+  cargo mutants --all-features --gitignore true --minimum-test-timeout 120 --test-tool nextest -j 4 \
     --baseline "$baseline" -o ".cache/mutants/$crate" "${args[@]}"
   code=$?
   set -e

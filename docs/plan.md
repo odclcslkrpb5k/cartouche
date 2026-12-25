@@ -97,6 +97,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
 | AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. Still and animated, on up to four threads. A layered picture shows its sharpest layer, or the one the file asks for |
+| HEIC, a build option | `paranoid-heic`, `paranoid-hevc` (from 2026-12-25; §11) | Built in only with the `heic` feature of `cartouche`, off by default: HEVC is under patents. No `unsafe`, work metered. HDR toned down to sRGB. Stills only, a grid's frames on up to four threads. A picture made of layers of others (`iovl`) shows the first, and the title says "shown in part" |
 | JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture is decoded at a half, a quarter or an eighth where that is enough |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
@@ -520,8 +521,8 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 ## 5. Formats (v1)
 
 JPEG, PNG and APNG, GIF, WebP (still and animated), TIFF, BMP, ICO and CUR, TGA, QOI, PNM, and
-SVG and SVGZ. Not in v1: AVIF, HEIC and JPEG XL. AVIF came on 2026-12-24, by a decoder of our own (§11). HEIC needs a C
-library, so it would go in a helper process. JPEG XL came the same day as AVIF, by our own too.
+SVG and SVGZ. Not in v1: AVIF, HEIC and JPEG XL. AVIF came on 2026-12-24, by a decoder of our own (§11). HEIC,
+a build option, came on 2026-12-25, by our own too. JPEG XL came the same day as AVIF, by our own too.
 
 ### The interface (draft 3)
 
@@ -815,7 +816,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   minutes of fuzzing per target are in each milestone's definition of done.
 - **Releases and install,** as in Galley:
   - `install.sh` into `~/.local`, a release named by commit, SHA256SUMS, an Ubuntu 26.04 check;
-  - a desktop file whose MIME list the gate checks against the registry;
+  - a desktop file whose MIME list the installer takes from the binary (from 2026-12-25; §11);
   - making Cartouche the default viewer is printed as a suggestion, never done.
 
 ## 9. Testing
@@ -1485,10 +1486,25 @@ Added 2026-12-12 (requirements for later milestones):
   - **GIMP's linear light:** the differences of up to 15 levels are in the darkest channel of very
     saturated colours, those at the edge of sRGB: there one step of an 8-bit Adobe RGB sample is ten
     levels or more of sRGB. It is rounding, in colours that look the same.
-  - **Not checked:** that films are read on threads. The decoder does not say, and no picture tells;
-    asked of paranoid-codecs.
-
-Open: whether HEIC is wanted (owner).
+- **HEIC (owner, 2026-12-25: "Add it. Make it a build option that's off by default, but always turn it on
+  when you build."), at `8921e92`:** the `heic` feature of `cartouche`, for HEVC is under patents and our
+  licence gives no right to them.
+  - **Off by default:** a plain `cargo build` has no HEVC in it; a gate step (`tools/without-options`)
+    looks for it in the crates of such a build, and tests one (Engineer; plant heic_on_by_default).
+  - **On in every build of ours:** the gate, `tools/quick`, the display tests, mutants, fuzzing. The
+    release binary is built in one place, `tools/build-release`, for one made later in another way would
+    take its place unseen; the install step fails if it does not open HEIC (Engineer; plant
+    release_without_heic). `tools/publish` releases that binary, so a release would have HEIC in it too.
+  - **The desktop file** lists what the binary says it opens (`cartouche --mime-types`), so the list is no
+    longer kept by hand (Eliminate).
+  - **Right:** libheif 1.21.2's output within 1 level on seven files it made. Of 61 files of phones,
+    cameras and other programs' tests, 60 open: all but one that is a film. Three show in part: their
+    picture is put together of others in a way not known here.
+  - **Speed,** the decoder alone on talos on four threads, beside other work: iPhone photos of 12 MP 0.3 to
+    0.9 s, Sony's of 33 to 50 MP 0.6 to 2.2 s. One of 200 MP takes 14 s and 1.8 GB, and 1.4 times the work
+    other formats may do; HEIC may do twice as much.
+  - **Also at `8921e92`:** the decoder says on how many threads a film is read, which a test now holds
+    (Engineer; plant avif_film_on_one_thread). The other decoders' code is that of `bb06d65`.
 
 ## 12. Known risks
 

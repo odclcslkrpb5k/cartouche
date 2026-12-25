@@ -18,6 +18,8 @@ pub static ALL: &[&dyn Format] = &[
     // Content checks.
     &cartouche_format_webp::Webp,
     &cartouche_format_avif::Avif,
+    #[cfg(feature = "heic")]
+    &cartouche_format_heic::Heic,
     &cartouche_format_jxl::Jxl,
     // Before TIFF, which many raw files are by their form.
     &cartouche_format_raw::Raw,
@@ -53,7 +55,7 @@ pub fn extension_of(path: &std::path::Path) -> Option<String> {
     path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
 }
 
-/// Every MIME type Cartouche opens, for the desktop file (checked against it in M7).
+/// Every MIME type this build opens (`cartouche --mime-types`, which the desktop file is made from).
 #[must_use]
 pub fn mime_types() -> Vec<&'static str> {
     ALL.iter().flat_map(|f| f.mime_types().iter().copied()).collect()
@@ -86,7 +88,7 @@ mod tests {
 
     #[test]
     fn every_format_lists_its_mime_types() {
-        // The desktop file is generated from these (M7): a change here is a change there.
+        // The desktop file is made from these (install.sh): a change here is a change there.
         let listed: Vec<(&str, &[&str])> = ALL.iter().map(|f| (f.name(), f.mime_types())).collect();
         let want: &[(&str, &[&str])] = &[
             ("png", &["image/png", "image/apng"]),
@@ -97,6 +99,8 @@ mod tests {
             ("xcf", &["image/x-xcf"]),
             ("webp", &["image/webp"]),
             ("avif", &["image/avif"]),
+            #[cfg(feature = "heic")]
+            ("heic", &["image/heic", "image/heif"]),
             ("jxl", &["image/jxl"]),
             (
                 "raw",

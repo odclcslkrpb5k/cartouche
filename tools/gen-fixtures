@@ -648,6 +648,59 @@ def avif_fixtures():
     w.finish()
 
 
+def heic(img: Image.Image, *args: str, kind: str = "png", **saved) -> tuple[bytes, Image.Image]:
+    """`img` as HEIC by libheif's heif-enc (x265), and what its heif-dec makes of that, turned as the file says.
+    It is given to heif-enc as a file of `kind`, `saved` so; with 16 bits a sample if it is to make more than 8."""
+    with tempfile.TemporaryDirectory() as d:
+        src, out, back = (os.path.join(d, n) for n in (f"in.{kind}", "x.heic", "back.png"))
+        img.save(src, **saved)
+        if "-b" in args:
+            subprocess.run(["magick", src, "-depth", "16", f"PNG48:{src}"], capture_output=True, check=True)
+        subprocess.run(["heif-enc", *args, src, "-o", out], capture_output=True, check=True)
+        subprocess.run(["heif-dec", "--quiet", "-C", "bilinear", out, back], capture_output=True, check=True)
+        with open(out, "rb") as f:
+            data = f.read()
+        mode = "RGBA" if img.mode == "RGBA" else "RGB"
+        if "-b" in args:
+            return data, rounded(back, mode, img.size)
+        return data, Image.open(back).convert(mode)
+
+
+def heic_fixtures():
+    w = Writer("heic")
+    rgb = pattern(64, 48)
+    data, back = heic(rgb, "-L")
+    assert back.tobytes() == rgb.tobytes()
+    w.add("lossless.heic", data, rgb)
+    # With a profile: the colours are as stored, for it to be applied to.
+    data, _ = heic(rgb, "-L", icc_profile=icc_adobe_like())
+    assert icc_adobe_like() in data
+    w.add("profile.heic", data, rgb)
+    # Turned by the file's own box, as phones do it (heif-enc does so for a JPEG's orientation alone).
+    data, back = heic(rgb, "-L", kind="jpg", quality=100, subsampling=0, exif=exif_orientation(6))
+    upright = back.transpose(Image.Transpose.ROTATE_90)
+    assert b"irot" in data and max(high for _, high in ImageChops.difference(upright, rgb).getextrema()) < 40
+    # (Its colours are as in a JPEG, and not RGB: a value just between two may go either way.)
+    w.add("turned.heic", data, back, max_diff=1, mean_milli=10)
+    # With a plain edge: at the outermost samples of 4:2:0 libheif 1.21.2 is wrong by up to 69 (paranoid-heic's
+    # tests hold it to the original there).
+    edged = Image.new("RGB", (64, 48), (128, 128, 128))
+    edged.paste(pattern(48, 32), (8, 8))
+    wide = Image.new("RGB", (192, 128), (128, 128, 128))
+    wide.paste(pattern(176, 112), (8, 8))
+    # Fewer colours of 8 bits libheif makes as many as pixels in 8 bits, and so rounds twice.
+    for name, img, mean, args in (
+        ("photo-420", edged, 250, ("-q", "80", "-p", "chroma=420")),
+        ("deep-444", rgb, 150, ("-q", "80", "-p", "chroma=444", "-b", "10")),
+        ("alpha", pattern(64, 48, alpha=True), 10, ("-q", "80", "-p", "chroma=444")),
+        ("grid", wide, 250, ("-q", "80", "-p", "chroma=420", "--cut-tiles", "64")),
+    ):
+        data, back = heic(img, *args)
+        assert (b"grid" in data) == (name == "grid")
+        w.add(f"{name}.heic", data, back, max_diff=1, mean_milli=mean)
+    w.finish()
+
+
 def jxl(img: Image.Image, *args: str, icc: bytes | None = None) -> tuple[bytes, Image.Image]:
     """`img` as JPEG XL by libjxl's cjxl, and what its djxl makes of that: in 16 bits, and rounded to 8
     here, for in 8 it dithers (a fifth of all values 1 off, 2026-12-24)."""
@@ -803,6 +856,8 @@ def large_fixtures():
     see_through.putalpha(Image.linear_gradient("L").resize(img.size))
     with open(os.path.join(out, "large.avif"), "wb") as f:
         f.write(avif(see_through, "-s", "8", "-q", "60", "-y", "444")[0])
+    with open(os.path.join(out, "large.heic"), "wb") as f:
+        f.write(heic(see_through, "-q", "60", "-p", "chroma=444", "-p", "preset=ultrafast")[0])
     # Three frames, of which later ones are made.
     data, _ = avif_frames([see_through, see_through.rotate(180), see_through], "-s", "10", "-q", "60", "-y", "444")
     with open(os.path.join(out, "large-film.avif"), "wb") as f:
@@ -1122,6 +1177,7 @@ if __name__ == "__main__":
     raw_fixtures()
     psd_fixtures()
     avif_fixtures()
+    heic_fixtures()
     jxl_fixtures()
     svg_fixtures()
     large_fixtures()

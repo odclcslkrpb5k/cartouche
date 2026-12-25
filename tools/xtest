@@ -16,7 +16,7 @@ probe_target=$PWD/.cache/probe-target
 out=.cache/xtest
 mkdir -p "$out"
 
-cargo build --release --locked -p cartouche --quiet
+tools/build-release --quiet
 (cd probe && CARGO_TARGET_DIR=$probe_target cargo build --release --locked --quiet)
 app=$CARGO_TARGET_DIR/release/cartouche
 probe=$probe_target/release/cartouche-probe
