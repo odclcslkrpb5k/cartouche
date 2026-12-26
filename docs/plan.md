@@ -908,6 +908,10 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
     third-party notices, test floors, and CP-3 (exit 0, 101 and 134 as required; the deliberate
     abort is made non-dumpable so the host's systemd-coredump keeps nothing).
   - The pre-push stamp hook, and Galley's push and wait guards.
+  - The name guard (owner, 2026-12-26): this repository is public, so a commit whose lines or message name a
+    private project or machine is refused (Engineer; `.githooks/pre-commit`, `.githooks/commit-msg`; plant
+    name_guard_takes_messages). Which names is known to agora, outside the repository; without it nothing is
+    checked. Names from before stay.
   - `tools/prove-checks`: 32 plants, each caught at its own step for its stated reason.
 - **M1b: the flicker gate.** *Done 2026-12-12:*
   - **Spike:** Xvfb in the image offers Composite, Damage, Present, MIT-SHM, SYNC and RECORD.

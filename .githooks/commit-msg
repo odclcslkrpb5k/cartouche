@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Refuses a commit whose message has the name of a private project or machine: this repository is
+# public. The names are not here but with agora, the feed the maintainer's projects share; where there
+# is no agora, nothing is checked. Tested by tools/test-name-guard.
+{
+set -euo pipefail
+shopt -s inherit_errexit
+# On PATH in a Claude session; in a terminal, the copy agora keeps in one place.
+agora=$(command -v agora || true)
+if [[ -z "$agora" ]]; then agora=$HOME/.local/share/agora/guard-agora; fi
+if [[ ! -x "$agora" ]]; then exit 0; fi
+"$agora" guard check --message "$1"
+exit
+}

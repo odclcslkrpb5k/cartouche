@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Tests .githooks/pre-commit and .githooks/commit-msg in a repository of its own, with a stand-in for
+# agora that refuses the name "hidden-name". Exit 1 on any mismatch.
+{
+set -euo pipefail
+shopt -s inherit_errexit
+hooks=$(cd "$(dirname "$0")/../.githooks" && pwd)
+dir=$(mktemp -d)
+trap 'rm -r "$dir"' EXIT
+mkdir "$dir/bin" "$dir/home" "$dir/repo"
+cat >"$dir/bin/agora" <<'STAND_IN'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1 $2" == "guard check" ]] || exit 9
+if [[ "${3:-}" == --message ]]; then text=$(cat "$4"); else text=$(git diff --cached); fi
+[[ "$text" != *hidden-name* ]]
+STAND_IN
+chmod +x "$dir/bin/agora"
+export HOME=$dir/home GIT_CONFIG_NOSYSTEM=1
+# (Without the real one, if this machine has it.)
+path=/usr/local/bin:/usr/bin:/bin
+cd "$dir/repo"
+git init -q
+git config user.name test
+git config user.email test@localhost
+mkdir -p .git/hooks
+cp "$hooks/pre-commit" "$hooks/commit-msg" .git/hooks/
+fail=0 n=0
+
+check() { # expected (taken|refused), PATH, line to add, message
+  local got=taken
+  n=$((n + 1))
+  printf '%s\n' "$3" >"file-$n"
+  git add "file-$n"
+  PATH=$2 git commit -qm "$4" >/dev/null 2>&1 || got=refused
+  if [[ "$got" != "$1" ]]; then
+    printf 'FAIL: expected %s, got %s: line "%s", message "%s"\n' "$1" "$got" "$3" "$4" >&2
+    fail=1
+  fi
+  # What was refused is not to be in the next one.
+  if [[ "$got" == refused ]]; then git rm -q --cached "file-$n"; fi
+}
+
+check taken "$dir/bin:$path" 'a line' 'a message'
+check refused "$dir/bin:$path" 'of hidden-name' 'a message'
+check refused "$dir/bin:$path" 'a line' 'of hidden-name'
+# No agora: nothing to check with.
+check taken "$path" 'of hidden-name' 'of hidden-name'
+# Not on PATH, but where it keeps its copy.
+mkdir -p "$HOME/.local/share/agora"
+cp "$dir/bin/agora" "$HOME/.local/share/agora/guard-agora"
+check refused "$path" 'more of hidden-name' 'a message'
+check refused "$path" 'a line' 'of hidden-name'
+if ((fail)); then exit 1; fi
+echo "name guard: $n cases ok"
+exit
+}

@@ -96,6 +96,12 @@ plant_push_guard_allows_no_verify() {
   sed -i "s/^no_verify=.*/no_verify='^planted-never-matches\$'/" .claude/hooks/guard-push
 }
 
+# The names in a commit's message are looked for, and it is taken all the same.
+plant_name_guard_takes_messages() {
+  # shellcheck disable=SC2016 # the hook's own text, not ours to expand
+  sed -i 's/ guard check --message "$1"$/& || true/' .githooks/commit-msg
+}
+
 # --- format and lints ----------------------------------------------------------------------
 plant_unformatted() {
   printf '\npub fn   planted( ) {}\n' >> crates/format/src/lib.rs

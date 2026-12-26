@@ -86,5 +86,7 @@ Licence: MIT.
   only when the owner asks). `install.sh` installs the latest release.
 - `tools/wait-for SECONDS CMD`: the only way to poll. The Claude hook refuses loops that sleep
   without a deadline.
+- The commit hooks refuse a commit that names a private project or machine (`agora guard`): reword it. A line that
+  has such a name already is refused too when it is edited.
 - The Claude push guard matches command *text*. A shell command that only mentions the
   bypass flags is refused too, so edit such text with the Edit tool.

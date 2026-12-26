@@ -150,6 +150,7 @@ step "shell scripts (shellcheck)" shell_scripts
 step "plants still apply" prove-checks --applies-only
 step "push guard" .claude/hooks/test-guard-push
 step "wait guard" .claude/hooks/test-guard-wait
+step "name guard" tools/test-name-guard
 step "format" cargo fmt --all --check
 step "clippy" clippy
 step "lint canary" tools/lint-canary

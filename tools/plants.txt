@@ -59,6 +59,7 @@ hidden_character|hidden characters|crates/format/src/lib.rs:[0-9]+: a literal U[
 hidden_character_after_latin1|hidden characters|crates/format/src/lib.rs:[0-9]+: a literal U[+]
 nul_in_source|hidden characters|crates/format/src/lib.rs:[0-9]+: a literal U[+]0000
 unquoted_shell_variable|shell scripts (shellcheck)|SC2086
+name_guard_takes_messages|name guard|FAIL: expected refused, got taken
 push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify
 unformatted|format|^Diff in .*/crates/format/src/lib.rs
 indexing_in_pipeline|clippy|indexing may panic
