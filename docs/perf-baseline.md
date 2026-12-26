@@ -565,3 +565,23 @@ title-bar lead in all 75 runs.** Nearly all runs in slow mode (see "M2 re-measur
 - **One frame** is the slowest thing Cartouche opens that was measured: it is read on one thread. The photos of
   phones are in squares, read on four.
 - The images are made by x265 at quality 60 from a synthetic picture, so real photos will differ.
+
+## paranoid-codecs `97ba1df` against `eb0e26f` (2026-12-26), n=15
+
+`probe screen` on the same laptop over ssh: `cc9c319` by turns with the release `3fa50f9`, 120 runs in 3 min.
+Firefox closed two minutes before, load average 0.6 at the start. **Zero flicker captures and zero title-bar lead
+in all 120 runs.** Visible in ms, and the mean of new less old, run by run, with its standard error:
+
+| Case, 12 MP | Old, median / p90 | New, median / p90 | Visible, new less old | Decode, new less old |
+|---|---|---|---|---|
+| HEIC in squares of 512, as an iPhone makes it | 640 / 699 | 531 / 553 | -126 ± 9 | -124 ± 9 |
+| HEIC, one frame | 1184 / 1250 | 906 / 979 | -247 ± 14 | -250 ± 12 |
+| AVIF, a grid of twelve | 524 / 560 | 448 / 513 | -57 ± 15 | -48 ± 12 |
+| AVIF, one frame | 474 / 545 | 497 / 545 | +4 ± 21 | +23 ± 19 |
+
+- **HEIC opens a fifth sooner,** and the AVIF grid about a tenth. Of an AVIF of one frame no difference can be told.
+- **The laptop was slower than three hours before:** the same release took 492 ms for the HEIC in squares then, and
+  640 here. It slows within a run too: by its last third most cases decode a tenth to a quarter slower than in the
+  first, in both sections, which looks like heat (not measured). So compare columns, not sections.
+- An AVIF of one frame took 783 ms on 24 December, before one frame was read on
+  several threads (paranoid-codecs `fbee7b5`).
