@@ -26,6 +26,11 @@ avifenc -s 8 -q 70 -y 420 "$out/jpeg-12mp.jpg" "$out/avif-12mp.avif" >/dev/null
 avifenc -s 8 -q 70 -y 420 --grid 4x3 "$out/jpeg-12mp.jpg" "$out/avif-12mp-grid.avif" >/dev/null
 cjxl --quiet "$out/jpeg-12mp.jpg" "$out/jxl-12mp.jxl" -d 1 --lossless_jpeg=0
 cjxl --quiet "$out/jpeg-24mp.jpg" "$out/jxl-24mp-from-jpeg.jxl" --lossless_jpeg=1
+# HEIC, as phones make it (squares of 512 pixels), and of one frame.
+heic=(heif-enc -q 60 -p chroma=420 -p preset=fast)
+"${heic[@]}" --cut-tiles 512 "$out/jpeg-12mp.jpg" -o "$out/heic-12mp-grid.heic" >/dev/null
+"${heic[@]}" "$out/jpeg-12mp.jpg" -o "$out/heic-12mp.heic" >/dev/null
+"${heic[@]}" --cut-tiles 512 "$out/jpeg-24mp.jpg" -o "$out/heic-24mp-grid.heic" >/dev/null
 ls -la "$out"
 exit
 }

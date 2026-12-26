@@ -546,3 +546,22 @@ lead in all 210 runs.** Visible and the helper's `decode_us`, in ms:
   cost found when paranoid-jpeg was adopted (+16 to +23 ms; plan §11, 2026-12-20), within the owner's bar.
 - **The 2188 ms run of the AVIF grid** did not come again in 90 runs, not with files just copied either. It
   came seconds after Firefox was closed, which goes on using processors while it ends; that is a guess.
+
+## HEIC (2026-12-26), n=15
+
+`probe screen` on the same laptop over ssh: `3fa50f9`, the release, five configurations by turns, 75 runs in
+2 min. Firefox closed two minutes before, load average 0.5 at the start. **Zero flicker captures and zero
+title-bar lead in all 75 runs.** Nearly all runs in slow mode (see "M2 re-measure"). In ms:
+
+| Case | Visible, median / p90 | Decode, median |
+|---|---|---|
+| 12 MP HEIC in squares of 512, as an iPhone makes it | 492 / 588 | 424 |
+| 12 MP HEIC, one frame | 997 / 1114 | 928 |
+| 24 MP HEIC in squares of 512 | 812 / 912 | 710 |
+| 12 MP AVIF, a grid of twelve | 400 / 442 | 332 |
+| 12 MP baseline JPEG | 139 / 167 | 85 |
+
+- **All of it is decoding:** 86 to 93% of the time to visible. What the viewer adds is as for any format.
+- **One frame** is the slowest thing Cartouche opens that was measured: it is read on one thread. The photos of
+  phones are in squares, read on four.
+- The images are made by x265 at quality 60 from a synthetic picture, so real photos will differ.
