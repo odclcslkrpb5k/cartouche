@@ -9,6 +9,7 @@ Writes crates/formats/tests/fixtures/<format>/: each fixture, its reference as a
 RGB_ALPHA, stored axes, full size unless the name says a scale), and expect.txt, one line a
 fixture: name orientation width height max-difference mean-difference-in-thousandths.
 """
+import ctypes
 import io
 import os
 import struct
@@ -666,6 +667,54 @@ def heic(img: Image.Image, *args: str, kind: str = "png", **saved) -> tuple[byte
         return data, Image.open(back).convert(mode)
 
 
+def heic_layers(pictures: list[Image.Image], size: tuple[int, int], places: list[tuple[int, int]],
+                fill: tuple[int, int, int, int], quality: int, **settings: str) -> tuple[bytes, Image.Image]:
+    """Pictures laid over each other (`iovl`) at `places` on a canvas of `size`, and what libheif's heif-dec makes
+    of that. heif-enc makes no such file, so its library is asked to. (heif.h has the numbers.)"""
+    class Fault(ctypes.Structure):
+        _fields_ = [("code", ctypes.c_int), ("more", ctypes.c_int), ("text", ctypes.c_char_p)]
+
+    rgb, hevc, together = 1, 1, 10
+    lib = ctypes.CDLL("libheif.so.1")
+    lib.heif_context_alloc.restype = lib.heif_image_get_plane.restype = ctypes.c_void_p
+    lib.heif_image_handle_get_item_id.restype = ctypes.c_uint32
+
+    def call(name, *values):
+        function = getattr(lib, name)
+        function.restype = Fault
+        fault = function(*values)
+        assert fault.code == 0, (name, fault.text)
+
+    file, encoder, whole = ctypes.c_void_p(lib.heif_context_alloc()), ctypes.c_void_p(), ctypes.c_void_p()
+    call("heif_context_get_encoder_for_format", file, hevc, ctypes.byref(encoder))
+    call("heif_encoder_set_lossy_quality", encoder, quality)
+    for name, value in settings.items():
+        call("heif_encoder_set_parameter_string", encoder, name.encode(), value.encode())
+    ids = []
+    for own in pictures:
+        image, handle, stride = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
+        wide, high = own.size
+        each = len(own.getbands())
+        call("heif_image_create", wide, high, rgb, {3: 10, 4: 11}[each], ctypes.byref(image))
+        call("heif_image_add_plane", image, together, wide, high, 8)
+        plane = lib.heif_image_get_plane(image, together, ctypes.byref(stride))
+        data = own.tobytes()
+        for y in range(high):
+            ctypes.memmove(plane + y * stride.value, data[y * wide * each:(y + 1) * wide * each], wide * each)
+        call("heif_context_encode_image", file, image, encoder, None, ctypes.byref(handle))
+        ids.append(lib.heif_image_handle_get_item_id(handle))
+    call("heif_context_add_overlay_image", file, *(ctypes.c_uint32(v) for v in size), ctypes.c_uint16(len(ids)),
+         (ctypes.c_uint32 * len(ids))(*ids), (ctypes.c_int32 * (2 * len(ids)))(*(v for at in places for v in at)),
+         (ctypes.c_uint16 * 4)(*(v * 257 for v in fill)), ctypes.byref(whole))
+    call("heif_context_set_primary_image", file, whole)
+    with tempfile.TemporaryDirectory() as d:
+        out, back = os.path.join(d, "x.heic"), os.path.join(d, "back.png")
+        call("heif_context_write_to_file", file, out.encode())
+        subprocess.run(["heif-dec", "--quiet", out, back], capture_output=True, check=True)
+        with open(out, "rb") as f:
+            return f.read(), Image.open(back).copy()
+
+
 def heic_fixtures():
     w = Writer("heic")
     rgb = pattern(64, 48)
@@ -698,6 +747,17 @@ def heic_fixtures():
         data, back = heic(img, *args)
         assert (b"grid" in data) == (name == "grid")
         w.add(f"{name}.heic", data, back, max_diff=1, mean_milli=mean)
+    # Two over a colour, the second partly over the first and partly off the canvas. (Not off its left: libheif
+    # 1.21.2 leaves such a picture out. paranoid-heic has its own tests of that.)
+    turned = rgb.transpose(Image.Transpose.ROTATE_180)
+    data, back = heic_layers([rgb, turned], (90, 60), [(5, 4), (31, 17)], (200, 90, 20, 255), 95, chroma="444")
+    back = back.convert("RGB")
+    wanted = Image.new("RGB", (90, 60), (200, 90, 20))
+    wanted.paste(rgb, (5, 4))
+    wanted.paste(turned, (31, 17))
+    # (Each where it was to be, near as it was: so the reference is no picture of the first alone.)
+    assert b"iovl" in data and max(high for _, high in ImageChops.difference(back, wanted).getextrema()) < 40
+    w.add("layers.heic", data, back, max_diff=1, mean_milli=150)
     w.finish()
 
 
@@ -858,6 +918,9 @@ def large_fixtures():
         f.write(avif(see_through, "-s", "8", "-q", "60", "-y", "444")[0])
     with open(os.path.join(out, "large.heic"), "wb") as f:
         f.write(heic(see_through, "-q", "60", "-p", "chroma=444", "-p", "preset=ultrafast")[0])
+    with open(os.path.join(out, "large-layers.heic"), "wb") as f:
+        f.write(heic_layers([see_through, see_through.rotate(180)], see_through.size, [(0, 0), (0, 0)], (0, 0, 0, 0),
+                            60, chroma="444", preset="ultrafast")[0])
     # Three frames, of which later ones are made.
     data, _ = avif_frames([see_through, see_through.rotate(180), see_through], "-s", "10", "-q", "60", "-y", "444")
     with open(os.path.join(out, "large-film.avif"), "wb") as f:

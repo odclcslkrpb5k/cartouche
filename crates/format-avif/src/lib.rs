@@ -122,7 +122,8 @@ impl Format for Avif {
     fn peak_bytes_a_pixel(&self, animated: bool) -> u8 {
         // Its samples are held in 16 bits, while tiles are read twice; most with transparency and
         // colours for each pixel. A film's frames are made in places of their own, and kept.
-        if animated { 28 } else { 18 }
+        // Two such pictures laid over each other take 20 (measured of HEIC, whose code for it is the same).
+        if animated { 28 } else { 20 }
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {

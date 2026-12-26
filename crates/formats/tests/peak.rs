@@ -194,6 +194,14 @@ fn heic_decode_peak_stays_within_its_ceiling() {
     assert!(per <= 18, "{per} bytes a pixel");
 }
 
+#[cfg(feature = "heic")]
+#[test]
+fn heic_layers_decode_peak_stays_within_its_ceiling() {
+    // Measured 20 (2026-12-26): what they are laid on, and one of them at a time.
+    let per = peak_per_pixel("large-layers.heic");
+    assert!(per <= 20, "{per} bytes a pixel");
+}
+
 #[test]
 fn a_film_of_avif_takes_no_more_than_the_viewer_budgets() {
     // Drawn ahead it is only the first frame. Later ones are made of up to eight that are held.

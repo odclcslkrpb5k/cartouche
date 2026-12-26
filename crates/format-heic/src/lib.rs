@@ -57,8 +57,18 @@ fn error(e: paranoid_heic::Error) -> FormatError {
 const BRANDS: &[[u8; 4]] =
     &[*b"heic", *b"heix", *b"heim", *b"heis", *b"hevc", *b"hevx", *b"hevm", *b"hevs"];
 
+/// The box of an HEVC picture's settings.
+const SETTINGS: &[u8] = b"hvcC";
+/// Where they are looked for: as much of a file as is read to list a folder.
+const HEAD: usize = 4096;
+
+/// By its brands; or it is of some still, it does not say which (`mif1` alone, as libheif names one of pictures
+/// laid over each other), and has the settings of an HEVC picture.
 fn looks_like_heic(head: &[u8]) -> bool {
     names_brand(head, BRANDS)
+        || names_brand(head, &[*b"mif1"])
+            && !names_brand(head, &[*b"avif"])
+            && head.get(..HEAD).unwrap_or(head).windows(SETTINGS.len()).any(|own| own == SETTINGS)
 }
 
 /// A copy of the file's profile, whose size is the file's to say.
@@ -84,8 +94,9 @@ impl Format for Heic {
     }
 
     fn peak_bytes_a_pixel(&self, _animated: bool) -> u8 {
-        // Its samples are held in 16 bits; most with transparency and colours for each pixel.
-        18
+        // Its samples are held in 16 bits; most with transparency and colours for each pixel: 18, and 20 for
+        // two such pictures laid over each other.
+        20
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
@@ -160,8 +171,22 @@ mod tests {
             !looks_like_heic(b"\0\0\0\x14ftypmif1\0\0\0\0mif1rest"),
             "of what, it does not say"
         );
+        assert!(looks_like_heic(b"\0\0\0\x14ftypmif1\0\0\0\0mif1..hvcC"), "its settings do");
+        assert!(!looks_like_heic(b"\0\0\0\x18ftypavif\0\0\0\0mif1avif..hvcC"), "another's");
+        assert!(!looks_like_heic(b"\0\0\0\x14ftypisom\0\0\0\0isom..hvcC"), "a film");
         assert!(!looks_like_heic(b"\0\0\0\x18ftypcrx \0\0\0\x01crx isomrest"));
         assert!(!looks_like_heic(b""));
+    }
+
+    #[test]
+    fn settings_are_looked_for_where_a_folder_is_read_and_no_further() {
+        let with = |before: usize| {
+            let mut head = b"\0\0\0\x14ftypmif1\0\0\0\0mif1".to_vec();
+            head.resize(before, 0);
+            head.extend_from_slice(b"hvcC");
+            looks_like_heic(&head)
+        };
+        assert!(with(4092) && !with(4093));
     }
 
     #[test]
@@ -180,6 +205,12 @@ mod tests {
         let part = shown(&GRID[..GRID.len() * 3 / 4]);
         assert_eq!((part.size, part.extent), (shown(GRID).size, Extent::Damaged));
         assert_ne!(part.pixels, shown(GRID).pixels);
+    }
+
+    #[test]
+    fn pictures_laid_over_each_other_are_shown_whole() {
+        let layers = shown(include_bytes!("../../formats/tests/fixtures/heic/layers.heic"));
+        assert_eq!((layers.size, layers.extent), (Size::new(90, 60).unwrap(), Extent::Whole));
     }
 
     #[test]

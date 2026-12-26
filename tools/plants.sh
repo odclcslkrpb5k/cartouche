@@ -882,12 +882,17 @@ plant_broken_film_is_no_still() {
 
 # Only the last frame of an animation is held: each step back reads the film from its start.
 plant_step_back_reads_all_again() {
-  sed -i 's/^        while self.bytes > self.most /        while self.bytes > 0 /' crates/app/src/animated.rs
+  sed -i 's/^        while self.bytes > self.most /        while self.bytes > self.most.min(1) /' crates/app/src/animated.rs
 }
 
 # Every frame of an animation is held, however many there are.
 plant_frames_held_without_end() {
   sed -i 's/^        self.bytes = self.bytes.saturating_add(bytes_of(&frame));$/        self.bytes = self.bytes.saturating_add(0);/' crates/app/src/animated.rs
+}
+
+# HEIC pictures laid over each other are budgeted as one alone.
+plant_heic_layers_not_budgeted() {
+  sed -i 's/^        20$/        18/' crates/format-heic/src/lib.rs
 }
 
 # The version of a file's first brand is taken for a brand, and what is no AVIF for one.

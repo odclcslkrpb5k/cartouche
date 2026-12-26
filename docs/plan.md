@@ -97,7 +97,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
 | AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. Still and animated, on up to four threads. A layered picture shows its sharpest layer, or the one the file asks for |
-| HEIC, a build option | `paranoid-heic`, `paranoid-hevc` (from 2026-12-25; §11) | Built in only with the `heic` feature of `cartouche`, off by default: HEVC is under patents. No `unsafe`, work metered. HDR toned down to sRGB. Stills only, a grid's frames on up to four threads. A picture made of layers of others (`iovl`) shows the first, and the title says "shown in part" |
+| HEIC, a build option | `paranoid-heic`, `paranoid-hevc` (from 2026-12-25; §11) | Built in only with the `heic` feature of `cartouche`, off by default: HEVC is under patents. No `unsafe`, work metered. HDR toned down to sRGB. Stills only, a grid's frames on up to four threads. Pictures laid over each other (`iovl`), or cut and turned again (`iden`), are shown whole (from 2026-12-26) |
 | JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture is decoded at a half, a quarter or an eighth where that is enough |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
@@ -1555,8 +1555,21 @@ Added 2026-12-12 (requirements for later milestones):
   - **Not chosen:** the state of each decoder kept every N frames. Every format would have to give it, and a
     step would still read up to N frames.
   - **Memory:** only the image showing holds more than one frame; neighbours drawn ahead draw their first.
-- **HEIC, asked of paranoid-codecs (2026-12-26):** pictures laid over others (`iovl`) are on its list. Films
-  need HEVC's prediction between pictures, a large new part, and wait for the owner.
+- **HEIC of layers, at paranoid-codecs `eb0e26f` (2026-12-26):** from `12b7b2c`. Pictures laid over each other
+  (`iovl`) and cut and turned again (`iden`) are now shown whole, in AVIF too: asked for here, for three files of
+  other programs' tests showed in part. All its code was read. "Shown in part" is still said where such pictures
+  are of different colours.
+  - **Right:** a file of two pictures over a colour is within 1 level of libheif 1.21.2 (`tools/gen-fixtures` asks
+    its library for one: `heif-enc` makes none). libheif leaves out a picture that begins left of the whole.
+  - **Recognised:** libheif gives such a file only the brand `mif1`, which says nothing of what is in it, and it
+    was not opened. It is now, by the HEVC settings (`hvcC`) in its first 4 KiB (Engineer).
+  - **Memory:** two transparent 4:4:4 pictures of 12 MP over each other take 20 bytes a pixel, and not 18. The
+    budget for drawing ahead is now 20 for HEIC and AVIF (Engineer; plant heic_layers_not_budgeted). Three made
+    of each other would take more; the helper's own limit holds those.
+  - **JPEG at the same commit:** a sequential scan whose header gives a wrong range of coefficients is read, as
+    libjpeg and browsers read it, and not refused.
+  - **Films** need HEVC's prediction between pictures, a large new part, and wait for the owner. No photo of a phone or
+    camera tried here needs them.
 
 ## 12. Known risks
 

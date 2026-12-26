@@ -6,3 +6,4 @@ photo-420.heic 1 64 48 1 250
 deep-444.heic 1 64 48 1 150
 alpha.heic 1 64 48 1 10
 grid.heic 1 192 128 1 250
+layers.heic 1 90 60 1 150
