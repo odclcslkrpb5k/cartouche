@@ -9,6 +9,7 @@
 # in .cache/fuzz-artifacts.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 seconds=${1:-}
@@ -19,7 +20,8 @@ if ! [[ "$seconds" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 shift
-all=(decode)
+mapfile -t all < <(cargo "+${FUZZ_NIGHTLY:?}" fuzz list --fuzz-dir fuzz)
+((${#all[@]} > 0)) || { printf 'tools/fuzz: no targets listed\n' >&2; exit 1; }
 targets=("$@")
 ((${#targets[@]} > 0)) || targets=("${all[@]}")
 for t in "${targets[@]}"; do
@@ -38,9 +40,13 @@ for t in "${targets[@]}"; do
   printf '== fuzz %s, %s s\n' "$t" "$seconds"
   # -max_len above the largest file the target's limits allow it to explore usefully (256
   # KiB); -timeout catches a decoder that hangs on an input; -rss_limit_mb an allocation bomb.
-  cargo "+${FUZZ_NIGHTLY:?}" fuzz run "$t" "../.cache/fuzz-corpus/$t" corpus/decode -- \
+  log=../.cache/fuzz-$t.log
+  cargo "+$FUZZ_NIGHTLY" fuzz run --fuzz-dir . "$t" "../.cache/fuzz-corpus/$t" corpus/decode -- \
     -max_total_time="$seconds" -max_len=262144 -timeout=10 -rss_limit_mb=2048 \
-    -artifact_prefix="../.cache/fuzz-artifacts/$t-"
+    -artifact_prefix="../.cache/fuzz-artifacts/$t-" 2>&1 | tee "$log"
+  # The run's own count, not only its exit status: a run of nothing also ends well (TS-6).
+  grep -aqE '^Done [1-9][0-9]* runs' "$log" ||
+    { printf 'tools/fuzz: %s says of no input that it ran\n' "$t" >&2; exit 1; }
 done
 exit
 }

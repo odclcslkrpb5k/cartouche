@@ -5,6 +5,7 @@
 # Upload the PNG in the repository's Settings, "Social preview" (GitHub has no API for it).
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 fonts=$PWD/.cache/banner-fonts

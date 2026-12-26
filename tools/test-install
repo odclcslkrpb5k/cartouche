@@ -6,6 +6,7 @@
 # stands still: the installer must say which file it is on, and give up. Gate step, after the release build.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
 prefix=$(mktemp -d)

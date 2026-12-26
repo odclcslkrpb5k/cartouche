@@ -1,0 +1,8 @@
+[profile.default]
+# nextest only reports a slow test, and never ends one unless told to: a decoder that loops for ever is
+# to fail, not to hang the gate. The slowest takes 32 s beside other work (2026-12-25).
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+# For tools/mutants: the first test that fails ends the others, which would only use up the time.
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" }

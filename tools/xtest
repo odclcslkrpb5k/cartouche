@@ -8,6 +8,7 @@
 #   tools/xtest [RUNS]      (pixel runs per scenario and path; default 3)
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 runs=${1:-3}

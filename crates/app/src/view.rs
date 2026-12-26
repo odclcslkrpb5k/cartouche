@@ -387,81 +387,42 @@ pub(crate) fn show(
         _ => None,
     };
     let mut session = Session {
-        name,
-        path,
+        picture: Picture::new(name, path, image, note, first_frame),
         clip: None,
         pasted: None,
         title_name: None,
-        image,
-        view: Orientation::Identity,
         config,
         config_error,
-        note,
         restore: None,
         area,
         tiled: false,
         untiled: None,
-        zoom: None,
-        drag: None,
         files,
         nav: None,
         sniffing: None,
         skipped: Skipped::default(),
-        playback: first_frame.map(|f| playback::Playback::new(f, Instant::now())),
-        ahead: None,
-        kept: Vec::new(),
-        keeping: true,
-        kept_said: false,
         prefetch: prefetch::Prefetch::new(prefetch::render_ahead),
         opening: None,
     };
     session.run(&mut display, &mut shown, &mut decoder)
 }
 
-/// The window after its first frame: what the keys change (docs/plan.md §4.5).
-struct Session {
+/// The picture shown and all that belongs to it alone. Another picture is another value, made whole by
+/// [`Picture::new`] and never reset field by field, so nothing of the last one can stay (CD-8).
+struct Picture {
     name: String,
     /// The file shown, if any (a copy decodes it again, at full resolution).
     path: Option<std::path::PathBuf>,
-    /// What this window has put on the clipboard (docs/plan.md §4.8), while it holds it.
-    clip: Option<Clip>,
-    /// A pasted image's bytes, held while it shows.
-    pasted: Option<crate::paste::Held>,
-    /// The name the next opened image takes in the title instead of its file's (`<clipboard>`).
-    title_name: Option<String>,
     /// The image's size as the file shows it (EXIF applied); `None` for an error window.
     image: Option<Size>,
-    /// The view transform from `m`, `v`, `r` and `R`.
-    view: Orientation,
-    config: Config,
-    config_error: Option<ConfigError>,
     /// The underlay's note, if any, kept in the title.
     note: Option<String>,
-    /// While fullscreen, the size to return to.
-    restore: Option<Size>,
-    /// The client area of the work area: the most a doubled (tiled) window may take.
-    area: Size,
-    /// Tiled (docs/plan.md §4.5).
-    tiled: bool,
-    /// While tiled, the size to return to when tiling ends (none if it began fullscreen).
-    untiled: Option<Size>,
+    /// The view transform from `m`, `v`, `r` and `R`.
+    view: Orientation,
     /// The zoom; `None` is fitted to the window.
     zoom: Option<Zoom>,
     /// A drag in progress: where it started, and the zoom then.
     drag: Option<((i32, i32), Zoom)>,
-    /// The files given on the command line (none for a pattern).
-    files: Vec<std::path::PathBuf>,
-    /// Where Left/Right go: listed at the first key that needs it, after the first frame.
-    nav: Option<Navigation>,
-    /// The background pass over the navigation set, until its result is taken.
-    sniffing: Option<mpsc::Receiver<Navigation>>,
-    /// A file passed by because it was deleted since the folder was listed: said once, in the
-    /// next title.
-    skipped: Skipped,
-    /// The neighbours drawn ahead.
-    prefetch: prefetch::Prefetch,
-    /// An image being opened on a worker (not drawn ahead), until it comes.
-    opening: Option<Opening>,
     /// The animation being played, if the image is one.
     playback: Option<playback::Playback>,
     /// The animation's next frame, waiting for its deadline. Dropped before anything else is
@@ -475,6 +436,66 @@ struct Session {
     keeping: bool,
     /// Whether the timeline has said the cache is in use (once a fill).
     kept_said: bool,
+}
+
+impl Picture {
+    /// A picture as it is first shown: fitted, not turned, an animation at its `first` frame.
+    fn new(
+        name: String,
+        path: Option<std::path::PathBuf>,
+        image: Option<Size>,
+        note: Option<String>,
+        first: Option<FrameInfo>,
+    ) -> Self {
+        Self {
+            name,
+            path,
+            image,
+            note,
+            view: Orientation::Identity,
+            zoom: None,
+            drag: None,
+            playback: first.map(|f| playback::Playback::new(f, Instant::now())),
+            ahead: None,
+            kept: Vec::new(),
+            keeping: true,
+            kept_said: false,
+        }
+    }
+}
+
+/// The window after its first frame: what the keys change (docs/plan.md §4.5).
+struct Session {
+    picture: Picture,
+    /// What this window has put on the clipboard (docs/plan.md §4.8), while it holds it.
+    clip: Option<Clip>,
+    /// A pasted image's bytes, held while it shows.
+    pasted: Option<crate::paste::Held>,
+    /// The name the next opened image takes in the title instead of its file's (`<clipboard>`).
+    title_name: Option<String>,
+    config: Config,
+    config_error: Option<ConfigError>,
+    /// While fullscreen, the size to return to.
+    restore: Option<Size>,
+    /// The client area of the work area: the most a doubled (tiled) window may take.
+    area: Size,
+    /// Tiled (docs/plan.md §4.5).
+    tiled: bool,
+    /// While tiled, the size to return to when tiling ends (none if it began fullscreen).
+    untiled: Option<Size>,
+    /// The files given on the command line (none for a pattern).
+    files: Vec<std::path::PathBuf>,
+    /// Where Left/Right go: listed at the first key that needs it, after the first frame.
+    nav: Option<Navigation>,
+    /// The background pass over the navigation set, until its result is taken.
+    sniffing: Option<mpsc::Receiver<Navigation>>,
+    /// A file passed by because it was deleted since the folder was listed: said once, in the
+    /// next title.
+    skipped: Skipped,
+    /// The neighbours drawn ahead.
+    prefetch: prefetch::Prefetch,
+    /// An image being opened on a worker (not drawn ahead), until it comes.
+    opening: Option<Opening>,
 }
 
 /// The most the kept frames of an animation may hold on the server.
@@ -569,14 +590,15 @@ impl Session {
             self.poll_opening(display, shown, decoder)?;
             // An animation's next frame is drawn as soon as the last is shown, and presented at
             // its deadline: every frame whole, on time (docs/plan.md §5).
-            if self.ahead.is_none() {
+            if self.picture.ahead.is_none() {
                 self.draw_ahead(display, shown, decoder)?;
             }
             let now = Instant::now();
             let due = self
+                .picture
                 .ahead
                 .as_ref()
-                .and(self.playback.as_ref())
+                .and(self.picture.playback.as_ref())
                 .and_then(playback::Playback::next_due);
             let sharpen = soft.then(|| (last_event + SHARPEN_AFTER).saturating_duration_since(now));
             // An image being opened is looked for every 10 ms (its worker cannot wake the loop).
@@ -651,9 +673,9 @@ impl Session {
             Some(nav) => nav.adopt(pass),
             None => self.nav = Some(pass),
         }
-        if let Some(image) = self.image {
+        if let Some(image) = self.picture.image {
             let drawn = self.job(display.layout(), shown.size(), false).1;
-            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+            display.retitle(shown, &self.caption(self.picture.view.display_size(image), drawn))?;
         }
         Ok(())
     }
@@ -667,6 +689,7 @@ impl Session {
         decoder: &mut Decoder,
     ) -> Result<(), ViewError> {
         let Some(next) = self
+            .picture
             .playback
             .as_ref()
             .filter(|p| p.next_due().is_some())
@@ -676,15 +699,17 @@ impl Session {
         };
         self.keep_showing(display, shown)?;
         // Every frame of a pass kept: the next comes from the server, with no render.
-        if let Some(count) = self.playback.as_ref().and_then(|p| p.count)
-            && self.kept.len() == usize::try_from(count).unwrap_or(usize::MAX)
+        if let Some(count) = self.picture.playback.as_ref().and_then(|p| p.count)
+            && self.picture.kept.len() == usize::try_from(count).unwrap_or(usize::MAX)
         {
             let index = next.checked_rem(count).unwrap_or(0);
             let at = usize::try_from(index).unwrap_or(0);
-            if let (Some((_, info)), Some(playing)) = (self.kept.get(at), self.playback.as_mut()) {
+            if let (Some((_, info)), Some(playing)) =
+                (self.picture.kept.get(at), self.picture.playback.as_mut())
+            {
                 let info = FrameInfo { index, count: Some(count), ..*info };
                 if !playing.ends_with(next, info) {
-                    self.ahead = Some(Ahead::Kept(at, info));
+                    self.picture.ahead = Some(Ahead::Kept(at, info));
                 }
             }
             return Ok(());
@@ -693,11 +718,11 @@ impl Session {
         params.frame = Some(next);
         let frame = display.stage(shown)?;
         let (frame, outcome) = decoder.render(params, frame)?;
-        let Some(playing) = self.playback.as_mut() else { return Ok(()) };
+        let Some(playing) = self.picture.playback.as_mut() else { return Ok(()) };
         match outcome.frame {
             Some(drawn) if outcome.failed.is_none() => {
                 if !playing.ends_with(next, drawn) {
-                    self.ahead = Some(Ahead::Drawn(frame, drawn));
+                    self.picture.ahead = Some(Ahead::Drawn(frame, drawn));
                 }
             }
             // A frame that cannot be drawn ends the playback on the frame showing.
@@ -713,20 +738,22 @@ impl Session {
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
     ) -> Result<(), ViewError> {
-        let Some(showing) = self.playback.as_ref().map(playback::Playback::info) else {
+        let Some(showing) = self.picture.playback.as_ref().map(playback::Playback::info) else {
             return Ok(());
         };
-        if !self.keeping || usize::try_from(showing.index).ok() != Some(self.kept.len()) {
+        if !self.picture.keeping
+            || usize::try_from(showing.index).ok() != Some(self.picture.kept.len())
+        {
             return Ok(());
         }
         let each = usize::try_from(shown.size().pixels()).unwrap_or(usize::MAX).saturating_mul(4);
-        if !fits_keep_budget(self.kept.len().saturating_add(1), each) {
+        if !fits_keep_budget(self.picture.kept.len().saturating_add(1), each) {
             self.forget_frames(display, shown)?;
-            self.keeping = false;
+            self.picture.keeping = false;
             return Ok(());
         }
         let kept = display.keep(shown)?;
-        self.kept.push((kept, showing));
+        self.picture.kept.push((kept, showing));
         Ok(())
     }
 
@@ -737,12 +764,12 @@ impl Session {
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
     ) -> Result<(), ViewError> {
-        self.ahead = None;
-        for (kept, _) in self.kept.drain(..) {
+        self.picture.ahead = None;
+        for (kept, _) in self.picture.kept.drain(..) {
             display.release(shown, kept)?;
         }
-        self.keeping = true;
-        self.kept_said = false;
+        self.picture.keeping = true;
+        self.picture.kept_said = false;
         Ok(())
     }
 
@@ -754,25 +781,28 @@ impl Session {
         now: Instant,
     ) -> Result<(), ViewError> {
         // How late this present is against its deadline (measurement output only).
-        let due = self.playback.as_ref().and_then(playback::Playback::next_due);
-        let drawn = match self.ahead.take() {
+        let due = self.picture.playback.as_ref().and_then(playback::Playback::next_due);
+        let drawn = match self.picture.ahead.take() {
             Some(Ahead::Drawn(frame, drawn)) => {
                 display.present(shown, frame)?;
                 drawn
             }
             Some(Ahead::Kept(at, drawn)) => {
-                if let Some((kept, _)) = self.kept.get(at) {
+                if let Some((kept, _)) = self.picture.kept.get(at) {
                     display.present_kept(shown, kept)?;
                 }
-                if !self.kept_said {
-                    self.kept_said = true;
-                    report_timeline(&format!("animation from kept frames={}", self.kept.len()));
+                if !self.picture.kept_said {
+                    self.picture.kept_said = true;
+                    report_timeline(&format!(
+                        "animation from kept frames={}",
+                        self.picture.kept.len()
+                    ));
                 }
                 drawn
             }
             None => return Ok(()),
         };
-        if let Some(playing) = self.playback.as_mut() {
+        if let Some(playing) = self.picture.playback.as_mut() {
             playing.shown(drawn, now);
             if let Some(due) = due {
                 let late = Instant::now().saturating_duration_since(due).as_micros();
@@ -784,21 +814,21 @@ impl Session {
 
     /// Button 1 down, dragged, up: panning a zoomed image.
     fn drag_event(&mut self, event: &UiEvent, window: Size) -> Step {
-        let displayed = self.image.map(|i| self.view.display_size(i));
+        let displayed = self.picture.image.map(|i| self.picture.view.display_size(i));
         match *event {
             UiEvent::Press { x, y, .. } => {
-                self.drag = self.zoom.map(|z| ((x, y), z));
+                self.picture.drag = self.picture.zoom.map(|z| ((x, y), z));
                 Step::Nothing
             }
             UiEvent::Drag { x, y } => {
-                let (Some(((sx, sy), z)), Some(d)) = (self.drag, displayed) else {
+                let (Some(((sx, sy), z)), Some(d)) = (self.picture.drag, displayed) else {
                     return Step::Nothing;
                 };
-                self.zoom = Some(z.panned(f64::from(x - sx), f64::from(y - sy), d, window));
+                self.picture.zoom = Some(z.panned(f64::from(x - sx), f64::from(y - sy), d, window));
                 Step::Redraw
             }
             UiEvent::Release { .. } => {
-                self.drag = None;
+                self.picture.drag = None;
                 Step::Nothing
             }
             UiEvent::Close
@@ -820,14 +850,14 @@ impl Session {
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
     ) -> Result<Step, ViewError> {
-        let (Some(path), Some(image)) = (self.path.clone(), self.image) else {
+        let (Some(path), Some(image)) = (self.picture.path.clone(), self.picture.image) else {
             return Ok(Step::Nothing);
         };
         let note = if display.own_clipboard(shown)? {
             let (tx, rx) = mpsc::channel();
-            let view = self.view;
+            let view = self.picture.view;
             // An animation copies the frame showing (paused on it, or as it plays).
-            let frame = self.playback.as_ref().map(|p| p.frame);
+            let frame = self.picture.playback.as_ref().map(|p| p.frame);
             std::thread::spawn(move || {
                 // The viewer may have moved on: nothing to tell.
                 if tx.send(encode_copy(path, view, frame)).is_err() {}
@@ -839,7 +869,7 @@ impl Session {
         };
         self.skipped.set(note.to_owned());
         let drawn = self.job(display.layout(), shown.size(), false).1;
-        display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+        display.retitle(shown, &self.caption(self.picture.view.display_size(image), drawn))?;
         Ok(Step::Nothing)
     }
 
@@ -876,12 +906,12 @@ impl Session {
         let held = data.filter(|d| !d.is_empty()).and_then(|d| crate::paste::Held::new(&d).ok());
         let Some(held) = held else {
             self.skipped.set("no image on the clipboard".to_owned());
-            let caption = match self.image {
+            let caption = match self.picture.image {
                 Some(image) => {
                     let drawn = self.job(display.layout(), shown.size(), false).1;
-                    self.caption(self.view.display_size(image), drawn)
+                    self.caption(self.picture.view.display_size(image), drawn)
                 }
-                None => title::for_error(&self.name, "no image on the clipboard"),
+                None => title::for_error(&self.picture.name, "no image on the clipboard"),
             };
             display.retitle(shown, &caption)?;
             return Ok(Step::Nothing);
@@ -915,12 +945,12 @@ impl Session {
             let why =
                 if refused { "only local files can be opened" } else { "nothing was dropped" };
             self.skipped.set(why.to_owned());
-            let caption = match self.image {
+            let caption = match self.picture.image {
                 Some(image) => {
                     let drawn = self.job(display.layout(), shown.size(), false).1;
-                    self.caption(self.view.display_size(image), drawn)
+                    self.caption(self.picture.view.display_size(image), drawn)
                 }
-                None => title::for_error(&self.name, why),
+                None => title::for_error(&self.picture.name, why),
             };
             display.retitle(shown, &caption)?;
             return Ok(Step::Nothing);
@@ -990,10 +1020,10 @@ impl Session {
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
     ) -> Result<Step, ViewError> {
-        if let (Some(playing), Some(image)) = (self.playback.as_mut(), self.image) {
+        if let (Some(playing), Some(image)) = (self.picture.playback.as_mut(), self.picture.image) {
             playing.toggle_pause(Instant::now());
             let drawn = self.job(display.layout(), shown.size(), false).1;
-            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+            display.retitle(shown, &self.caption(self.picture.view.display_size(image), drawn))?;
         }
         Ok(Step::Nothing)
     }
@@ -1006,7 +1036,7 @@ impl Session {
         decoder: &mut Decoder,
         forward: bool,
     ) -> Result<Step, ViewError> {
-        if let Some(target) = self.playback.as_ref().and_then(|p| p.step_target(forward)) {
+        if let Some(target) = self.picture.playback.as_ref().and_then(|p| p.step_target(forward)) {
             self.show_frame(display, shown, decoder, target)?;
         }
         Ok(Step::Nothing)
@@ -1020,20 +1050,21 @@ impl Session {
         decoder: &mut Decoder,
         n: u32,
     ) -> Result<(), ViewError> {
-        self.ahead = None;
+        self.picture.ahead = None;
         let (mut params, drawn) = self.job(display.layout(), shown.size(), false);
         // A kept frame is shown as it is: no render, and no replay from frame 0 to step back.
-        let count = self.playback.as_ref().and_then(|p| p.count);
+        let count = self.picture.playback.as_ref().and_then(|p| p.count);
         let index = count.map_or(n, |c| n.checked_rem(c).unwrap_or(0));
-        if let (Some((kept, info)), Some(image)) =
-            (self.kept.get(usize::try_from(index).unwrap_or(usize::MAX)), self.image)
-        {
+        if let (Some((kept, info)), Some(image)) = (
+            self.picture.kept.get(usize::try_from(index).unwrap_or(usize::MAX)),
+            self.picture.image,
+        ) {
             let info = FrameInfo { index, count, ..*info };
-            if let Some(playing) = self.playback.as_mut() {
+            if let Some(playing) = self.picture.playback.as_mut() {
                 playing.paused = true;
                 playing.jumped(info, Instant::now());
             }
-            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+            display.retitle(shown, &self.caption(self.picture.view.display_size(image), drawn))?;
             display.present_kept(shown, kept)?;
             report_timeline(&format!("stepped to kept frame {index}"));
             return Ok(());
@@ -1041,14 +1072,15 @@ impl Session {
         params.frame = Some(n);
         let frame = display.stage(shown)?;
         let (frame, outcome) = decoder.render(params, frame)?;
-        let (Some(info), None, Some(image)) = (outcome.frame, outcome.failed, self.image) else {
+        let (Some(info), None, Some(image)) = (outcome.frame, outcome.failed, self.picture.image)
+        else {
             return Ok(());
         };
-        if let Some(playing) = self.playback.as_mut() {
+        if let Some(playing) = self.picture.playback.as_mut() {
             playing.paused = true;
             playing.jumped(info, Instant::now());
         }
-        display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+        display.retitle(shown, &self.caption(self.picture.view.display_size(image), drawn))?;
         display.present(shown, frame)?;
         Ok(())
     }
@@ -1062,7 +1094,7 @@ impl Session {
         event: UiEvent,
     ) -> Result<Step, ViewError> {
         let window = shown.size();
-        let displayed = self.image.map(|i| self.view.display_size(i));
+        let displayed = self.picture.image.map(|i| self.picture.view.display_size(i));
         let centre = (f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0);
         let scale = |z: Option<Zoom>| match (z, displayed) {
             (Some(z), _) => z.scale,
@@ -1074,9 +1106,9 @@ impl Session {
                 return Step::Nothing;
             }
             if let Some(d) = displayed {
-                let target =
-                    if absolute { factor_or_scale } else { scale(s.zoom) * factor_or_scale };
-                s.zoom = Zoom::about(s.zoom, target, at, d, window);
+                let zoom = s.picture.zoom;
+                let target = if absolute { factor_or_scale } else { scale(zoom) * factor_or_scale };
+                s.picture.zoom = Zoom::about(zoom, target, at, d, window);
             }
             Step::Redraw
         };
@@ -1120,8 +1152,8 @@ impl Session {
             Some(Action::Paste) => self.paste(display, shown, decoder)?,
             Some(Action::View(key)) => {
                 // A flip or a turn fits the image again inside the unchanged window (§4.5).
-                self.zoom = None;
-                self.view = key.apply(self.view);
+                self.picture.zoom = None;
+                self.picture.view = key.apply(self.picture.view);
                 Step::Redraw
             }
             Some(Action::ToggleFullscreen | Action::LeaveFullscreen) => {
@@ -1142,7 +1174,7 @@ impl Session {
                 | Action::Pan(..),
             ) if self.tiled => Step::Nothing,
             Some(Action::Fit) => {
-                self.zoom = None;
+                self.picture.zoom = None;
                 Step::Redraw
             }
             Some(Action::ActualSize) => zoom_to(self, 1.0, true, pointer()?),
@@ -1150,15 +1182,16 @@ impl Session {
             Some(Action::ZoomOut) => zoom_to(self, 1.0 / zoom::STEP, false, pointer()?),
             Some(Action::Navigate(way)) => self.navigate(display, shown, decoder, way)?,
             // Right and Left go to the next and previous image when not zoomed (§4.5).
-            Some(Action::Pan(dx, 0)) if self.zoom.is_none() => {
+            Some(Action::Pan(dx, 0)) if self.picture.zoom.is_none() => {
                 let way = if dx > 0 { folder::Step::Previous } else { folder::Step::Next };
                 self.navigate(display, shown, decoder, way)?
             }
-            Some(Action::Pan(dx, dy)) => match (self.zoom, displayed) {
+            Some(Action::Pan(dx, dy)) => match (self.picture.zoom, displayed) {
                 (Some(z), Some(d)) => {
                     let (ex, ey) =
                         (f64::from(window.width()) / 8.0, f64::from(window.height()) / 8.0);
-                    self.zoom = Some(z.panned(f64::from(dx) * ex, f64::from(dy) * ey, d, window));
+                    self.picture.zoom =
+                        Some(z.panned(f64::from(dx) * ex, f64::from(dy) * ey, d, window));
                     Step::Redraw
                 }
                 _ => Step::Nothing,
@@ -1221,17 +1254,16 @@ impl Session {
             && let Some(ready) = self.prefetch.take(path, window)
         {
             self.opening = None;
-            self.become_image(display, shown, path, name)?;
-            self.image = Some(ready.image);
-            self.playback = ready.first.map(|f| playback::Playback::new(f, Instant::now()));
-            self.note = ready.note;
+            let file = Some(path.to_path_buf());
+            let next = Picture::new(name, file, Some(ready.image), ready.note, ready.first);
+            self.show_picture(display, shown, next)?;
             display.stage_ready(shown, window, ready.server_fd)?;
             let drawn = fit(ready.image, window);
             display.retitle(shown, &self.caption(ready.image, drawn))?;
             display.present(shown, ready.frame)?;
             *decoder = Decoder::spawn(Source::File(path.to_path_buf()));
             if matches!(decoder.probed(), Probed::Failed(_)) {
-                self.image = None;
+                self.picture.image = None;
             }
             self.prefetch_neighbours(display, shown);
             report_navigation(true);
@@ -1242,22 +1274,16 @@ impl Session {
         Ok(Step::Nothing)
     }
 
-    /// The session takes `path` as the image shown, named `name`: view, zoom and any animation
-    /// start afresh, and the old image's kept frames go.
-    fn become_image(
+    /// `next` takes the place of the picture shown, whose kept frames go back to the server.
+    fn show_picture(
         &mut self,
         display: &mut Display,
         shown: &mut cartouche_display::Shown,
-        path: &std::path::Path,
-        name: String,
+        next: Picture,
     ) -> Result<(), ViewError> {
-        self.name = name;
-        self.path = Some(path.to_path_buf());
-        self.view = Orientation::Identity;
-        self.zoom = None;
-        self.drag = None;
-        self.playback = None;
-        self.forget_frames(display, shown)
+        self.forget_frames(display, shown)?;
+        self.picture = next;
+        Ok(())
     }
 
     /// Opens `path` on a worker at `window` (replacing any opening still under way, whose worker
@@ -1313,15 +1339,15 @@ impl Session {
                 if !pending.said && pending.since.elapsed() >= SAY_OPENING {
                     pending.said = true;
                     let what = format!("opening {}", pending.request.name);
-                    let caption = match self.image {
+                    let caption = match self.picture.image {
                         Some(image) => {
                             let drawn = self.job(display.layout(), shown.size(), false).1;
                             format!(
                                 "{} — {what}",
-                                self.caption(self.view.display_size(image), drawn)
+                                self.caption(self.picture.view.display_size(image), drawn)
                             )
                         }
-                        None => title::for_error(&self.name, &what),
+                        None => title::for_error(&self.picture.name, &what),
                     };
                     display.retitle(shown, &caption)?;
                 }
@@ -1336,18 +1362,17 @@ impl Session {
             return Ok(());
         }
         report_navigation(false);
-        self.become_image(display, shown, &request.path, request.name.clone())?;
-        self.image = opened.image;
+        let next =
+            Picture::new(request.name, Some(request.path), opened.image, opened.note, opened.first);
+        self.show_picture(display, shown, next)?;
         self.tiled = opened.tiled;
-        self.note = opened.note;
-        self.playback = opened.first.map(|f| playback::Playback::new(f, Instant::now()));
-        let caption = match (&opened.failed, self.image) {
+        let caption = match (&opened.failed, self.picture.image) {
             (None, Some(image)) => {
                 let drawn = self.job(display.layout(), window, false).1;
-                self.caption(self.view.display_size(image), drawn)
+                self.caption(self.picture.view.display_size(image), drawn)
             }
-            (Some(reason), _) => title::for_error(&self.name, reason),
-            (None, None) => title::for_error(&self.name, "nothing to show"),
+            (Some(reason), _) => title::for_error(&self.picture.name, reason),
+            (None, None) => title::for_error(&self.picture.name, "nothing to show"),
         };
         display.stage_ready(shown, window, opened.server_fd)?;
         display.retitle(shown, &caption)?;
@@ -1412,7 +1437,7 @@ impl Session {
         decoder: &mut Decoder,
     ) -> Result<Step, ViewError> {
         let window = shown.size();
-        let Some(displayed) = self.image.map(|i| self.view.display_size(i)) else {
+        let Some(displayed) = self.picture.image.map(|i| self.picture.view.display_size(i)) else {
             return Ok(Step::Nothing);
         };
         // Maximized or fullscreen, the window manager owns the size and refuses another (owner's
@@ -1434,11 +1459,11 @@ impl Session {
         let max = self.config.tile_max;
         if !max.admits(displayed) {
             let why = format!("too large to tile (tile_max {}×{})", max.width, max.height);
-            let drawn = zoom::layout(self.zoom, displayed, window).0.image;
+            let drawn = zoom::layout(self.picture.zoom, displayed, window).0.image;
             display.retitle(shown, &format!("{} — {why}", self.caption(displayed, drawn)))?;
             return Ok(Step::Nothing);
         }
-        self.zoom = None;
+        self.picture.zoom = None;
         self.tiled = true;
         let Some(doubled) = tiled_size(window, self.area, managed) else {
             self.untiled = None;
@@ -1471,10 +1496,10 @@ impl Session {
         // says why. (It used to change nothing, which left the window stuck in fullscreen when
         // the render at the old size failed: owner's test, M7.)
         if let Some(reason) = outcome.failed {
-            self.image = None;
-            display.retitle(shown, &title::for_error(&self.name, &reason))?;
-        } else if let Some(image) = self.image {
-            display.retitle(shown, &self.caption(self.view.display_size(image), drawn))?;
+            self.picture.image = None;
+            display.retitle(shown, &title::for_error(&self.picture.name, &reason))?;
+        } else if let Some(image) = self.picture.image {
+            display.retitle(shown, &self.caption(self.picture.view.display_size(image), drawn))?;
         }
         match fullscreen {
             Some(on) => display.present_fullscreen(shown, frame, target, on)?,
@@ -1497,24 +1522,25 @@ impl Session {
         window: Size,
         fast: bool,
     ) -> (JobParams, Size) {
-        let (plan, viewport, drawn) = match self.image.map(|i| self.view.display_size(i)) {
-            None => (Plan { window, image: window }, None, window),
-            Some(displayed) if self.tiled => (Plan { window, image: window }, None, displayed),
-            Some(displayed) => {
-                let (plan, viewport) = zoom::layout(self.zoom, displayed, window);
-                (plan, viewport, plan.image)
-            }
-        };
+        let (plan, viewport, drawn) =
+            match self.picture.image.map(|i| self.picture.view.display_size(i)) {
+                None => (Plan { window, image: window }, None, window),
+                Some(displayed) if self.tiled => (Plan { window, image: window }, None, displayed),
+                Some(displayed) => {
+                    let (plan, viewport) = zoom::layout(self.picture.zoom, displayed, window);
+                    (plan, viewport, plan.image)
+                }
+            };
         let params = JobParams {
             plan,
             layout,
             margin: self.config.background,
             transparency: self.config.transparency.clone(),
-            view: self.view,
+            view: self.picture.view,
             fast,
             viewport,
-            tiled: self.tiled && self.image.is_some(),
-            frame: self.playback.as_ref().map(|p| p.frame),
+            tiled: self.tiled && self.picture.image.is_some(),
+            frame: self.picture.playback.as_ref().map(|p| p.frame),
         };
         (params, drawn)
     }
@@ -1533,16 +1559,16 @@ impl Session {
         let (params, drawn) = self.job(display.layout(), shown.size(), fast);
         let frame = display.stage(shown)?;
         let (frame, outcome) = decoder.render(params, frame)?;
-        let Some(image) = self.image else {
+        let Some(image) = self.picture.image else {
             // An error window: the logo again, at the new size.
             display.present(shown, frame)?;
             return Ok(false);
         };
-        let displayed = self.view.display_size(image);
+        let displayed = self.picture.view.display_size(image);
         if let Some(reason) = outcome.failed {
             // The old frame stays; the staged one is released by the next stage.
             drop(frame);
-            self.image = None;
+            self.picture.image = None;
             display.retitle(shown, &format!("{} — {reason}", self.caption(displayed, drawn)))?;
             return Ok(false);
         }
@@ -1553,14 +1579,14 @@ impl Session {
 
     /// The title for the image `displayed` (its full size as now turned) shown at `drawn`.
     fn caption(&self, displayed: Size, drawn: Size) -> String {
-        let mut caption = title::for_image(&self.name, displayed, drawn);
+        let mut caption = title::for_image(&self.picture.name, displayed, drawn);
         for extra in [
             self.nav.as_ref().and_then(Navigation::position).map(|(at, of)| format!("{at}/{of}")),
             self.skipped.take_note(),
-            title::view(self.view),
+            title::view(self.picture.view),
             self.tiled.then(|| "tiled".to_owned()),
-            self.playback.as_ref().and_then(playback::Playback::title),
-            self.note.clone(),
+            self.picture.playback.as_ref().and_then(playback::Playback::title),
+            self.picture.note.clone(),
             self.config_error.map(|e| format!("config error: {e}")),
         ]
         .into_iter()

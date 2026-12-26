@@ -10,6 +10,25 @@ plant_unsafe_call() {
   printf '\n/// # Safety\n/// None.\npub unsafe fn raw() {}\npub fn planted() {\n    // SAFETY: none needed.\n    unsafe { raw() }\n}\n' \
     >> crates/pipeline/src/plan.rs
 }
+# The gate no longer takes its lock, so a second one could run beside it.
+plant_two_gates_at_once() {
+  sed -i '/^flock -n 9 /d' check
+}
+plant_errexit_lost_in_substitution() {
+  sed -i '/^shopt -s inherit_errexit$/d' tools/wait-for
+}
+plant_named_file_missing() {
+  printf '\n// As tools/gone-away does.\n' >> crates/app/src/args.rs
+}
+# No crate is young when it is wanted, so the limit moves, and what was noted before is not read.
+plant_young_locked_version() {
+  # shellcheck disable=SC2016 # written into crate-ages, and run there
+  sed -i 's/^MIN_DAYS=7$/MIN_DAYS=99999/; s/^seen=.*/seen=$(mktemp)/' tools/crate-ages
+}
+plant_test_never_ends() {
+  sed -i 's/^        assert_eq!(super::threads().get(), cores.min(4));$/&\n        loop {\n            std::hint::spin_loop();\n        }/' \
+    crates/format/src/threads.rs
+}
 plant_script_unwrapped() {
   sed -i '/^{$/d; /^}$/d' tools/wait-for
 }
@@ -348,7 +367,7 @@ plant_navigation_ignores_content() {
 
 # M5b: Right and Left navigate only when zoomed, not when fitted.
 plant_arrows_never_navigate() {
-  sed -i 's/^            Some(Action::Pan(dx, 0)) if self.zoom.is_none() => {$/            Some(Action::Pan(dx, 0)) if self.zoom.is_some() => {/' crates/app/src/view.rs
+  sed -i 's/^            Some(Action::Pan(dx, 0)) if self.picture.zoom.is_none() => {$/            Some(Action::Pan(dx, 0)) if self.picture.zoom.is_some() => {/' crates/app/src/view.rs
 }
 
 # M5b: the folder sorted backwards.
@@ -480,7 +499,7 @@ plant_frames_early() {
 
 # M6: the frame cache is filled but never played from: every pass renders again.
 plant_kept_never_played() {
-  sed -i 's/^            \&\& self.kept.len() == usize::try_from(count).unwrap_or(usize::MAX)$/            \&\& self.kept.len() == usize::MAX/' crates/app/src/view.rs
+  sed -i 's/^            \&\& self.picture.kept.len() == usize::try_from(count).unwrap_or(usize::MAX)$/            \&\& self.picture.kept.len() == usize::MAX/' crates/app/src/view.rs
 }
 
 # M6: the frame cache's budget doubled.

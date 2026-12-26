@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# No crate version younger than MIN_DAYS days in any lockfile here (TC-4): a hijacked release is
+# mostly found and withdrawn within days. An exact pin does not hold what lies under it, which cargo
+# resolves to the newest allowed. The time is the registry's own (`pubtime` in its index). A version
+# old enough stays so, so each is asked about once and then noted in .cache/crate-ages; the network
+# is needed only for a new one. A gate step.
+{
+set -euo pipefail
+shopt -s inherit_errexit
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+# A week: the standard's own figure for npm (TC-4).
+MIN_DAYS=7
+seen=.cache/crate-ages
+mkdir -p .cache
+touch "$seen"
+locked=$(awk '
+  /^\[\[package\]\]$/ { name = version = "" }
+  /^name = / { gsub(/"/, "", $3); name = $3 }
+  /^version = / { gsub(/"/, "", $3); version = $3 }
+  /^source = "registry\+https:\/\/github.com\/rust-lang\/crates.io-index"$/ { print name " " version }
+' Cargo.lock probe/Cargo.lock fuzz/Cargo.lock | LC_ALL=C sort -u)
+count=$(wc -l <<<"$locked")
+# deny.toml refuses other registries; this wants the list not to be empty by accident (TS-6).
+((count > 20)) || { printf 'crate-ages: only %s versions found in the lockfiles\n' "$count"; exit 1; }
+limit=$(date -u -d "-$MIN_DAYS days" +%Y-%m-%dT%H:%M:%SZ)
+new=$(grep -vxFf "$seen" <<<"$locked" || true)
+index=$(mktemp -d)
+trap 'rm -rf "$index"' EXIT
+urls=()
+while IFS=' ' read -r name _; do
+  [[ -n "$name" ]] || continue
+  case ${#name} in
+    1 | 2) path=${#name}/$name ;;
+    3) path=3/${name:0:1}/$name ;;
+    *) path=${name:0:2}/${name:2:2}/$name ;;
+  esac
+  urls+=(-o "$index/$name" "https://index.crates.io/${path,,}")
+done <<<"$new"
+if ((${#urls[@]} > 0)); then
+  curl -fsS --proto '=https' --parallel --parallel-max 8 --max-time 20 --retry 2 "${urls[@]}" ||
+    { printf 'crate-ages: the registry did not answer for every new version\n'; exit 1; }
+fi
+fail=0 asked=0
+while IFS=' ' read -r name version; do
+  [[ -n "$name" ]] || continue
+  asked=$((asked + 1))
+  published=$(jq -r --arg v "$version" 'select(.vers == $v) | .pubtime // ""' "$index/$name")
+  if ! [[ "$published" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z$ ]]; then
+    printf 'crate-ages: the registry gives no time for %s %s\n' "$name" "$version"
+    fail=1
+  elif [[ "$published" > "$limit" ]]; then
+    printf 'crate-ages: %s %s is younger than %s days (%s)\n' "$name" "$version" "$MIN_DAYS" "$published"
+    fail=1
+  else
+    printf '%s %s\n' "$name" "$version" >>"$seen"
+  fi
+done <<<"$new"
+if ((fail)); then exit 1; fi
+printf 'crate-ages: %s locked versions, all at least %s days old (%s asked about now)\n' \
+  "$count" "$MIN_DAYS" "$asked"
+exit
+}

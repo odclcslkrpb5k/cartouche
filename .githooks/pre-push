@@ -8,6 +8,7 @@
 # git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
 refused=0

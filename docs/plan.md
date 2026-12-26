@@ -631,8 +631,39 @@ app's own first frame as "correct", or that copies xfwm4's damage rule, proves n
 
 ## 7. Paranoid Rust rules
 
-The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/22236319bd066d518cf23c2f0409a01cd8ef82e2/appendices/rust.md)
+The [Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/2f925ff0997968fb251b430bdbba0f41ed371e76/appendices/rust.md)
 applies in full.
+
+### The standard at 2f925ff (2026-12-25)
+
+About 150 commits since `2223631`, all read. What they changed here:
+
+- **CD-8, state replaced together is one value** (Eliminate): what belongs to the picture shown was 12
+  fields of the session, reset one by one in three places. It is now one `Picture`, made whole for each
+  new picture. No field had been forgotten so far.
+- **SH-10, one gate at a time** (Engineer): `./check` takes a lock and refuses a second run in the same
+  copy (step "one gate at a time"; plant `two_gates_at_once`).
+- **SH-14** (Engineer): `inherit_errexit` in every script, without which a step that fails inside `$(...)`
+  is passed over (check-structure §8; plant `errexit_lost_in_substitution`). `./dev` shows the output of
+  the image build that failed, where it used to build again to show it.
+- **TC-4, the age of every locked version** (Engineer): `tools/crate-ages`, a gate step, refuses one
+  younger than 7 days, by the registry's own time (plant `young_locked_version`). The youngest of the 59
+  was 14 days old.
+- **DE-9, the installer from the files to be published** (Engineer): `tools/publish` runs it first in a
+  clean container of the same Ubuntu, with no network.
+- **TS-7, a file that is named is there** (Engineer): check-structure §9b (plant `named_file_missing`).
+- **TS-5, SH-11, a mutant's verdict** (Engineer): the first failed test ends the others, and the last
+  run's results go before anything can refuse the new run. A test that never ends fails after 3 minutes
+  (`.config/nextest.toml`; plant `test_never_ends`).
+- **TS-6, the fuzzer's own count** (Engineer): `tools/fuzz` wants its line `Done N runs`, and takes the
+  targets' names from cargo-fuzz.
+- **AD-2, unreviewed panics are marked** (Engineer): `panic-sites --record` marks each line it adds, and
+  the gate refuses the mark.
+- **Met before:** CD-10 and BD-11 (a decoder reads nothing outside its bytes, and an SVG opens no file
+  it names), BD-10's meters (in paranoid-codecs), features in every step (`--all-features`), `Xvfb
+  -noreset`, AG-17 (§11 records the owner's decisions).
+- **Not for this project:** what concerns databases, rewrites (AD-8, AD-9), and files a user cannot
+  get back (TS-25: Cartouche writes none).
 
 ### The standard at 2223631 (2026-12-20)
 
@@ -1505,6 +1536,10 @@ Added 2026-12-12 (requirements for later milestones):
     other formats may do; HEIC may do twice as much.
   - **Also at `8921e92`:** the decoder says on how many threads a film is read, which a test now holds
     (Engineer; plant avif_film_on_one_thread). The other decoders' code is that of `bb06d65`.
+- **paranoid-codecs `d8d6697` (2026-12-25):** from `8921e92`, mostly tests of AV1's
+  headers and exact work. Two changes to its code, both read: a unit where a time begins is never left out
+  for its layer, and a frame's references are no longer checked twice for size and colours (its header is
+  still refused for both, `frame.rs`).
 
 ## 12. Known risks
 

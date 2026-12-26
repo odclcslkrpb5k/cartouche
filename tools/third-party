@@ -13,6 +13,7 @@
 # repository's, the nearest one above it in the checkout. Adapted from Jackstay's tools/third-party.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 
 cd "$(dirname "$0")/.."

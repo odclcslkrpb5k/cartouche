@@ -9,7 +9,8 @@ ceiling-seconds: 2700
 # is given; the tests its reason names must exist; and it must not stop at the formatter.
 uncounted: Cargo.lock probe/Cargo.lock fuzz/Cargo.lock fuzz/corpus/decode
 named-in: tests > *.rs
-quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
+quick-step: format > *.rs > rustfmt --check {changed}
+quick-step: format > rustfmt.toml > cargo fmt --all --check
 places: script_unwrapped > 2
 places: git_crate_twice > 2
 places: hidden_character_after_latin1 > 2
@@ -30,6 +31,11 @@ places: empty_fuzz_corpus > 0
 strand: misspelled_lint > lint_without_canary
 strand: zoom_never_nearest > stale_plant
 
+two_gates_at_once|one gate at a time|the gate does not hold its lock
+errexit_lost_in_substitution|structure|does not start with set -euo pipefail, then shopt
+named_file_missing|structure|names a file that is not there
+young_locked_version|age of locked versions|is younger than
+test_never_ends|tests|TIMEOUT .*threads::tests::
 unsafe_call|structure|unsafe outside the allowed files
 script_unwrapped|structure|tools/wait-for: the body does not start with \{ \(SH-14\)
 gif_partial_refused|tests|an_animation_cut_short_plays_its_whole_frames

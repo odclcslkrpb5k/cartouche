@@ -16,6 +16,7 @@
 # cut short, bash has nothing complete to run.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 
 main() {
   local repo=odclcslkrpb5k/cartouche

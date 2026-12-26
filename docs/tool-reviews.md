@@ -5,6 +5,12 @@ Dockerfile has pinned; the gate refuses a pin with none. The owner's condition f
 of ours (2026-12-21): as good or better, and rejected if it misses a bug or a class of bug that ours
 catches.
 
+## 2f925ff0997968fb251b430bdbba0f41ed371e76
+
+From: 5a8147f19e31cc54417c7ba9dce738c72fc3e8ab
+Ran: the diff, read (two commits change the tools: 50a5428 prove-checks, f31d654 panic-sites); their 73 tests; panic-sites on Cartouche, and with a function planted that can panic in two ways; --applies-only on our plants
+Found: nothing. The panic list is the one 5a8147f made. Both planted panics were new lines, then marked unreviewed by --record, and --check refused them until read. {changed} gives the formatter only the files a plant changed: --applies-only takes 33 s beside a build. rust-checks has no change
+
 ## 5a8147f19e31cc54417c7ba9dce738c72fc3e8ab
 
 From: 15ccb14763ffa8fcf5cf26bbd9bac6c45b5b4655

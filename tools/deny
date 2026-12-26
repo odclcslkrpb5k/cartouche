@@ -6,6 +6,7 @@
 # graph is cargo's whole build graph. Adapted from Jackstay's ./check.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 mirror=.cache/deny-graph

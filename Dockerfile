@@ -65,7 +65,7 @@ ENV FUZZ_NIGHTLY=${FUZZ_NIGHTLY}
 
 # prove-checks, panic-sites and rust-checks, from the standard's own tools at a reviewed commit
 # (TC-3, AD-7): review what changed before moving the hash, in docs/tool-reviews.md (a gate step).
-ARG STANDARD_TOOLS=5a8147f19e31cc54417c7ba9dce738c72fc3e8ab
+ARG STANDARD_TOOLS=2f925ff0997968fb251b430bdbba0f41ed371e76
 RUN cargo install --locked --root /usr/local \
       --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "${STANDARD_TOOLS}" \
       prove-checks panic-sites rust-checks \

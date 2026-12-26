@@ -5,6 +5,7 @@
 #   ./dev tools/quick
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/.cache/target"

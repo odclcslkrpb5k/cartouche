@@ -6,6 +6,7 @@
 # Runs inside the build container.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 src=crates/lint-canary/src/lib.rs
 

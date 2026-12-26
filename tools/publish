@@ -11,6 +11,7 @@
 # and SHA256SUMS of them all.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 repo=odclcslkrpb5k/cartouche
 die() { printf 'publish: %s\n' "$*" >&2; exit 1; }
@@ -34,6 +35,15 @@ mkdir -p "$dist"
 cp "$bin" data/cartouche.desktop.in assets/icons/hicolor/scalable/apps/cartouche.svg LICENSE \
   THIRD-PARTY-NOTICES.md "$dist/"
 (cd "$dist" && sha256sum cartouche cartouche.desktop.in cartouche.svg LICENSE THIRD-PARTY-NOTICES.md >SHA256SUMS)
+
+# The installer, run from the very files to be published, in a clean container of the Ubuntu they are
+# for (DE-9): a library only the build container has would show here, not on a user's machine.
+# shellcheck disable=SC2016 # for the container's shell, not this one
+said=$(docker run --rm --network none -v "$PWD/$dist:/dist:ro" -v "$PWD/install.sh:/install.sh:ro" \
+  -e CARTOUCHE_FROM=/files "$(sed -n 's/^FROM //p' Dockerfile)" \
+  bash -ec 'cp -r /dist /files; bash /install.sh; "$HOME/.local/bin/cartouche" --version') ||
+  die "the installer fails in a clean container"
+[[ "$said" == "cartouche $hash" ]] || die "installed in a clean container, the program says '$said'"
 
 gh release create "$hash" --repo "$repo" --target "$full" --latest --title "Cartouche $hash" \
   --notes "Built from $full on Ubuntu 26.04 (x86_64); the full gate passed (lints, tests, the flicker gate under Xvfb, licence checks, an install test). It opens HEIC, which a plain build from source does not.

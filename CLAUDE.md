@@ -13,8 +13,8 @@ The plan is [`docs/plan.md`](docs/plan.md). Durable agent context goes in `docs/
 ## House standard
 
 [Paranoid TypeScript](https://github.com/odclcslkrpb5k/paranoid-typescript), core plus the
-[Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/22236319bd066d518cf23c2f0409a01cd8ef82e2/appendices/rust.md).
-Last read at `22236319bd066d518cf23c2f0409a01cd8ef82e2`. The standard is maintained elsewhere;
+[Paranoid Rust appendix](https://github.com/odclcslkrpb5k/paranoid-typescript/blob/2f925ff0997968fb251b430bdbba0f41ed371e76/appendices/rust.md).
+Last read at `2f925ff0997968fb251b430bdbba0f41ed371e76`. The standard is maintained elsewhere;
 send it proposals, never edit it.
 
 Every fix, control and action item names its rung on the Hierarchy of Defect Controls
@@ -51,11 +51,12 @@ Licence: MIT.
   plant with every new control. `--applies-only` (a gate step) checks only that every plant still
   changes the code; the full run is part of each milestone's definition of done, since a plant
   can still apply and yet no longer be caught. It wants about 13 GB of disk.
-- `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`.
+- `./dev panic-sites [--record]`: the reviewed panic inventory, `docs/panic-sites.txt`. `--record` marks
+  each new line `unreviewed: `: remove the panic, or read the line and then take the mark away.
 - `./dev rust-checks test-floor --record --all-features`: run it after adding tests. The gate wants each test
   binary's count to be exactly the one in `tools/test-floor.txt`. It also runs rust-checks for
   hidden characters, constants and lints.
-- These three tools are the standard's (`tools/rust`), pinned in the Dockerfile. Before moving the
+- These three tools are the standard's own, pinned in the Dockerfile. Before moving the
   hash, review what changed and write it up in `docs/tool-reviews.md` (AD-7; a gate step). Send
   flaws there, never patch them here.
 - `./dev tools/xtest [RUNS]`: the flicker gate alone, under Xvfb with xfwm4. It runs the

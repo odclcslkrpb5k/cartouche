@@ -13,6 +13,7 @@
 # for the images in `compared` below.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 die() { printf 'desktop-bench: %s\n' "$*" >&2; exit 1; }
 tar=.cache/desktop-bench.tar
@@ -37,6 +38,7 @@ pack() {
 #!/usr/bin/env bash
 # run.sh check | run RUNS: from tools/desktop-bench of Cartouche.
 set -euo pipefail
+shopt -s inherit_errexit
 cd "$(dirname "$0")"
 export DISPLAY=${DISPLAY:-:0} XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}
 printf 'viewer: %s\n' "$(./cartouche --version)"

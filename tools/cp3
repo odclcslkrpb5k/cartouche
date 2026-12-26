@@ -4,6 +4,7 @@
 # tests to unwind whatever the profile says, and a member's [profile] is silently ignored.
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 cargo build --release --locked -p cartouche-cp3 --quiet

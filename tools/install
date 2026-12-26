@@ -8,6 +8,7 @@
 # The binary is the gate's (.cache/target/release/cartouche, or CARTOUCHE_PREBUILT).
 {
 set -euo pipefail
+shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 prefix=$HOME/.local
 uninstall=0

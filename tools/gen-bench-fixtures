@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Benchmark images for tools/bench (docs/plan.md §6): photo-like (plasma and noise), JPEGs 4:2:0
+# Benchmark images for tools/desktop-bench (docs/plan.md §6): photo-like (plasma and noise), JPEGs 4:2:0
 # as cameras write them (M0's first fixtures were 4:4:4 by accident; this refuses that), written
 # to .cache/bench. Run in the build container: ./dev tools/gen-bench-fixtures
 {
 set -euo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 out=.cache/bench
