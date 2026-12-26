@@ -37,6 +37,9 @@ In priority order:
    no torn or half-drawn frame.
 3. **Minimal UI:** the window holds the image and nothing else. State goes in the window title.
 
+**Not here: video** (owner, 2026-12-26). Cartouche plays pictures that move: silent, short, held in memory,
+with no timeline. What has sound, or wants seeking, is for an app of its own in the same family.
+
 Goal 2 limits how goal 1 is met. A progressive "show something, then refine" approach is ruled
 out by design (§4.3), not by tuning.
 
