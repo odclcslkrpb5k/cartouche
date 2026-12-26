@@ -338,13 +338,13 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 
 | Feature | Keys and mouse | Notes |
 |---|---|---|
-| Fit to window | `0`, `F`, `KP_0` | **fit never upscales** |
+| Fit to window | `0`, `F` (Shift+f), `KP_0` | **fit never upscales** |
 | Actual size (1:1) | `1`, `KP_1` | centred on the pointer if over the image |
 | Zoom | wheel (owner, 2026-12-14), `plus`/`KP_Add`, `minus`/`KP_Subtract` | about the pointer; smooth below 300%, nearest-neighbour from 300% |
 | Pan | drag, arrows when zoomed | copies from a pre-rendered pixmap at that zoom |
 | Next / previous | Right/Left (not zoomed), Page Down/Up | the wheel zooms instead (owner, 2026-12-14) |
 | First / last | Home / End | |
-| Fullscreen | `F11`, double-click without movement | pre-staged (§4.2) |
+| Fullscreen | `f` (owner, 2026-12-26), `F11`, double-click without movement | pre-staged (§4.2) |
 | Animation pause / play | Space | |
 | Animation frame step | `period` / `comma` by keysym, from any level | backwards from the frames held (§5) |
 | Close the window, immediately | `q`, `w`, Ctrl+Q, Ctrl+W (owner, 2026-12-12) | no confirmation, no teardown work first |

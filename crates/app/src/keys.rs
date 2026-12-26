@@ -11,7 +11,7 @@ pub(crate) enum Action {
     Close,
     /// `m`, `v`, `r`, `R`: a new view transform (owner, 2026-12-12).
     View(ViewKey),
-    /// F11 (and a double click): fullscreen on or off (docs/plan.md §4.5).
+    /// `f` (owner, 2026-12-26), F11 (and a double click): fullscreen on or off (docs/plan.md §4.5).
     ToggleFullscreen,
     /// Escape: leave fullscreen; it never closes the window.
     LeaveFullscreen,
@@ -70,7 +70,7 @@ pub(crate) fn action(keysym: u32, ctrl: bool) -> Option<Action> {
         (0x76, false) => Some(Action::View(ViewKey::FlipVertical)),
         (0x72, false) => Some(Action::View(ViewKey::RotateClockwise)),
         (0x52, false) => Some(Action::View(ViewKey::RotateCounterClockwise)),
-        (0xffc8, _) => Some(Action::ToggleFullscreen),
+        (0xffc8, _) | (0x66, false) => Some(Action::ToggleFullscreen),
         (0x30 | 0x46 | 0xffb0 | 0xff9e, false) => Some(Action::Fit),
         (0x74, false) => Some(Action::ToggleTile),
         (0x20, false) => Some(Action::TogglePause),
@@ -124,6 +124,8 @@ mod tests {
         assert_eq!(action(0x76, true), Some(Action::Paste), "Ctrl+V is paste, not a flip");
         assert_eq!(action(0x61, false), None);
         assert_eq!(action(0xffc8, false), Some(Action::ToggleFullscreen), "F11");
+        assert_eq!(action(0x66, false), Some(Action::ToggleFullscreen), "f");
+        assert_eq!(action(0x66, true), None, "Ctrl+F is not f");
         assert_eq!(action(0xff1b, false), Some(Action::LeaveFullscreen), "Escape never closes");
         assert_eq!(action(0x30, false), Some(Action::Fit), "0");
         assert_eq!(action(0x74, false), Some(Action::ToggleTile), "t");

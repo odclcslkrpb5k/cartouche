@@ -48,11 +48,11 @@ cartouche --from-clipboard     # the image on the clipboard
 |---|---|
 | Right, Left, Page Down, Page Up | next or previous image (Right and Left pan when zoomed) |
 | Home, End | first or last image |
-| `0`, `F` | fit the window (never enlarged) |
+| `0`, Shift+F | fit the window (never enlarged) |
 | `1` | actual size, about the pointer |
 | wheel, `+`, `-` | zoom about the pointer |
 | drag, arrows | pan when zoomed |
-| F11, double-click | fullscreen; Escape leaves it |
+| `f`, F11, double-click | fullscreen on or off; Escape leaves it |
 | `m`, `v` | flip horizontally, vertically |
 | `r`, `R` | rotate clockwise, counter-clockwise |
 | `t` | tile a small image (textures, patterns) |
