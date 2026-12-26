@@ -1573,6 +1573,10 @@ Added 2026-12-12 (requirements for later milestones):
     libjpeg and browsers read it, and not refused.
   - **Films** need HEVC's prediction between pictures, a large new part, and wait for the owner. No photo of a phone or
     camera tried here needs them.
+- **paranoid-codecs `97ba1df` (2026-12-26):** from `eb0e26f`. HEIC and AVIF stills faster, asked for here as decoding
+  is nearly all of their time to open (docs/perf-baseline.md, "HEIC"). By its own count a HEIC photo in one frame
+  takes 47% fewer instructions and AVIF photos 12 to 19% fewer, with the same output; no new `unsafe`. Its changes to
+  HEIF and HEVC were read. JPEG XL mixes spot inks of a single lossy frame into its light, as libjxl does.
 
 ## 12. Known risks
 
