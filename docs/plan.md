@@ -1639,3 +1639,14 @@ P = performance reviewer, D = display and design reviewer, B = build and process
 | Wall-clock gate; M0 measured without `overflow-checks` (B) | Counters gate; re-measure on the shipping profile | Engineer |
 | Spike lineage (B) | Excluded now; deleted at M1 behind a tag | Eliminate |
 | Rust 1.99.0 against the appendix's 1.99.1 (B) | 1.99.1 | Administer |
+- **The first paint was the bare margin colour, now and then (2026-12-26):** the flicker gate failed once in
+  `animation-timing`, and it was the viewer. Since M4b the background became the margin colour in the same batch
+  as the map. The window manager shows the window when it gets to that, and the server paints it with the
+  background of that moment: black, until the repaint about a millisecond later. With a compositor too. The first
+  frame now stays the background until the server says that it has painted the window (Expose), or the window
+  changes size (Eliminate, for a window shown at the size asked for).
+  - **Shown:** with xfwm4 held until the viewer had asked, and the viewer then stopped, every start was black on
+    both paths. 120 ordinary starts, half of them on a busy machine, showed it in none. The gate now forces that
+    order (`tools/viewer-held`; plant margin_before_first_paint).
+  - **Left:** a window manager that gives another size, as tiling ones do, can show the frame tiled, where it was
+    the margin colour, until the frame of that size is drawn.

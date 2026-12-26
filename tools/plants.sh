@@ -96,6 +96,11 @@ plant_push_guard_allows_no_verify() {
   sed -i "s/^no_verify=.*/no_verify='^planted-never-matches\$'/" .claude/hooks/guard-push
 }
 
+# The background is the margin colour before the window manager has shown the window.
+plant_margin_before_first_paint() {
+  sed -i 's/^        shown.background = Background::FirstFrame;$/&\n        self.settle_background(shown)?;/' crates/display/src/x11.rs
+}
+
 # The names in a commit's message are looked for, and it is taken all the same.
 plant_name_guard_takes_messages() {
   # shellcheck disable=SC2016 # the hook's own text, not ours to expand

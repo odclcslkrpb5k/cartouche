@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Runs the viewer for the flicker gate with the order of a slow window manager: the window manager
+# is held until the viewer has asked for its first frame, then the viewer is stopped, for good, and
+# the window manager goes on. What shows is what the viewer's requests alone make the server paint:
+# a repaint a moment later cannot hide a wrong one (docs/plan.md §4.1).
+#   tools/viewer-held WM_PID LOG VIEWER ARGS...    (the probe kills the viewer; LOG is its timeline)
+{
+set -euo pipefail
+shopt -s inherit_errexit
+wm=$1 log=$2
+shift 2
+: >"$log"
+kill -STOP "$wm"
+(
+  # Whatever happens, the window manager goes on: the scenarios after this one need it.
+  trap 'kill -CONT "$wm"' EXIT
+  # At most 4 seconds (the probe looks for the window for 5), looking often: tools/wait-for looks
+  # every 5 seconds. $$ is the viewer: exec below keeps the process.
+  for _ in {1..200}; do
+    if grep -q ' presented=' "$log"; then
+      kill -STOP "$$"
+      exit
+    fi
+    sleep 0.02
+  done
+  # Not held, it would pass for the wrong reason.
+  echo "viewer-held: no first frame in 4 seconds" >&2
+  kill -KILL "$$"
+) &
+CARTOUCHE_TIMELINE_T0=1 exec "$@" >"$log" 2>&1
+exit
+}

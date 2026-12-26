@@ -328,6 +328,17 @@ pub struct Shown {
     /// A kept frame showing in place of `pixmap` (an animation played from the cache):
     /// Expose repaints from it.
     showing: Option<u32>,
+    background: Background,
+}
+
+/// What the server paints where the window has no picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Background {
+    /// The first frame, until the server has painted the window with it
+    /// ([`Display::present_first`]): then the margin colour is due.
+    FirstFrame,
+    /// The margin colour, or a frame made ready for a resize, which sets the margin colour after.
+    Other,
 }
 
 /// A presented frame kept on the server (an animation's frame cache, docs/plan.md §4.5): shown
@@ -740,6 +751,7 @@ impl Display {
                 drawn: size,
                 awaiting: None,
                 showing: None,
+                background: Background::Other,
             },
             memory,
         ))
@@ -769,21 +781,33 @@ impl Display {
         } else {
             self.conn.map_window(shown.window)?;
         }
-        // From now on the background is the margin colour, and later frames are copied in: a
-        // resize then fills new area with that colour (bit gravity Center keeps the old picture
-        // centred), never a tiled copy of the image (plan §4.2). The window keeps its pixels;
-        // Expose repaints copy them from the retained pixmap (a repaint, not a present).
+        // Once the window has been painted the background is the margin colour, and later frames
+        // are copied in: a resize then fills new area with that colour (bit gravity Center keeps
+        // the old picture centred), never a tiled copy of the image (plan §4.2). The window keeps
+        // its pixels; Expose repaints copy them from the retained pixmap (a repaint, not a
+        // present). Not here: the window manager puts the window on screen when it gets to it,
+        // and the server paints it then, with the background of that moment. Changed here, it was
+        // the bare margin colour until the repaint (2026-12-26).
         let [r, g, b] = margin;
         let pixel = u32::from_le_bytes(self.layout.encode(r, g, b));
         self.margin_pixel = pixel;
-        let colour = ChangeWindowAttributesAux::new().background_pixel(pixel);
-        self.conn.change_window_attributes(shown.window, &colour)?;
+        shown.background = Background::FirstFrame;
         let gc = self.conn.generate_id()?;
         self.conn.create_gc(gc, shown.window, &CreateGCAux::new().graphics_exposures(0))?;
         self.gc = Some(gc);
         self.conn.flush()?;
         shown.presented = Some(frame);
         shown.showing = None;
+        Ok(())
+    }
+
+    /// Makes the margin colour the window's background, if its first frame still is.
+    fn settle_background(&mut self, shown: &mut Shown) -> Result<(), DisplayError> {
+        if std::mem::replace(&mut shown.background, Background::Other) == Background::FirstFrame {
+            let colour = ChangeWindowAttributesAux::new().background_pixel(self.margin_pixel);
+            self.conn.change_window_attributes(shown.window, &colour)?;
+            self.conn.flush()?;
+        }
         Ok(())
     }
 
@@ -881,6 +905,8 @@ impl Display {
             .background_pixmap(pixmap)
             .bit_gravity(Gravity::BIT_FORGET);
         self.conn.change_window_attributes(shown.window, &staging)?;
+        // This background stays until the resize has happened, which sets the margin colour.
+        shown.background = Background::Other;
         match how {
             Resize::Fullscreen(on) => {
                 let a = self.atoms;
@@ -1641,6 +1667,7 @@ impl Display {
                         }
                     }
                     if let Some(size) = size.filter(|s| *s != shown.size) {
+                        self.settle_background(shown)?;
                         shown.size = size;
                         return Ok(Some(UiEvent::Resized(size)));
                     }
@@ -1733,8 +1760,10 @@ impl Display {
         Ok(())
     }
 
-    /// Repaints an exposed area from the frame on screen, centred in the window.
-    fn repaint(&mut self, shown: &Shown, e: &ExposeEvent) -> Result<(), DisplayError> {
+    /// Repaints an exposed area from the frame on screen, centred in the window. The server has
+    /// painted the window by then, so its first frame need not be the background any more.
+    fn repaint(&mut self, shown: &mut Shown, e: &ExposeEvent) -> Result<(), DisplayError> {
+        self.settle_background(shown)?;
         let Some(gc) = self.gc else { return Ok(()) };
         let offset = |window: u32, drawn: u32| {
             i32::try_from(window).unwrap_or(0).saturating_sub(i32::try_from(drawn).unwrap_or(0)) / 2

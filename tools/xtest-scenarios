@@ -13,6 +13,7 @@ fail=0
 # no word of why (2026-12-22).
 trap 'printf "xtest: stopped at line %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
 xfwm4 --compositor=off >"$out/xfwm4.log" 2>&1 &
+wm=$!
 # "window id": with no window manager xprop answers "no such atom on any window". 30 seconds: on a
 # loaded machine one start in 404 took 8 (2026-12-22).
 tools/wait-for 30 bash -c "xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'" ||
@@ -58,6 +59,13 @@ for scenario in "fills|640x400|640x400" "floor|50x30|128x128"; do
     # shellcheck disable=SC2086
     if ! "$probe" pixel $path --expect "$ref" --runs "$runs" -- "$app" "--pattern=$image"; then
       printf "xtest: FAILED pixel: %s\n" "$label"; fail=1
+    fi
+    # The window manager slower than the viewer, and no repaint after (2026-12-26). Once: the
+    # order is forced, not waited for.
+    # shellcheck disable=SC2086
+    if ! "$probe" pixel $path --expect "$ref" --runs 1 -- \
+        tools/viewer-held "$wm" "$out/held.log" "$app" "--pattern=$image"; then
+      printf "xtest: FAILED pixel, first paint: %s\n" "$label"; fail=1
     fi
   done
 done
