@@ -89,7 +89,7 @@ plant_nul_in_source() {
 plant_unquoted_shell_variable() {
   # Inside the braces: after them, the structure step refuses the script first (SH-14).
   # shellcheck disable=SC2016 # the $1 is the planted bug
-  sed -i 's/^set -euo pipefail$/&\nls $1/' tools/wait-for
+  sed -i 's/^shopt -s inherit_errexit$/&\nls $1/' tools/wait-for
 }
 # The hook's bypass pattern made to match nothing; the script stays shellcheck-clean.
 plant_push_guard_allows_no_verify() {
@@ -781,7 +781,7 @@ plant_allocation_beside_reviewed() {
 # A pipe whose reader stops at the first line: it kills the writer now and then, and the script with it.
 plant_pipe_stops_early() {
   # shellcheck disable=SC2016 # the planted text, not ours to expand
-  sed -i 's/^set -euo pipefail$/&\nfirst=$(ls | head -1)\n: "$first"/' tools/wait-for
+  sed -i 's/^shopt -s inherit_errexit$/&\nfirst=$(ls | head -1)\n: "$first"/' tools/wait-for
 }
 
 # A QOI cut short is shown as if all of it were there.
