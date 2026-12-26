@@ -132,6 +132,8 @@ release_without_heic|install (into a throwaway prefix, and out)|the release buil
 heic_on_by_default|without build options|HEVC is built in though nobody asked for it
 heic_work_as_any_other|tests|a_picture_may_take_twice_the_work_of_others_and_no_more
 heic_left_out_unsaid|tests|a_picture_with_something_not_known_about_it_says_so
+install_download_unnamed|install (into a throwaway prefix, and out)|the installer does not say what it is downloading
+install_download_unbounded|install (into a throwaway prefix, and out)|a download that stands still was not given up
 install_exec_bare|install (into a throwaway prefix, and out)|does not name the installed binary by its full path
 nothing_exits|display (Xvfb flicker gate)|xtest: FAILED (pixel|oracle): nothing
 window_icon_missing|display (Xvfb flicker gate)|xtest: FAILED: the window has no icon

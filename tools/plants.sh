@@ -514,6 +514,15 @@ plant_heic_left_out_unsaid() {
   sed -i 's/image.missing.is_nothing()/!image.missing.damaged/' crates/format-heic/src/lib.rs
 }
 
+# The installer waits in silence, not naming the file it is on.
+plant_install_download_unnamed() {
+  # shellcheck disable=SC2016 # $f is install.sh's text, matched literally
+  sed -i '/^      say "downloading \$f /d' install.sh
+}
+# The installer waits for ever on a connection that stands still.
+plant_install_download_unbounded() {
+  sed -i 's/ --speed-limit 1000 --speed-time 15//' install.sh
+}
 # M7: the installer leaves Exec naming a bare program, not the installed binary.
 plant_install_exec_bare() {
   # shellcheck disable=SC2016 # $bindir is install.sh's text, matched literally

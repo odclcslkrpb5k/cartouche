@@ -9,6 +9,9 @@
 #   CARTOUCHE_FROM=<dir>      install files from <dir> instead of downloading (tools/install)
 #   CARTOUCHE_ANY_OS=1        skip the Ubuntu 26.04 check
 #
+# It names each step before it starts it, so the last line printed is the one it is on. A download
+# that cannot connect in 10 s, or stands still for 15 s, ends the install with an error.
+#
 # Everything is inside main(), called on the last line: if the download of this script is
 # cut short, bash has nothing complete to run.
 {
@@ -60,11 +63,18 @@ Or build from source: see https://github.com/$repo#building"
     # Expanded now: `src` is local and gone by the time the EXIT trap runs.
     # shellcheck disable=SC2064 # expanded now on purpose (above)
     trap "rm -rf '$src'" EXIT
-    local f
-    for f in cartouche cartouche.desktop.in cartouche.svg LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS; do
-      curl -fsSL --proto '=https' --tlsv1.2 -o "$src/$f" "$base/$f" \
-        || die "download failed: $base/$f"
+    local f n=0
+    local files=(cartouche cartouche.desktop.in cartouche.svg LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS)
+    say "downloading ${version:-the latest release} from github.com/$repo"
+    for f in "${files[@]}"; do
+      n=$((n + 1))
+      say "downloading $f ($n of ${#files[@]}) ..."
+      curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --speed-limit 1000 --speed-time 15 \
+        -o "$src/$f" "$base/$f" \
+        || die "download failed: $base/$f
+Nothing was changed. If the connection stalled, run the same command again."
     done
+    say "checking the downloads against SHA256SUMS ..."
     # Catches corrupted or truncated downloads. (The sums come from the same release, so
     # this is not a defence against a compromised GitHub account.)
     (cd "$src" && sha256sum --quiet --strict -c SHA256SUMS) || die "checksum mismatch"
@@ -76,6 +86,7 @@ Or build from source: see https://github.com/$repo#building"
   done
   chmod 755 "$src/cartouche"
   local got
+  say "starting the program, for its version and what it opens ..."
   got=$("$src/cartouche" --version) || die "the binary doesn't run here (missing libraries?)"
 
   # What this build opens, by its own account (HEIC is a build option). A release from before
@@ -88,6 +99,7 @@ Or build from source: see https://github.com/$repo#building"
 
   local bindir=$prefix/bin appdir=$prefix/share/applications
   local icondir=$prefix/share/icons/hicolor/scalable/apps
+  say "copying the files into $prefix ..."
   mkdir -p "$bindir" "$appdir" "$icondir"
   # Copy beside the target, then rename over it: atomic, and running instances keep the old
   # file instead of seeing a half-written one.
@@ -99,9 +111,11 @@ Or build from source: see https://github.com/$repo#building"
   cp "$src/cartouche.svg" "$icondir/.cartouche.svg.new"
   mv -f "$icondir/.cartouche.svg.new" "$icondir/cartouche.svg"
   if command -v gtk-update-icon-cache >/dev/null && [[ -f $prefix/share/icons/hicolor/index.theme ]]; then
+    say "updating the icon cache ..."
     gtk-update-icon-cache -q "$prefix/share/icons/hicolor" 2>/dev/null || true
   fi
   if command -v update-desktop-database >/dev/null; then
+    say "updating the list of applications ..."
     update-desktop-database "$appdir" 2>/dev/null || true
   fi
 

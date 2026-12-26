@@ -2,13 +2,15 @@
 # Installs the release build into a throwaway prefix through install.sh and removes it again
 # (tools/install): the desktop file is valid, names the installed binary by its full path and
 # the icon, lists the types the binary opens (one it cannot open would be a lie in the file manager's
-# "Open With", and one missing is never sent here), HEIC too, and the binary runs. Gate step, after the release build.
+# "Open With", and one missing is never sent here), HEIC too, and the binary runs. Then a download that
+# stands still: the installer must say which file it is on, and give up. Gate step, after the release build.
 {
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
 prefix=$(mktemp -d)
-trap 'rm -rf "$prefix"' EXIT
+server=""
+trap '[[ -z $server ]] || kill "$server" 2>/dev/null; rm -rf "$prefix"' EXIT
 sed 's|@BIN@|/usr/bin/cartouche|g; s|@MIME_TYPES@|image/png;|' data/cartouche.desktop.in >"$prefix/template.desktop"
 desktop-file-validate "$prefix/template.desktop" || fail "the desktop file template is not valid"
 rm "$prefix/template.desktop"
@@ -40,6 +42,34 @@ tools/install --prefix "$prefix" --uninstall 2>/dev/null
 for f in bin/cartouche share/applications/cartouche.desktop share/icons/hicolor/scalable/apps/cartouche.svg; do
   [[ ! -e "$prefix/$f" ]] || fail "uninstall left $f"
 done
-printf 'test-install: installed, checked and removed\n'
+
+# A server that takes the connection and never answers, in GitHub's place: a `curl` found first on
+# the PATH sends the installer's own command there, with its own limits.
+python3 -c '
+import socket, sys, time
+s = socket.create_server(("127.0.0.1", 0))
+print(s.getsockname()[1], flush=True)
+time.sleep(120)' >"$prefix/port" &
+server=$!
+tools/wait-for 10 test -s "$prefix/port" || fail "the test server did not start"
+mkdir "$prefix/stub"
+cat >"$prefix/stub/curl" <<STUB
+#!/usr/bin/env bash
+args=("\${@/#https:\/\/github.com/http://127.0.0.1:$(<"$prefix/port")}")
+exec $(command -v curl) "\${args[@]/#=https/=http}"
+STUB
+chmod 755 "$prefix/stub/curl"
+status=0
+HOME=$prefix/home PATH=$prefix/stub:$PATH CARTOUCHE_PREFIX=$prefix/stalled CARTOUCHE_ANY_OS=1 \
+  timeout 40 bash install.sh 2>"$prefix/stall" || status=$?
+[[ $status != 124 ]] || fail "a download that stands still was not given up"
+if [[ $status != 1 ]] || ! grep -q 'too slow' "$prefix/stall" ||
+  ! grep -q 'download failed: .*/cartouche$' "$prefix/stall"; then
+  cat "$prefix/stall" >&2
+  fail "a stalled download did not end in its error"
+fi
+grep -qxF "downloading cartouche (1 of 6) ..." "$prefix/stall" || fail "the installer does not say what it is downloading"
+[[ ! -e "$prefix/stalled" ]] || fail "a failed download left something installed"
+printf 'test-install: installed, checked and removed; a stalled download is named and given up\n'
 exit
 }
