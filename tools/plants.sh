@@ -887,7 +887,7 @@ plant_step_back_reads_all_again() {
 
 # Every frame of an animation is held, however many there are.
 plant_frames_held_without_end() {
-  sed -i 's/^        while self.bytes > self.most /        while self.bytes > usize::MAX /' crates/app/src/animated.rs
+  sed -i 's/^        self.bytes = self.bytes.saturating_add(bytes_of(&frame));$/        self.bytes = self.bytes.saturating_add(0);/' crates/app/src/animated.rs
 }
 
 # The version of a file's first brand is taken for a brand, and what is no AVIF for one.

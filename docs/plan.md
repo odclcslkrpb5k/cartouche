@@ -1169,7 +1169,8 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   millisecond or two of their deadlines; what the compositor adds to photon is not measured
   (xfwm4 gives no frame-timing feedback, §6).
   **Copying an animation (2026-12-16):** Ctrl+C copies the frame showing, paused or playing
-  (the helper composes that frame in full), not the still image; tested against ImageMagick's
+  (the helper composes that frame in full), not the still image, and never more than
+  that one frame (owner, 2026-12-26: "Ctrl+C should only ever copy out a single frame"); tested against ImageMagick's
   composition of the disposal GIF's frame 2.
   **The gate under load (2026-12-15).** The clipboard scenarios failed now and then while other
   sessions loaded the host. Reproduced with busy loops in the container, and explained by the
@@ -1232,7 +1233,7 @@ headers are parsed into `ImageInfo` once, and refused over `Limits` before alloc
   The handoff is tested against the probe's fake clipboard manager (`cartouche-probe manager`:
   takes `CLIPBOARD_MANAGER`, answers the viewer's `SAVE_TARGETS` by fetching `image/png`,
   confirms, writes the PNG): Ctrl+C then `q`, and the manager must hold the file's pixels. The
-  owner confirmed the handoff to Jackstay. **Not yet:** an animation copies its still image.
+  owner confirmed the handoff to Jackstay.
   **M8b (2026-12-15): Ctrl+V and `--from-clipboard`.** The window asks the clipboard's owner
   for `TARGETS`, then the first it offers of `image/png` and every other type the registry
   decodes; the answer is received whole or by INCR, within 5 s and the 512 MiB file limit (data
