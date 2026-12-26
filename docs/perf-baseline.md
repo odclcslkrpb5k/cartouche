@@ -523,8 +523,26 @@ flicker captures and zero title-bar lead in all 210 runs.** Visible, in ms:
 | SVG, plain / with text | 132.4 / 158.5, 159.4 / 198.4 | |
 
 - Most runs were in slow mode (see "M2 re-measure"), as before.
-- 24 MP baseline is 13 ms behind the older release; its runs range over 90 ms, so it needs a longer
-  run to tell from noise.
+- 24 MP baseline is 13 ms behind the older release: real, see the next section.
 - One run in 210 stands out: the first of the AVIF grid took 2188 ms, 2128 of them decoding, and the
-  others at most about 480. It was the second window of all. Not explained.
+  others at most about 480. It was the second window of all. Not seen again, see the next section.
 - An AVIF of one frame is the slowest: AV1 itself is read on one thread.
+
+## The two questions left open (2026-12-26), n=40
+
+`probe screen` on the same laptop over ssh: `26a1b69` by turns with the release `799a6a8`, 210 runs in 4 min.
+Firefox closed two minutes before, load average 0.9 at the start. **Zero flicker captures and zero title-bar
+lead in all 210 runs.** Visible and the helper's `decode_us`, in ms:
+
+| Case | Runs | Visible, median / p90 / max | Decode, median |
+|---|---|---|---|
+| 24 MP baseline JPEG, `799a6a8` | 40 | 203.6 / 221.1 / 230.7 | 133.2 |
+| the same, `26a1b69` | 40 | 219.0 / 243.3 / 278.7 | 154.7 |
+| the same again, `26a1b69` | 40 | 217.6 / 228.6 / 247.5 | 151.9 |
+| 12 MP AVIF, a grid of twelve | 80 | 415 / 477 / 538.8 | 337 |
+| the same, viewer and file newly copied each time | 10 | 390 / 407 / 452.0 | 311 |
+
+- **24 MP baseline JPEG** opens 10 to 15 ms later than with jpeg-decoder, all of it decoding. That is the
+  cost found when paranoid-jpeg was adopted (+16 to +23 ms; plan §11, 2026-12-20), within the owner's bar.
+- **The 2188 ms run of the AVIF grid** did not come again in 90 runs, not with files just copied either. It
+  came seconds after Firefox was closed, which goes on using processors while it ends; that is a guess.

@@ -59,7 +59,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
   files=(crates/pipeline/src/*.rs crates/metadata/src/*.rs crates/format/src/*.rs
     crates/format-jpeg/src/lib.rs crates/format-png/src/lib.rs crates/display/src/layout.rs
     crates/app/src/helper.rs crates/app/src/config.rs crates/app/src/title.rs
-    crates/app/src/decode.rs crates/app/src/zoom.rs crates/app/src/folder.rs
+    crates/app/src/animated.rs crates/app/src/decode.rs crates/app/src/zoom.rs crates/app/src/folder.rs
     crates/app/src/view/playback.rs crates/app/src/view/prefetch.rs
     crates/format-qoi/src/lib.rs crates/format-pnm/src/lib.rs
     crates/format-bmp/src/lib.rs crates/format-tga/src/lib.rs crates/format-ico/src/lib.rs

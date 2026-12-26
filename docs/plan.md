@@ -343,7 +343,7 @@ target size → orientation folded into the final BGRX write into the SHM segmen
 | First / last | Home / End | |
 | Fullscreen | `F11`, double-click without movement | pre-staged (§4.2) |
 | Animation pause / play | Space | |
-| Animation frame step | `period` / `comma` by keysym, from any level | backwards replays from a checkpoint (§5) |
+| Animation frame step | `period` / `comma` by keysym, from any level | backwards from the frames held (§5) |
 | Close the window, immediately | `q`, `w`, Ctrl+Q, Ctrl+W (owner, 2026-12-12) | no confirmation, no teardown work first |
 | Leave fullscreen | Escape | Escape doesn't close the window |
 | Flip horizontally | `m` (owner) | a view transform, not an edit: the file is never touched |
@@ -559,8 +559,8 @@ pub struct ImageInfo {
   - Frames are composed in full before they're cached. Delays of ≤ 10 ms are clamped to 100 ms,
     as browsers do; a 20 ms delay stays 20 ms. A test checks this against browser behaviour.
   - Frames are scheduled on absolute deadlines.
-  - GIF and APNG have no keyframes, so stepping backwards uses composed checkpoints every N
-    frames, within the cache budget, or replays from frame 0.
+  - No format here can be read backwards, so stepping back shows a frame still held, or replays from
+    frame 0, which holds the frames before it anew (§11, 2026-12-26).
 - **Sniffing:** the registry is ordered by magic strength. SVG is content-sniffed within the
   first 4 KiB (BOM, XML declaration and comments allowed), and SVGZ is gzip plus that check. TGA,
   which has no magic, is accepted only when the extension says `.tga` and the full header
@@ -1540,6 +1540,22 @@ Added 2026-12-12 (requirements for later milestones):
   headers and exact work. Two changes to its code, both read: a unit where a time begins is never left out
   for its layer, and a frame's references are no longer checked twice for size and colours (its header is
   still refused for both, `frame.rs`).
+- **paranoid-codecs `12b7b2c` (2026-12-26):** from `d8d6697`, tests of AV1 that mutants showed were missing,
+  and lines that did nothing taken out. One change for files that are not valid: a long number has at most
+  19 zeros, as AV1 says, not 20.
+- **Stepping back (owner, 2026-12-26: "Proceed"):** the server's cache holds a film whole or not at all, within
+  96 MiB (M6). In a longer one every step back read the film from its first frame. The helper now holds the
+  last frames it drew, up to 256 MiB (`animated.rs`: about ten of 4K, forty of 1080p). A step back to one of
+  them reads nothing; a step to before them all reads from the first once, and holds those before it for the
+  steps after (Eliminate, for the steps within them; plants step_back_reads_all_again,
+  frames_held_without_end). A film that fits is read once, however often it plays.
+  - **Speed,** a step back from frame 50 of a 1080p film, a release build on talos beside other work: AVIF
+    5.4 to 5.8 s before, WebP 3.1 to 3.2 s; to a frame held, under a microsecond. Drawing it comes on top.
+  - **Not chosen:** the state of each decoder kept every N frames. Every format would have to give it, and a
+    step would still read up to N frames.
+  - **Memory:** only the image showing holds more than one frame; neighbours drawn ahead draw their first.
+- **HEIC, asked of paranoid-codecs (2026-12-26):** pictures laid over others (`iovl`) are on its list. Films
+  need HEVC's prediction between pictures, a large new part, and wait for the owner.
 
 ## 12. Known risks
 

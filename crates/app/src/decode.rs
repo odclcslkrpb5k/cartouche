@@ -2,11 +2,11 @@
 //! or in a worker thread when the helper cannot be started. Panics are caught here too (ER-5);
 //! the helper process additionally contains aborts, stack overflows and hangs.
 
+use crate::animated::{Animated, HELD_BYTES};
 use crate::config::Transparency;
 use cartouche_display::FrameMemory;
 use cartouche_format::{
-    Animation, Channels, Extent, Format, FormatError, Frame as AnimFrame, ImageInfo, Limits,
-    Orientation, Passes, PixelLayout, Raster, Size,
+    Channels, Extent, Format, ImageInfo, Limits, Orientation, PixelLayout, Raster, Size,
 };
 use cartouche_pipeline::{
     Backdrop, Plan, Pyramid, RenderError, Rendered, Underlay, Viewport, contain, render_image,
@@ -88,61 +88,13 @@ pub(crate) struct Outcome {
     pub(crate) frame: Option<FrameInfo>,
 }
 
-/// An animation being drawn: the frame it gave last with that frame's index in the pass, and
-/// the frames in a pass once one pass has ended.
-pub(crate) struct Animated {
-    anim: Box<dyn Animation>,
-    at: Option<(u32, AnimFrame)>,
-    count: Option<u32>,
-}
-
-impl Animated {
-    /// Frame `n` of the pass, wrapping past its end: from the frame given last when `n` is that
-    /// one or later, from the start when it is earlier (GIF and APNG have no keyframes).
-    /// Also gives the frames in a pass (once known) and the passes in all (0: forever).
-    fn frame(&mut self, n: u32) -> Result<(u32, Option<u32>, u32, &AnimFrame), FormatError> {
-        let mut want = match self.count {
-            Some(count) => n.checked_rem(count).unwrap_or(0),
-            None => n,
-        };
-        if self.at.as_ref().is_some_and(|(i, _)| *i > want) {
-            self.anim.restart()?;
-            self.at = None;
-        }
-        while self.at.as_ref().is_none_or(|(i, _)| *i != want) {
-            if let Some(frame) = self.anim.next_frame()? {
-                let i = self.at.as_ref().map_or(0, |(i, _)| i.saturating_add(1));
-                self.at = Some((i, frame));
-            } else {
-                {
-                    // The pass ended before `want`: the count is known now; wrap.
-                    let count = self.at.as_ref().map_or(0, |(i, _)| i.saturating_add(1));
-                    if count == 0 {
-                        return Err(FormatError::Corrupt("an animation with no frames"));
-                    }
-                    self.count = Some(count);
-                    want = want.checked_rem(count).unwrap_or(0);
-                    self.anim.restart()?;
-                    self.at = None;
-                }
-            }
-        }
-        let passes = match self.anim.passes() {
-            Passes::Forever => 0,
-            Passes::Times(n) => n.max(1),
-        };
-        let (i, frame) = self.at.as_ref().ok_or(FormatError::Corrupt("an animation frame"))?;
-        Ok((*i, self.count, passes, frame))
-    }
-}
-
 /// Forgets an animation whose first frame cannot be shown, so that the file is shown as a still: AVIF
 /// has a picture besides its film, and a still is what is shown of one that cannot be set up.
 fn still_if_it_cannot_play(loaded: &mut Loaded, frame: Option<u32>) {
     let (Loaded::Image { animated, .. }, Some(n)) = (loaded, frame) else { return };
     // (What it draws is kept for the render that follows.)
     let fails = animated.as_deref_mut().is_some_and(|own| {
-        own.at.is_none() && !matches!(contain(|| own.frame(n).is_ok()), Ok(true))
+        own.at_the_start() && !matches!(contain(|| own.frame(n).is_ok()), Ok(true))
     });
     if fails {
         *animated = None;
@@ -240,7 +192,7 @@ pub(crate) fn load(source: &Source) -> (Loaded, Probed) {
                             .ok()
                             .and_then(Result::ok)
                             .flatten()
-                            .map(|anim| Box::new(Animated { anim, at: None, count: None }));
+                            .map(|anim| Box::new(Animated::new(anim, HELD_BYTES)));
                     let probed = Probed::Image {
                         shown,
                         animated: animated.is_some(),
@@ -626,7 +578,8 @@ mod tests {
 
     #[test]
     fn a_film_whose_first_frame_cannot_be_shown_is_shown_as_the_still() {
-        use super::{Animated, JobParams, Loaded, Source, load, render};
+        use super::{JobParams, Loaded, Source, load, render};
+        use crate::animated::Animated;
         use crate::config::Transparency;
         use cartouche_display::FrameMemory;
         use cartouche_format::{Animation, FormatError, Frame, Passes, PixelLayout, Size};
@@ -651,8 +604,7 @@ mod tests {
             let (mut loaded, _probed) = load(&Source::File(png.clone()));
             let Loaded::Image { animated, .. } = &mut loaded else { panic!("an image") };
             if broken {
-                *animated =
-                    Some(Box::new(Animated { anim: Box::new(Broken), at: None, count: None }));
+                *animated = Some(Box::new(Animated::new(Box::new(Broken), 0)));
             }
             let params = JobParams {
                 plan: Plan { window: size, image: size },
@@ -671,6 +623,57 @@ mod tests {
         };
         let still = draw(false, None);
         assert_eq!(draw(true, Some(0)), still);
+    }
+
+    #[test]
+    fn a_film_that_breaks_after_its_first_frame_says_so_and_is_still_a_film() {
+        use super::{JobParams, Loaded, Source, load, render};
+        use crate::animated::Animated;
+        use crate::config::Transparency;
+        use cartouche_display::FrameMemory;
+        use cartouche_format::{
+            Animation, Channels, FormatError, Frame, Passes, PixelLayout, Raster, Size,
+        };
+        use cartouche_pipeline::Plan;
+        struct Breaks(Option<Frame>);
+        impl Animation for Breaks {
+            fn next_frame(&mut self) -> Result<Option<Frame>, FormatError> {
+                self.0.take().map(Some).ok_or(FormatError::Truncated)
+            }
+            fn restart(&mut self) -> Result<(), FormatError> {
+                Ok(())
+            }
+            fn passes(&self) -> Passes {
+                Passes::Forever
+            }
+        }
+        let png =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/fixtures/png/rgb8.png");
+        let size = Size::new(64, 48).unwrap();
+        let raster = Raster::new(size, Channels::Rgb, vec![9; 64 * 48 * 3]).unwrap();
+        let film = Breaks(Some(Frame { raster, delay_ms: 40 }));
+        let (mut loaded, _probed) = load(&Source::File(png));
+        let Loaded::Image { animated, .. } = &mut loaded else { panic!("an image") };
+        *animated = Some(Box::new(Animated::new(Box::new(film), 0)));
+        let (mut frame, _fd) = FrameMemory::new(64 * 48 * 4).unwrap();
+        let mut draw = |n: u32| {
+            let params = JobParams {
+                plan: Plan { window: size, image: size },
+                layout: PixelLayout::Bgrx,
+                margin: [0, 0, 0],
+                transparency: Transparency::Checker,
+                view: Orientation::Identity,
+                fast: false,
+                viewport: None,
+                tiled: false,
+                frame: Some(n),
+            };
+            let outcome = render(&mut loaded, &params, &mut frame);
+            (outcome.failed.is_some(), outcome.frame.map(|own| own.index))
+        };
+        assert_eq!(draw(0), (false, Some(0)));
+        assert_eq!(draw(1), (true, None), "the second frame, which cannot be read");
+        assert_eq!(draw(0), (false, Some(0)), "the first is there still");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Cartouche, a small, fast, flicker-free image viewer (docs/plan.md).
 
+mod animated;
 mod args;
 mod config;
 mod decode;

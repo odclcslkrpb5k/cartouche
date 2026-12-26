@@ -877,7 +877,17 @@ plant_avif_frame_of_any_shape() {
 
 # A file whose animation cannot begin is an error, though it has a still.
 plant_broken_film_is_no_still() {
-  sed -i 's/own.at.is_none() \&\& !matches/own.at.is_some() \&\& !matches/' crates/app/src/decode.rs
+  sed -i 's/own.at_the_start() \&\& !matches/!own.at_the_start() \&\& !matches/' crates/app/src/decode.rs
+}
+
+# Only the last frame of an animation is held: each step back reads the film from its start.
+plant_step_back_reads_all_again() {
+  sed -i 's/^        while self.bytes > self.most /        while self.bytes > 0 /' crates/app/src/animated.rs
+}
+
+# Every frame of an animation is held, however many there are.
+plant_frames_held_without_end() {
+  sed -i 's/^        while self.bytes > self.most /        while self.bytes > usize::MAX /' crates/app/src/animated.rs
 }
 
 # The version of a file's first brand is taken for a brand, and what is no AVIF for one.
