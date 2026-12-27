@@ -1581,6 +1581,25 @@ Added 2026-12-12 (requirements for later milestones):
   is nearly all of their time to open (docs/perf-baseline.md, "HEIC"). By its own count a HEIC photo in one frame
   takes 47% fewer instructions and AVIF photos 12 to 19% fewer, with the same output; no new `unsafe`. Its changes to
   HEIF and HEVC were read. JPEG XL mixes spot inks of a single lossy frame into its light, as libjxl does.
+- **The first paint was the bare margin colour, now and then (2026-12-26):** the flicker gate failed once in
+  `animation-timing`, and it was the viewer. Since M4b the background became the margin colour in the same batch
+  as the map. The window manager shows the window when it gets to that, and the server paints it with the
+  background of that moment: black, until the repaint about a millisecond later. With a compositor too. The first
+  frame now stays the background until the server says that it has painted the window (Expose), or the window
+  changes size (Eliminate, for a window shown at the size asked for).
+  - **Shown:** with xfwm4 held until the viewer had asked, and the viewer then stopped, every start was black on
+    both paths. 120 ordinary starts, half of them on a busy machine, showed it in none. The gate now forces that
+    order (`tools/viewer-held`; plant margin_before_first_paint).
+  - **Left:** a window manager that gives another size, as tiling ones do, can show the frame tiled, where it was
+    the margin colour, until the frame of that size is drawn.
+- **The gate waits a minute for its lock (2026-12-26):** the plant helper_kill_disabled leaves a stand-in for a
+  hung helper alive for 30 seconds, holding the gate's lock, and the gate refused at once: every plant after it
+  in a full run was refused and not judged (Engineer).
+- **paranoid-codecs `94b91b3` (2026-12-27):** from `97ba1df`. Nearly all of it is film and sound for Capstan, in
+  crates that are not built here. HEVC now decodes films, and a still by the same code: about 7% fewer instructions
+  by its own count. Timed here by turns, 24 times each on a machine with other work, decoding took a median of 327 ms
+  and not 354 for a HEIC photo in squares, 722 and not 796 in one frame; an AVIF grid the same. One new crate comes with it,
+  `paranoid-reel`: read, as was the way of a still picture through HEVC, but not the parts for films.
 
 ## 12. Known risks
 
@@ -1639,17 +1658,3 @@ P = performance reviewer, D = display and design reviewer, B = build and process
 | Wall-clock gate; M0 measured without `overflow-checks` (B) | Counters gate; re-measure on the shipping profile | Engineer |
 | Spike lineage (B) | Excluded now; deleted at M1 behind a tag | Eliminate |
 | Rust 1.99.0 against the appendix's 1.99.1 (B) | 1.99.1 | Administer |
-- **The first paint was the bare margin colour, now and then (2026-12-26):** the flicker gate failed once in
-  `animation-timing`, and it was the viewer. Since M4b the background became the margin colour in the same batch
-  as the map. The window manager shows the window when it gets to that, and the server paints it with the
-  background of that moment: black, until the repaint about a millisecond later. With a compositor too. The first
-  frame now stays the background until the server says that it has painted the window (Expose), or the window
-  changes size (Eliminate, for a window shown at the size asked for).
-  - **Shown:** with xfwm4 held until the viewer had asked, and the viewer then stopped, every start was black on
-    both paths. 120 ordinary starts, half of them on a busy machine, showed it in none. The gate now forces that
-    order (`tools/viewer-held`; plant margin_before_first_paint).
-  - **Left:** a window manager that gives another size, as tiling ones do, can show the frame tiled, where it was
-    the margin colour, until the frame of that size is drawn.
-- **The gate waits a minute for its lock (2026-12-26):** the plant helper_kill_disabled leaves a stand-in for a
-  hung helper alive for 30 seconds, holding the gate's lock, and the gate refused at once: every plant after it
-  in a full run was refused and not judged (Engineer).
