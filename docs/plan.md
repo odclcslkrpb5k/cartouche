@@ -1650,3 +1650,6 @@ P = performance reviewer, D = display and design reviewer, B = build and process
     order (`tools/viewer-held`; plant margin_before_first_paint).
   - **Left:** a window manager that gives another size, as tiling ones do, can show the frame tiled, where it was
     the margin colour, until the frame of that size is drawn.
+- **The gate waits a minute for its lock (2026-12-26):** the plant helper_kill_disabled leaves a stand-in for a
+  hung helper alive for 30 seconds, holding the gate's lock, and the gate refused at once: every plant after it
+  in a full run was refused and not judged (Engineer).

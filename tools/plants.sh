@@ -12,7 +12,7 @@ plant_unsafe_call() {
 }
 # The gate no longer takes its lock, so a second one could run beside it.
 plant_two_gates_at_once() {
-  sed -i '/^flock -n 9 /d' check
+  sed -i '/^flock -w 60 9 /d' check
 }
 plant_errexit_lost_in_substitution() {
   sed -i '/^shopt -s inherit_errexit$/d' tools/wait-for
