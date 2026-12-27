@@ -197,20 +197,18 @@ fn heic_decode_peak_stays_within_its_ceiling() {
 #[cfg(feature = "heic")]
 #[test]
 fn heic_layers_decode_peak_stays_within_its_ceiling() {
-    // Measured 20 (2026-12-26): what they are laid on, and one of them at a time.
+    // Measured 19 to 22 on two threads and more (2026-12-27; 20 on one): what they are laid on, and one of them at a time.
     let per = peak_per_pixel("large-layers.heic");
-    assert!(per <= 20, "{per} bytes a pixel");
+    assert!(per <= 22, "{per} bytes a pixel");
 }
 
-#[test]
-fn a_film_of_avif_takes_no_more_than_the_viewer_budgets() {
-    // Drawn ahead it is only the first frame. Later ones are made of up to eight that are held.
-    // Measured up to 26, 37 and 46 on four threads (2026-12-25), transparent and in 4:4:4; on one 22, 32 and 40.
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/large/large-film.avif");
+/// What a film of three frames takes in all by the end of each, in bytes a pixel, and what is budgeted for it.
+fn film_peaks(name: &str) -> (Vec<u64>, u64) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/large").join(name);
     let data: std::sync::Arc<[u8]> = std::fs::read(path).unwrap().into();
     let format = cartouche_formats::sniff_named(&data, None).unwrap();
     let info = format.probe(&data, Limits::default()).unwrap();
-    let mut film = format.animation(data, &info, Limits::default()).unwrap().expect("a film");
+    let mut film = format.animation(data, &info, Limits::default()).unwrap().unwrap();
     let mut peaks = Vec::new();
     reset_peak();
     let before = peak_resident_bytes();
@@ -219,8 +217,23 @@ fn a_film_of_avif_takes_no_more_than_the_viewer_budgets() {
         peaks.push(used.saturating_sub(SLACK).div_ceil(info.stored.pixels()));
     }
     assert_eq!(peaks.len(), 3);
-    let said = u64::from(format.peak_bytes_a_pixel(true));
+    (peaks, format.peak_bytes_a_pixel(true).into())
+}
+
+#[test]
+fn a_film_of_avif_takes_no_more_than_the_viewer_budgets() {
+    // Drawn ahead it is only the first frame. Later ones are made of up to eight that are held.
+    // Measured up to 26, 37 and 46 on four threads (2026-12-25), transparent and in 4:4:4; on one 22, 32 and 40.
+    let (peaks, said) = film_peaks("large-film.avif");
     assert!(peaks[0] <= said && peaks[2] <= 49, "{peaks:?} bytes a pixel, and {said} budgeted");
+}
+
+#[cfg(feature = "heic")]
+#[test]
+fn a_film_of_heic_takes_no_more_than_the_viewer_budgets() {
+    // Measured up to 18, 26 and 26 (2026-12-27), transparent and in 4:4:4; on one thread 18, 24 and 25.
+    let (peaks, said) = film_peaks("large-film.heic");
+    assert!(peaks[0] <= said && peaks[2] <= 27, "{peaks:?} bytes a pixel, and {said} budgeted");
 }
 
 #[test]

@@ -903,7 +903,37 @@ plant_frames_held_without_end() {
 
 # HEIC pictures laid over each other are budgeted as one alone.
 plant_heic_layers_not_budgeted() {
-  sed -i 's/^        20$/        18/' crates/format-heic/src/lib.rs
+  sed -i 's/^        22$/        18/' crates/format-heic/src/lib.rs
+}
+
+# One frame of an animated HEIC may take the work that is meant for all of them.
+plant_heic_frame_without_a_limit() {
+  sed -i 's/\.each_within(each)/.each_within(u64::MAX)/' crates/format-heic/src/lib.rs
+}
+
+# The whole of an animated HEIC gets the work that is meant for each of its frames.
+plant_heic_work_for_the_film() {
+  sed -i 's/theirs.max_work.saturating_mul(count.into())/theirs.max_work/' crates/format-heic/src/lib.rs
+}
+
+# An animated HEIC that stopped at a damaged frame goes on after it when asked again.
+plant_heic_goes_on_after_damage() {
+  sed -i 's/self.stopped = own.as_ref().err().cloned();/self.stopped = None;/' crates/format-heic/src/lib.rs
+}
+
+# An animated HEIC whose frames are stored smaller than it is to be shown is shown as small as that.
+plant_heic_film_as_small_as_its_frames() {
+  sed -i 's/let stored = shown(&info)?;/let stored = picture(\&info)?;/' crates/format-heic/src/lib.rs
+}
+
+# An animated HEIC is read on one thread.
+plant_heic_film_on_one_thread() {
+  sed -i 's/^            \.on_threads(threads());/            .on_threads(std::num::NonZeroUsize::MIN);/' crates/format-heic/src/lib.rs
+}
+
+# A frame of an animated HEIC is drawn in place of the others though its shape is another.
+plant_heic_frame_of_any_shape() {
+  sed -i 's/if !same_shape(raster.size, self.canvas)/if !same_shape(raster.size, raster.size)/' crates/format-heic/src/lib.rs
 }
 
 # The version of a file's first brand is taken for a brand, and what is no AVIF for one.

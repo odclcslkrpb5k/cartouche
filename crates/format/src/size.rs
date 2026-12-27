@@ -39,9 +39,32 @@ impl Size {
     }
 }
 
+/// Whether one size is the other made larger or smaller, but for a pixel lost to rounding: drawn in
+/// the other's place, a picture of it is not distorted.
+#[must_use]
+pub fn same_shape(one: Size, other: Size) -> bool {
+    let across = u64::from(one.width()).saturating_mul(other.height().into());
+    let down = u64::from(one.height()).saturating_mul(other.width().into());
+    let pixel = u64::from(other.width()).saturating_add(other.height().into());
+    across.abs_diff(down) < pixel
+}
+
+/// How large a file is shown that has a picture and a film: as its picture, or as its film where that begins with a
+/// frame stored smaller than it is to be seen (`film`: as large as the film says, if it does).
+#[must_use]
+pub fn shown_size(picture: Size, film: Option<(u32, u32)>) -> Size {
+    film.and_then(|(width, height)| Size::new(width, height))
+        .filter(|film| {
+            film.width() >= picture.width()
+                && film.height() >= picture.height()
+                && same_shape(picture, *film)
+        })
+        .unwrap_or(picture)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Size;
+    use super::{Size, same_shape};
 
     #[test]
     fn zero_sides_are_refused() {
@@ -62,5 +85,19 @@ mod tests {
     fn pixels_of_the_largest_size_fit() {
         let s = Size::new(u32::MAX, u32::MAX).unwrap();
         assert_eq!(s.pixels(), u64::from(u32::MAX) * u64::from(u32::MAX));
+    }
+
+    fn size(width: u32, height: u32) -> Size {
+        Size::new(width, height).unwrap()
+    }
+
+    #[test]
+    fn a_shape_is_the_same_but_for_a_pixel_lost_to_rounding() {
+        assert!(same_shape(size(32, 24), size(64, 48)) && same_shape(size(64, 48), size(32, 24)));
+        assert!(same_shape(size(33, 25), size(65, 49)), "halves, rounded up");
+        assert!(!same_shape(size(48, 64), size(64, 48)), "turned");
+        // From 64 and 48 together (112) on it is another: here by 96, and by 112 itself.
+        assert!(same_shape(size(62, 48), size(64, 48)));
+        assert!(!same_shape(size(61, 44), size(64, 48)) && !same_shape(size(61, 48), size(64, 48)));
     }
 }

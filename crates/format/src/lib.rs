@@ -28,5 +28,5 @@ pub use image::{
 };
 pub use layout::PixelLayout;
 pub use orientation::Orientation;
-pub use size::Size;
+pub use size::{Size, same_shape, shown_size};
 pub use threads::threads;

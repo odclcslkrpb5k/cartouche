@@ -22,7 +22,7 @@
 
 use cartouche_format::{
     Animation, Extent, Format, FormatError, Frame, ImageInfo, Limits, Magic, Orientation, Passes,
-    Raster, Size, TOO_MUCH_WORK, clamp_delay, names_brand, threads,
+    Raster, Size, TOO_MUCH_WORK, clamp_delay, names_brand, same_shape, shown_size, threads,
 };
 use paranoid_avif::Way;
 use std::sync::Arc;
@@ -79,15 +79,6 @@ fn raster(image: paranoid_avif::Image) -> Result<Raster, FormatError> {
     }
 }
 
-/// Whether one size is the other made larger or smaller, but for a pixel lost to rounding: drawn in
-/// the other's place, a picture of it is not distorted.
-fn same_shape(one: Size, other: Size) -> bool {
-    let across = u64::from(one.width()).saturating_mul(other.height().into());
-    let down = u64::from(one.height()).saturating_mul(other.width().into());
-    let pixel = u64::from(other.width()).saturating_add(other.height().into());
-    across.abs_diff(down) < pixel
-}
-
 /// How large the picture is that `decode` gives.
 fn picture(info: &paranoid_avif::Info) -> Result<Size, FormatError> {
     Size::new(info.width, info.height).ok_or(FormatError::Corrupt("zero-sized AVIF"))
@@ -96,14 +87,7 @@ fn picture(info: &paranoid_avif::Info) -> Result<Size, FormatError> {
 /// How large the file is shown: as its picture, or as its film where that begins with a frame stored
 /// smaller than it is to be seen.
 fn shown(info: &paranoid_avif::Info) -> Result<Size, FormatError> {
-    let picture = picture(info)?;
-    let film = info.film_size.and_then(|(width, height)| Size::new(width, height));
-    let larger = film.filter(|film| {
-        film.width() >= picture.width()
-            && film.height() >= picture.height()
-            && same_shape(picture, *film)
-    });
-    Ok(larger.unwrap_or(picture))
+    Ok(shown_size(picture(info)?, info.film_size))
 }
 
 impl Format for Avif {
@@ -122,8 +106,8 @@ impl Format for Avif {
     fn peak_bytes_a_pixel(&self, animated: bool) -> u8 {
         // Its samples are held in 16 bits, while tiles are read twice; most with transparency and
         // colours for each pixel. A film's frames are made in places of their own, and kept.
-        // Two such pictures laid over each other take 20 (measured of HEIC, whose code for it is the same).
-        if animated { 28 } else { 20 }
+        // Two such pictures laid over each other take 22 (measured of HEIC, whose code for it is the same).
+        if animated { 28 } else { 22 }
     }
 
     fn probe(&self, data: &[u8], limits: Limits) -> Result<ImageInfo, FormatError> {
@@ -269,7 +253,7 @@ impl Animation for AvifAnimation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Avif, AvifAnimation, looks_like_avif, same_shape};
+    use super::{Avif, AvifAnimation, looks_like_avif};
     use cartouche_format::{
         Extent, Format, FormatError, ImageInfo, Limits, Passes, Raster, Size, TOO_MUCH_WORK,
     };
@@ -369,16 +353,6 @@ mod tests {
         for (w, h) in [(128, 96), (64, 47), (16, 12)] {
             assert_eq!(decode(GROWING, w, h), refused, "a film, {w}x{h}");
         }
-    }
-
-    #[test]
-    fn a_shape_is_the_same_but_for_a_pixel_lost_to_rounding() {
-        assert!(same_shape(size(32, 24), size(64, 48)) && same_shape(size(64, 48), size(32, 24)));
-        assert!(same_shape(size(33, 25), size(65, 49)), "halves, rounded up");
-        assert!(!same_shape(size(48, 64), size(64, 48)), "turned");
-        // From 64 and 48 together (112) on it is another: here by 96, and by 112 itself.
-        assert!(same_shape(size(62, 48), size(64, 48)));
-        assert!(!same_shape(size(61, 44), size(64, 48)) && !same_shape(size(61, 48), size(64, 48)));
     }
 
     #[test]

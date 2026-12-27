@@ -535,6 +535,11 @@ fn animations_compose_every_frame_like_the_reference() {
     for line in list.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
         let fields: Vec<&str> = line.split_whitespace().collect();
         let [name, frames, passes, delays, max] = fields[..] else { panic!("bad line: {line}") };
+        let (stem, kind) = name.rsplit_once('.').unwrap();
+        // (A build without the option for it has no HEIC.)
+        if kind == "heic" && !cfg!(feature = "heic") {
+            continue;
+        }
         let (frames, max): (usize, u8) = (frames.parse().unwrap(), max.parse().unwrap());
         let delays: Vec<u32> = delays.split(',').map(|d| d.parse().unwrap()).collect();
         assert_eq!(delays.len(), frames, "{name}: a delay a frame");
@@ -543,7 +548,6 @@ fn animations_compose_every_frame_like_the_reference() {
         let info = format.probe(&data, Limits::default()).unwrap();
         let mut anim =
             format.animation(data.clone(), &info, Limits::default()).unwrap().expect("animated");
-        let stem = name.rsplit_once('.').unwrap().0;
         let reference = |i: usize| read_pam(&dir.join(format!("{stem}.f{i}.pam")));
         for (i, want_delay) in delays.iter().enumerate() {
             let frame =

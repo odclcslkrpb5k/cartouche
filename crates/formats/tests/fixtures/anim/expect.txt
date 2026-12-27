@@ -8,3 +8,5 @@ compose.webp 6 1 70,30,40,50,60,20 1
 compose-jxl.jxl 4 3 100,20,100,100 1
 compose-avif.avif 4 3 100,20,100,100 0
 moving-avif.avif 6 0 40,40,40,40,40,40 1
+moving-heic.heic 6 0 40,40,40,40,40,40 1
+alpha-heic.heic 4 3 100,100,100,100 1

@@ -100,7 +100,7 @@ Candidate crates. Each is pinned exactly (`=`) and justified in `docs/dependenci
 | PSD and PSB | `paranoid-psd` (from 2026-12-24; §11) | No `unsafe`, work metered. The picture of all layers that Photoshop puts in; in a file saved without it, the thumbnail, and the title says "preview". Layers are not read |
 | XCF | `paranoid-xcf` (from 2026-12-24; §11) | No `unsafe`, work metered. The layers put together as GIMP does. GIMP 3's effects are left out, and the title says "shown in part" |
 | AVIF | `paranoid-avif`, `paranoid-av1` (from 2026-12-24; §11) | No `unsafe`, work metered. HDR toned down to sRGB. Still and animated, on up to four threads. A layered picture shows its sharpest layer, or the one the file asks for |
-| HEIC, a build option | `paranoid-heic`, `paranoid-hevc` (from 2026-12-25; §11) | Built in only with the `heic` feature of `cartouche`, off by default: HEVC is under patents. No `unsafe`, work metered. HDR toned down to sRGB. Stills only, a grid's frames on up to four threads. Pictures laid over each other (`iovl`), or cut and turned again (`iden`), are shown whole (from 2026-12-26) |
+| HEIC, a build option | `paranoid-heic`, `paranoid-hevc` (from 2026-12-25; §11) | Built in only with the `heic` feature of `cartouche`, off by default: HEVC is under patents. No `unsafe`, work metered. HDR toned down to sRGB. Still and animated (from 2026-12-27), on up to four threads. Pictures laid over each other (`iovl`), or cut and turned again (`iden`), are shown whole (from 2026-12-26) |
 | JPEG XL | `paranoid-jxl` (from 2026-12-24; §11) | No `unsafe`, work metered. Still and animated. HDR toned down to sRGB. A lossy picture is decoded at a half, a quarter or an eighth where that is enough |
 | Camera raw | `paranoid-raw` (from 2026-12-24; §11) | No `unsafe`, work metered. The largest JPEG the camera put in the file, through our JPEG path; the title says "preview". The sensor's data is not developed |
 | SVG and SVGZ | `paranoid-svg` (from 2026-12-23; §11), fonts found by `fontdb` | No `unsafe`, work metered, memory bounded. Rendered at the target size, never above the intrinsic size; an intrinsic size past the limits is drawn smaller, not refused; SVGZ inflated by us with a 64 MiB cap. **Text is drawn** (owner, 2026-12-13): system fonts, memory-mapped, scanned once per helper only for an SVG with text, starting at probe so the scan overlaps the window manager's map. Measured on the owner's desktop (659 fonts): 43-170 ms warm to cold, against 350-780 ms reading fonts whole. Generic families map to installed fonts (fontdb alone took fontconfig's first preference even when absent). The search for a character the asked font lacks is capped a drawing. Embedded raster images are drawn; linked files are never opened. It replaced `resvg` |
@@ -1600,6 +1600,21 @@ Added 2026-12-12 (requirements for later milestones):
   by its own count. Timed here by turns, 24 times each on a machine with other work, decoding took a median of 327 ms
   and not 354 for a HEIC photo in squares, 722 and not 796 in one frame; an AVIF grid the same. One new crate comes with it,
   `paranoid-reel`: read, as was the way of a still picture through HEVC, but not the parts for films.
+- **Animated HEIC, at paranoid-codecs `e37181e` (2026-12-27):** from `94b91b3`. A HEIC file that has a film now plays as an
+  animated AVIF does, by the same reader of boxes: silent, frame by frame, on up to four threads. Its frames may be stored
+  in another order than they are shown in, which the decoder sorts out. A large HEIC picture stored as one frame is now
+  decoded on four threads too. The rest of the change is Matroska, WebM and hardware decoding, for Capstan, and is not
+  used here. What is used was read: no `unsafe`, and no new crate.
+  - **Right:** two films made by libheif 1.21.2 are within 1 level of what it shows of them, with their times and passes.
+    They are in 4:4:4: of films with fewer colours than pixels it takes the nearest one, where ours are between.
+  - **Limits,** as for AVIF, each with a plant (Engineer): each frame may take the work of one picture, and a pass that of all
+    together; a damaged frame ends the film before it; a frame of another shape is not drawn. The rule for sizes is
+    now one function for both formats (`cartouche_format::shown_size`; Substitute).
+  - **Memory:** two transparent pictures laid over each other take up to 22 bytes a pixel on four threads, and not 20, which
+    the memory test caught. HEIC and AVIF stills are now budgeted at 22 (Engineer).
+  - **Speed,** timed by turns with the build before, 10 times each, on a machine with much other work: a 12 MP photo in one
+    frame decoded in a median of 588 ms and not 944, and the fastest quarter in 507 and not 672; one in squares the same
+    as before (325 and 329).
 
 ## 12. Known risks
 

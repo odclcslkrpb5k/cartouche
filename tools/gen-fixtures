@@ -667,6 +667,21 @@ def heic(img: Image.Image, *args: str, kind: str = "png", **saved) -> tuple[byte
         return data, Image.open(back).convert(mode)
 
 
+def heic_frames(images: list[Image.Image], *args: str) -> tuple[bytes, list[Image.Image]]:
+    """Pictures as one animated HEIC by heif-enc, and what heif-dec makes of each. (Of a film it takes the nearest colour,
+    whatever it is told, so that its colours are a reference only where there is one for each pixel: chroma=444.)"""
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "x.heic")
+        for i, img in enumerate(images, 1):  # it takes all files whose names go on counting
+            img.save(os.path.join(d, f"in{i}.png"))
+        subprocess.run(["heif-enc", "-S", *args, os.path.join(d, "in1.png"), "-o", out], capture_output=True, check=True)
+        subprocess.run(["heif-dec", "-S", "--ignore-editlist", "--quiet", out, os.path.join(d, "back.png")],
+                       capture_output=True, check=True)
+        backs = [Image.open(os.path.join(d, f"back-{i}.png")).convert("RGBA") for i in range(1, len(images) + 1)]
+        with open(out, "rb") as f:
+            return f.read(), backs
+
+
 def heic_layers(pictures: list[Image.Image], size: tuple[int, int], places: list[tuple[int, int]],
                 fill: tuple[int, int, int, int], quality: int, **settings: str) -> tuple[bytes, Image.Image]:
     """Pictures laid over each other (`iovl`) at `places` on a canvas of `size`, and what libheif's heif-dec makes
@@ -924,6 +939,10 @@ def large_fixtures():
     # Three frames, of which later ones are made.
     data, _ = avif_frames([see_through, see_through.rotate(180), see_through], "-s", "10", "-q", "60", "-y", "444")
     with open(os.path.join(out, "large-film.avif"), "wb") as f:
+        f.write(data)
+    data, _ = heic_frames([see_through, see_through.rotate(180), see_through], "-q", "60", "-p", "chroma=444",
+                          "-p", "preset=ultrafast", "--gop-structure", "unrestricted")
+    with open(os.path.join(out, "large-film.heic"), "wb") as f:
         f.write(data)
     # Transparent and with noise, which takes the most memory.
     with open(os.path.join(out, "large.jxl"), "wb") as f:
@@ -1220,6 +1239,23 @@ def anim_fixtures():
     data, _ = avif_frames(moving[:3], "-q", "70", "-y", "420", "--scaling-mode", "1/2", later=("--scaling-mode:u", "1"))
     with open(os.path.join(d, "growing.avif"), "wb") as f:
         f.write(data)
+    # HEIC: the same square, frames being made of later ones too, and so stored in another order than they are shown in;
+    # and a transparent one that is played three times. Referenced by heif-dec.
+    # (Of at least 64 pixels a side: heif-enc makes the pictures of a film no smaller.)
+    base = pattern(96, 64).convert("RGBA")
+    moving = [square((200, 40, 90, 255), at=(6 * i, 4 * i), base=base).convert("RGB") for i in range(6)]
+    see_through = [img.convert("RGBA") for img in moving[:4]]
+    for i, img in enumerate(see_through):
+        img.putalpha(Image.linear_gradient("L").resize(img.size).rotate(90 * i))
+    for stem, images, args, says in (
+        ("moving-heic", moving, ("--fps", "25"), "6 0 40,40,40,40,40,40 1"),
+        ("alpha-heic", see_through, ("--fps", "10", "--repetitions", "3"), "4 3 100,100,100,100 1"),
+    ):
+        data, back = heic_frames(images, "-q", "70", "-p", "chroma=444", "--gop-structure", "unrestricted", *args)
+        with open(os.path.join(d, f"{stem}.heic"), "wb") as f:
+            f.write(data)
+        write_frames(stem, back)
+        lines.append(f"{stem}.heic {says}")
     with open(os.path.join(d, "expect.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 
